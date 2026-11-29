@@ -94,6 +94,7 @@ class TimeshiftViewUriResolver {
           TimeshiftViewUriFailure.notWatchable,
         );
       case WatchPageWebSocketUrlStatus.unavailable:
+      case WatchPageWebSocketUrlStatus.notFound:
         return const TimeshiftViewUriResult.failed(
           TimeshiftViewUriFailure.watchPageUnavailable,
         );
