@@ -46,7 +46,7 @@ dependencies:
   share_plus: 13.3.1
 
   # コメントログ自動保存先のディレクトリ選択
-  file_picker: 13.3.3
+  file_picker: 13.4.1
 
   # Android Foreground Service（バックグラウンド接続維持・通知バー常駐表示）
   flutter_foreground_task: 9.2.2
@@ -68,12 +68,12 @@ dependencies:
 
   # OIDC 認可フローの App Links コールバック受信
   # （ビルド時注入された BFF host 上のコールバック URL への復帰を intent としてアプリで受ける）
-  app_links: 7.2.1
+  app_links: 7.2.2
 
   # SHA-256 / HMAC-SHA256（同梱プリセットフィルタの軽量難読化アセットの復号に使用）。
   # 発行元 dart.dev（検証済みパブリッシャ）。既に依存解決ツリーに 3.0.7 が存在するため
   # exact pin で直接依存へ昇格するだけで sha256 ハッシュは変わらない。
-  crypto: 3.0.7
+  crypto: 3.0.8
 
 dev_dependencies:
   flutter_test:

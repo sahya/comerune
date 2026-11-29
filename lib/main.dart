@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 import 'dart:ui';
@@ -40,6 +39,8 @@ import 'data/comment/live_comment_repository.dart';
 import 'data/comment_log/broadcast_history_store.dart';
 import 'data/comment_log/comment_log_writer.dart';
 import 'data/connection/program_info_resolver.dart';
+import 'data/connection/timeshift_view_uri_resolver.dart';
+import 'data/connection/watch_page_web_socket_url_resolver.dart';
 import 'data/broadcaster/broadcaster_name_store.dart';
 import 'data/filter/broadcaster_ng_store.dart';
 import 'data/broadcast/broadcast_control_repository.dart';
@@ -53,6 +54,7 @@ import 'data/user/user_attribute_store.dart';
 import 'data/user/user_attribute_store_migrator.dart';
 import 'data/user/user_name_resolver.dart';
 import 'application/timeshift_fetch/timeshift_fetch_controller.dart';
+import 'application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'domain/connection/connection_clients.dart' as reconnect;
 import 'domain/connection/connection_supervisor.dart';
 import 'domain/connection/legacy_comment_client.dart' as legacy_impl;
@@ -74,17 +76,27 @@ import 'extension/extension_scope.dart';
 
 /// Feature flag: タイムシフト（過去放送）コメント取得の有効化。
 ///
-/// Issue #639 / #654 / #173 のフォローアップ。`programinfo` レスポンスから
-/// 真の `viewUri` を取得する経路が未確立のため、`fetchInitial` を呼ぶと
-/// 内部で 4xx / 5xx を踏んで生ログエラーへ落ちる。暫定対応として本フラグを
-/// `false` に固定し、検出時はユーザ向けに「未対応」ダイアログを 1 度だけ
-/// 提示する no-op に差し替える。
+/// Issue #654: 終了放送では programinfo が `rooms=[]` を返して viewUri が
+/// 取れないため、[TimeshiftViewUriResolver]（視聴ページ → 視聴 WebSocket の
+/// `messageServer`）で viewUri を取得してから `fetchInitial` を呼ぶ。
+/// 取得できないときは理由別の案内ダイアログを出す。
 ///
-/// 取得経路の調査・実装が完了したら本フラグを `true` に戻し、
-/// `_tryStartTimeshiftInitial` の no-op 分岐を削除して
-/// `fetchInitial(viewApiUri)` を再配線する。`AppStrings.timeshift.unsupported*`
-/// と関連 widget テストもそのタイミングで除去対象になる。
-const bool kTimeshiftFetchEnabled = false;
+/// 緊急停止用のスイッチとして残している。`false` に戻すと取得を行わず、
+/// 検出時に「未対応」ダイアログ（`AppStrings.timeshift.unsupported*`）を
+/// lv ごとに 1 度だけ提示する従来の挙動に戻る。
+///
+/// フラグや取得の流れを変えるときの確認事項（Issue #1049）:
+/// - ライブで視聴していた放送が再接続の途中で終わった場合は、フラグの値に
+///   かかわらず、取得もダイアログも行わない。ライブで受け取ったコメントが
+///   すでにタイムラインにあるので、取り直すと同じ放送のコメントを二重に
+///   取得することになる。
+/// - この判定は [TimeshiftFetchStarter.onTimeshiftDetected] の先頭にある。
+///   [ConnectionSupervisor.hasStreamedSinceConnectionStart]（今回の接続で
+///   一度でもライブとして受信したか）が `true` なら、何もせずに戻る。
+///   viewUri の取得中にライブの受信が始まった場合も、取得結果を捨てる。
+/// - 終わった放送を最初から開いた場合（今回の接続で一度もライブとして
+///   受信していない）は、従来どおり取得を始める。
+const bool kTimeshiftFetchEnabled = true;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -394,8 +406,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
   String _currentLv = '';
   // Issue #639 / #654: 同一 lv で再接続が走るたびに「未対応」ダイアログを
   // 重ねて出さないよう、最後に提示した lv を記録する。
-  // `kTimeshiftFetchEnabled` を true に戻す際は本フィールドも併せて削除する。
-  String? _lastTimeshiftUnsupportedDialogLv;
+  // 「未対応」ダイアログと Issue #654 の「取得できません」ダイアログの
+  // 両方で共有する。
+  String? _lastTimeshiftDialogLv;
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
   // 整合を取るため 500 を初期値としている。
@@ -438,6 +451,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
   late final CommentPostController _commentPostController;
   late final NdgrTimeshiftClient _timeshiftClient;
   late final TimeshiftFetchController _timeshiftFetchController;
+  final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver =
+      WatchPageWebSocketUrlResolver();
+  late final TimeshiftViewUriResolver _timeshiftViewUriResolver =
+      TimeshiftViewUriResolver(
+        watchPageResolver: _watchPageWebSocketUrlResolver,
+      );
+  late final TimeshiftFetchStarter _timeshiftFetchStarter;
   ForegroundServiceController? _foregroundServiceController;
 
   // Captured on first access (Dart `late final` semantics) so a
@@ -558,6 +578,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
       lvProvider: () => _currentLv,
       userSessionProvider: () => widget.userSessionStore.load(),
       programInfoResolver: ProgramInfoResolver(),
+      watchPageWebSocketUrlResolver: _watchPageWebSocketUrlResolver,
       onProgramTitleResolved: (String title) {
         _programTitleNotifier.value = title;
       },
@@ -586,13 +607,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
       onVposBaseAtResolved: (DateTime vposBaseAt) {
         _vposBaseAtNotifier.value = vposBaseAt;
       },
-      // Issue #639 cause 4: programinfo が「ended」を返した放送
-      // （タイムシフト）では、過去コメントを NDGR HTTP 経由で
-      // 取得するよう TimeshiftFetchController に viewApiUri を
-      // 渡して初回取得を開始する。同じ URL で二重起動を避けるため
-      // 既に実行中/完了している場合はスキップする。
-      onTimeshiftDetected: (Uri viewApiUri) {
-        unawaited(_tryStartTimeshiftInitial(viewApiUri));
+      // Issue #639 cause 4 / #654: programinfo が「ended」を返した放送
+      // （タイムシフト）では、過去コメントを NDGR HTTP 経由で取得する。
+      // viewApiUri が null なら視聴 WebSocket から取得し直してから始める。
+      // 取得を始めるかどうかの判断（二重起動の防止を含む）は
+      // TimeshiftFetchStarter が行う。
+      onTimeshiftDetected: (Uri? viewApiUri) {
+        unawaited(_timeshiftFetchStarter.onTimeshiftDetected(viewApiUri));
       },
     );
     _ndgrClient = _NdgrClientAdapter(
@@ -615,7 +636,30 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _timeshiftFetchController = TimeshiftFetchController(
       client: _timeshiftClient,
       onMessages: (List<AppMessage> messages) {
-        _timelineStore.addAll(messages);
+        // Drop messages of a program the user has already left.
+        if (_timeshiftFetchStarter.acceptsMessages) {
+          _timelineStore.addAll(messages);
+        }
+      },
+    );
+    _timeshiftFetchStarter = TimeshiftFetchStarter(
+      enabled: kTimeshiftFetchEnabled,
+      currentLv: () => _currentLv,
+      // Issue #1017: a broadcast watched live that ended while reconnecting.
+      hasStreamedLive: () =>
+          _connectionSupervisor.hasStreamedSinceConnectionStart,
+      status: () => _timeshiftFetchController.status,
+      fetchInitial: _timeshiftFetchController.fetchInitial,
+      cancelAndReset: _timeshiftFetchController.cancelAndReset,
+      lookUpViewUri: (String lv) async => _timeshiftViewUriResolver.resolve(
+        lv: lv,
+        userSession: await widget.userSessionStore.load(),
+      ),
+      onUnsupported: _showTimeshiftUnsupportedDialogIfNeeded,
+      onUnavailable: (TimeshiftViewUriFailure? failure) {
+        if (mounted) {
+          _showTimeshiftUnavailableDialogIfNeeded(failure);
+        }
       },
     );
 
@@ -675,66 +719,91 @@ class _ComeruneAppState extends State<ComeruneApp> {
     }
   }
 
-  /// Called when [_SessionWsClientAdapter] detects a timeshift (ended)
-  /// broadcast from the programinfo response. Routes past-comment
-  /// retrieval to [TimeshiftFetchController.fetchInitial] so the user
-  /// does not have to trigger it manually (Issue #639 cause 4).
+  /// 「タイムシフト未対応」ダイアログを出す。
   ///
-  /// Idempotent: if the controller is already fetching (or has progressed
-  /// past idle in this session) the call is skipped. This prevents double
-  /// initial-fetches when session resolution happens more than once
-  /// (e.g. reconnect attempts) while the previous fetch is still running
-  /// or already collected past comments.
-  ///
-  /// Issue #639 / #654 暫定対応: [kTimeshiftFetchEnabled] が `false` の間は
-  /// `fetchInitial` を呼ばず、ユーザに「未対応（将来対応予定）」ダイアログを
-  /// 1 度だけ提示する no-op として動作する。`viewApiUri` は将来の再有効化を
-  /// 見越して引数として残してあり、フラグを true に戻すだけで本来の経路に
-  /// 復帰できる。生ログエラーへの誤遷移防止が主目的のため、ダイアログ表示が
-  /// 失敗してもアプリの他機能は影響を受けないよう副作用は最小に留める。
-  Future<void> _tryStartTimeshiftInitial(Uri viewApiUri) async {
-    if (!kTimeshiftFetchEnabled) {
-      _showTimeshiftUnsupportedDialogIfNeeded();
-      return;
-    }
-    if (_timeshiftFetchController.status != TimeshiftFetchStatus.idle) {
-      return;
-    }
-    try {
-      await _timeshiftFetchController.fetchInitial(viewApiUri);
-    } on Object catch (error, stackTrace) {
-      log(
-        'Timeshift initial fetch failed',
-        name: 'App',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
+  /// [kTimeshiftFetchEnabled] を `false`（緊急停止）にしたときだけ使う。
+  /// 今回の接続でライブとして視聴していた場合は出さない、同じ lv では
+  /// 1 度だけ、などの条件は [_showTimeshiftDialogIfNeeded] を参照。
+  void _showTimeshiftUnsupportedDialogIfNeeded() {
+    _showTimeshiftDialogIfNeeded(
+      dialogKey: const Key('timeshift-unsupported-dialog'),
+      confirmKey: const Key('timeshift-unsupported-dialog-confirm'),
+      title: AppStrings.timeshift.unsupportedDialogTitle,
+      body: AppStrings.timeshift.unsupportedDialogBody,
+      confirmLabel: AppStrings.timeshift.unsupportedDialogConfirm,
+    );
   }
 
-  /// 「タイムシフト未対応」ダイアログを同一 lv あたり 1 度だけ提示する。
+  /// Issue #654: 終了放送の viewUri を取得できなかったときの案内を、
+  /// 理由に応じた本文で出す。
   ///
-  /// Issue #639 / #654 / #173 暫定対応。本来の取得経路が確立したら
-  /// 呼び出し元の no-op 分岐ごと削除する。Navigator が未マウント等で
-  /// ダイアログを出せない場合は副作用なく抜ける（`AGENTS.md` の
-  /// 「Optional Reference Two-Stage Fallback」方針に準じ、内部構造を
-  /// 露出しないログだけ残す）。
-  void _showTimeshiftUnsupportedDialogIfNeeded() {
+  /// 出す条件と出さない条件は [_showTimeshiftDialogIfNeeded] を参照。
+  void _showTimeshiftUnavailableDialogIfNeeded(
+    TimeshiftViewUriFailure? failure,
+  ) {
+    final String body = switch (failure) {
+      TimeshiftViewUriFailure.notLoggedIn =>
+        AppStrings.timeshift.unavailableNotLoggedInBody,
+      TimeshiftViewUriFailure.notWatchable =>
+        AppStrings.timeshift.unavailableNotWatchableBody,
+      _ => AppStrings.timeshift.unavailableFailedBody,
+    };
+    _showTimeshiftDialogIfNeeded(
+      dialogKey: const Key('timeshift-unavailable-dialog'),
+      confirmKey: const Key('timeshift-unavailable-dialog-confirm'),
+      title: AppStrings.timeshift.unavailableDialogTitle,
+      body: body,
+      confirmLabel: AppStrings.timeshift.unavailableDialogConfirm,
+    );
+  }
+
+  /// タイムシフトの案内ダイアログを出す共通の本体。
+  /// [_showTimeshiftUnsupportedDialogIfNeeded] と
+  /// [_showTimeshiftUnavailableDialogIfNeeded] から呼ばれる。
+  ///
+  /// 次の場合は出さない:
+  /// - 番組を開いていない（`_currentLv` が空）。
+  /// - 今回の接続でライブとして視聴していた
+  ///   （[ConnectionSupervisor.hasStreamedSinceConnectionStart] が `true`）。
+  ///   ライブで見ていた放送が再接続の途中で終わっただけなので、タイムシフトの
+  ///   案内ではなく放送終了の表示（`ConnectionStatus.ended`）だけを見せる
+  ///   （Issue #1017）。このとき lv を「提示済み」として記録しない。そのため、
+  ///   ユーザーが接続し直した（＝終わった放送を開き直した）ときに案内が
+  ///   必要なら、そのときに 1 度だけ出る。
+  ///   通常は [TimeshiftFetchStarter] が同じ条件で先に止めるが、呼び出し元に
+  ///   よらず守られるよう、ここでも確かめる。
+  /// - 同じ lv ですでに出した。「未対応」と「取得できません」のどちらを
+  ///   出したかは区別しない。別の lv に切り替えると記録は消える。
+  /// - Navigator がまだ使えない。このときは lv を「提示済み」として記録した
+  ///   うえで、内部構造を露出しないログだけ残して抜ける（`AGENTS.md` の
+  ///   「Optional Reference Two-Stage Fallback」方針）。
+  ///
+  /// どれにも当たらなければ、lv を「提示済み」として記録してダイアログを出す。
+  void _showTimeshiftDialogIfNeeded({
+    required Key dialogKey,
+    required Key confirmKey,
+    required String title,
+    required String body,
+    required String confirmLabel,
+  }) {
     final String lv = _currentLv;
     if (lv.isEmpty) {
       return;
     }
-    if (_lastTimeshiftUnsupportedDialogLv == lv) {
+    // Issue #1017: ライブで視聴していたら出さず、提示済みとしても記録しない
+    // （接続し直したときに、案内が必要なら 1 度だけ出せるようにするため）。
+    if (_connectionSupervisor.hasStreamedSinceConnectionStart) {
+      log('Skipped timeshift dialog (broadcast ended while live)', name: 'App');
       return;
     }
-    _lastTimeshiftUnsupportedDialogLv = lv;
+    if (_lastTimeshiftDialogLv == lv) {
+      return;
+    }
+    _lastTimeshiftDialogLv = lv;
 
     final NavigatorState? navigator = _navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) {
-      log(
-        'Skipped timeshift-unsupported dialog (no navigator yet)',
-        name: 'App',
-      );
+      log('Skipped timeshift dialog (no navigator yet)', name: 'App');
       return;
     }
 
@@ -745,21 +814,21 @@ class _ComeruneAppState extends State<ComeruneApp> {
         context: navigator.context,
         builder: (BuildContext dialogContext) {
           return AlertDialog(
-            key: const Key('timeshift-unsupported-dialog'),
-            title: Text(AppStrings.timeshift.unsupportedDialogTitle),
-            content: Text(AppStrings.timeshift.unsupportedDialogBody),
+            key: dialogKey,
+            title: Text(title),
+            content: Text(body),
             actions: <Widget>[
               TextButton(
-                key: const Key('timeshift-unsupported-dialog-confirm'),
+                key: confirmKey,
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(AppStrings.timeshift.unsupportedDialogConfirm),
+                child: Text(confirmLabel),
               ),
             ],
           );
         },
       ).catchError((Object error, StackTrace stackTrace) {
         log(
-          'Failed to present timeshift-unsupported dialog',
+          'Failed to present timeshift dialog',
           name: 'App',
           error: error,
           stackTrace: stackTrace,
@@ -786,6 +855,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
     // in-flight postComment / ensureBroadcasterStatus future sees the
     // disposed flag before we close the underlying HttpClients.
     _commentPostController.dispose();
+    // Stop acting on view URI lookups that are still running.
+    _timeshiftFetchStarter.dispose();
     _timeshiftFetchController.dispose();
     _timeshiftClient.dispose();
     _followProgramRepository.dispose();
@@ -817,11 +888,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   Future<void> _prepareConnection(String lv, AppSettings settings) async {
     _currentLv = lv;
-    // 異なる lv へ切り替わったタイミングで「未対応」ダイアログの提示履歴を
-    // リセットし、次回の検出で再度ユーザに案内できるようにする。
-    if (_lastTimeshiftUnsupportedDialogLv != null &&
-        _lastTimeshiftUnsupportedDialogLv != lv) {
-      _lastTimeshiftUnsupportedDialogLv = null;
+    // Issue #654: 別の番組へ切り替えたら、前の番組のタイムシフト取得を止めて
+    // 状態を戻す（同じ番組への再接続では、取得済みの状態を保つ）。
+    unawaited(_timeshiftFetchStarter.onProgramChanged(lv));
+    // 異なる lv へ切り替わったタイミングでタイムシフト関連ダイアログの
+    // 提示履歴をリセットし、次回の検出で再度ユーザに案内できるようにする。
+    if (_lastTimeshiftDialogLv != null && _lastTimeshiftDialogLv != lv) {
+      _lastTimeshiftDialogLv = null;
     }
     _programTitleNotifier.value = null;
     _broadcasterNameNotifier.value = null;
@@ -911,15 +984,17 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required String Function() lvProvider,
     required Future<String> Function() userSessionProvider,
     required ProgramInfoResolver programInfoResolver,
+    required WatchPageWebSocketUrlResolver watchPageWebSocketUrlResolver,
     void Function(String title)? onProgramTitleResolved,
     void Function(String userId)? onSupplierUserIdResolved,
     void Function(String? userId, String name)? onBroadcasterNameResolved,
     void Function(DateTime beginAt)? onBeginAtResolved,
     void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
-    void Function(Uri viewApiUri)? onTimeshiftDetected,
+    void Function(Uri? viewApiUri)? onTimeshiftDetected,
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
+       _watchPageWebSocketUrlResolver = watchPageWebSocketUrlResolver,
        _onProgramTitleResolved = onProgramTitleResolved,
        _onSupplierUserIdResolved = onSupplierUserIdResolved,
        _onBroadcasterNameResolved = onBroadcasterNameResolved,
@@ -930,12 +1005,13 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final String Function() _lvProvider;
   final Future<String> Function() _userSessionProvider;
   final ProgramInfoResolver _programInfoResolver;
+  final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver;
   final void Function(String title)? _onProgramTitleResolved;
   final void Function(String userId)? _onSupplierUserIdResolved;
   final void Function(String? userId, String name)? _onBroadcasterNameResolved;
   final void Function(DateTime beginAt)? _onBeginAtResolved;
   final void Function(DateTime vposBaseAt)? _onVposBaseAtResolved;
-  final void Function(Uri viewApiUri)? _onTimeshiftDetected;
+  final void Function(Uri? viewApiUri)? _onTimeshiftDetected;
   final StreamController<reconnect.SessionWsEvent> _eventsController =
       StreamController<reconnect.SessionWsEvent>.broadcast();
 
@@ -1001,7 +1077,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       }
       // Issue #639 cause 2: for ended broadcasts (timeshift) notify the
       // caller so they can route fetching through the NDGR timeshift HTTP
-      // flow.
+      // flow. The view URI may be `null` here because ended broadcasts can
+      // return `rooms=[]` (Issue #654).
       if (programInfo.isTimeshift) {
         _onTimeshiftDetected?.call(programInfo.viewUri);
       }
@@ -1028,7 +1105,17 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
           reconnect.SessionWsConnectFailureKind.broadcastEnded,
         );
       }
-      return reconnect.SessionEndpoints(ndgrViewApiUri: programInfo.viewUri);
+      // The resolver guarantees a viewUri for non-ended programs. Guard
+      // anyway so a contract break falls back to the WebSocket handshake
+      // below instead of crashing.
+      final Uri? viewUri = programInfo.viewUri;
+      if (viewUri == null) {
+        throw ProgramInfoResolveException(
+          'Program info returned no viewUri for a non-ended program',
+          title: programInfo.title,
+        );
+      }
+      return reconnect.SessionEndpoints(ndgrViewApiUri: viewUri);
     } on reconnect.SessionWsConnectException {
       // Re-throw our own signalling exception so it is not swallowed by
       // the broad fallback handlers below. ConnectionSupervisor maps
@@ -1131,7 +1218,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         client = _activeClient;
       } on Object catch (error) {
         appDebugLog(
-          '[SessionWsClientAdapter] postComment: WS connect failed: $error',
+          '[SessionWsClientAdapter] postComment: WS connect failed: '
+          '${session_impl.SessionWsLogSanitizer.sanitizeText('$error')}',
         );
       }
       if (client == null || client.isDisposed || !client.isConnected) {
@@ -1185,10 +1273,17 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       session_impl.SessionWsEvent event,
     ) {
       if (event.error != null || event.errorDetail != null) {
+        // The raw error can embed the WebSocket URL with its token query;
+        // errorDetail.toString() is already sanitized.
+        final Object? error = event.error;
+        final String errorText = error == null
+            ? ''
+            : ' error='
+                  '${session_impl.SessionWsLogSanitizer.sanitizeText('$error')}';
         appDebugLog(
           '[SessionWsClientAdapter] WS event: ${event.type.name}'
           '${event.errorDetail != null ? ' detail=${event.errorDetail}' : ''}'
-          '${event.error != null ? ' error=${event.error}' : ''}',
+          '$errorText',
         );
       }
     });
@@ -1200,142 +1295,16 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     return token != null && token.contains('anonymous');
   }
 
-  static const String _watchPageBaseUrl = 'https://live.nicovideo.jp/watch/';
-
-  /// Desktop User-Agent for the watch page fetch.
-  ///
-  /// The mobile Android UA (`Chrome Mobile`) triggers a 302 redirect to
-  /// `sp.live.nicovideo.jp` which serves a mobile page WITHOUT the
-  /// `<script id="embedded-data">` tag. A desktop Chrome UA returns the
-  /// desktop page that contains embedded-data with the webSocketUrl.
-  static const String _desktopUserAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-
-  static final RegExp _embeddedDataPattern = RegExp(
-    r'<script[^>]*\bid="embedded-data"[^>]*\bdata-props="([^"]*)"',
-    caseSensitive: false,
-  );
-
-  static const int _maxWatchPageRedirects = 5;
-
+  /// Reads the watch WebSocket URL (with `audience_token`) from the watch
+  /// page. Returns `null` on any failure, including when the user cannot
+  /// watch the program; the caller then falls back to cookie auth.
   Future<Uri?> _resolveWebSocketUrl(String lv, String userSession) async {
-    return _fetchWatchPageWsUrl(
-      Uri.parse('$_watchPageBaseUrl$lv'),
-      userSession,
-    );
-  }
-
-  Future<Uri?> _fetchWatchPageWsUrl(Uri watchUri, String userSession) async {
-    HttpClient? httpClient;
-    try {
-      httpClient = HttpClient();
-      httpClient.connectionTimeout = const Duration(seconds: 5);
-
-      Uri currentUri = watchUri;
-      HttpClientResponse? response;
-
-      for (
-        int redirectCount = 0;
-        redirectCount <= _maxWatchPageRedirects;
-        redirectCount++
-      ) {
-        final HttpClientRequest request = await httpClient.getUrl(currentUri);
-        request.followRedirects = false;
-        request.headers.set('Cookie', 'user_session=$userSession');
-        request.headers.set('X-Niconico-Session', userSession);
-        request.headers.set('User-Agent', _desktopUserAgent);
-        request.headers.set('Accept', 'text/html');
-
-        response = await request.close().timeout(const Duration(seconds: 8));
-        if (response.statusCode >= 300 && response.statusCode < 400) {
-          final String? location = response.headers.value('location');
-          await response.drain<void>();
-          if (location == null || location.isEmpty) {
-            return null;
-          }
-          currentUri = currentUri.resolve(location);
-          if (currentUri.host.startsWith('sp.')) {
-            return null;
-          }
-          continue;
-        }
-
-        break;
-      }
-
-      if (response == null || response.statusCode != 200) {
-        if (response != null) {
-          await response.drain<void>();
-        }
-        return null;
-      }
-
-      final String body = await response.transform(utf8.decoder).join();
-      return _extractWsUrlFromHtml(body);
-    } on Object catch (e) {
-      appDebugLog('[SessionWsClientAdapter] _fetchWatchPageWsUrl: failed: $e');
-      return null;
-    } finally {
-      httpClient?.close(force: true);
-    }
-  }
-
-  Uri? _extractWsUrlFromHtml(String body) {
-    final RegExpMatch? match = _embeddedDataPattern.firstMatch(body);
-    if (match == null) {
-      return null;
-    }
-
-    final String? escaped = match.group(1);
-    if (escaped == null || escaped.isEmpty) {
-      return null;
-    }
-    final String json = _unescapeHtmlAttribute(escaped);
-    final Object? decoded = jsonDecode(json);
-    if (decoded is! Map<String, dynamic>) {
-      return null;
-    }
-
-    final Object? site = decoded['site'];
-    if (site is! Map<String, dynamic>) {
-      return null;
-    }
-    final Object? relive = site['relive'];
-    if (relive is! Map<String, dynamic>) {
-      return null;
-    }
-    final String? wsUrl = relive['webSocketUrl'] as String?;
-    if (wsUrl == null || wsUrl.isEmpty) {
-      return null;
-    }
-
-    final Uri parsed = Uri.parse(wsUrl);
-    final Map<String, String> queryParams = Map<String, String>.from(
-      parsed.queryParameters,
-    );
-    if (!queryParams.containsKey('frontend_id')) {
-      queryParams['frontend_id'] = '9';
-    }
-    return parsed.replace(queryParameters: queryParams);
-  }
-
-  static String _unescapeHtmlAttribute(String input) {
-    String s = input;
-    s = s.replaceAll('&lt;', '<');
-    s = s.replaceAll('&gt;', '>');
-    s = s.replaceAll('&quot;', '"');
-    s = s.replaceAll('&apos;', "'");
-    s = s.replaceAll('&#34;', '"');
-    s = s.replaceAll('&#39;', "'");
-    s = s.replaceAll('&#x22;', '"');
-    s = s.replaceAll('&#x27;', "'");
-    s = s.replaceAll('&#x2F;', '/');
-    s = s.replaceAll('&#47;', '/');
-    s = s.replaceAll('&#60;', '<');
-    s = s.replaceAll('&#62;', '>');
-    s = s.replaceAll('&amp;', '&');
-    return s;
+    final WatchPageWebSocketUrlResult result =
+        await _watchPageWebSocketUrlResolver.resolve(
+          lv: lv,
+          userSession: userSession,
+        );
+    return result.url;
   }
 
   Future<void> dispose() async {
