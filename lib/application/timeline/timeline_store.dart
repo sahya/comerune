@@ -34,7 +34,19 @@ class TimelineStore extends ChangeNotifier {
   UnmodifiableListView<AppMessage> _publishedView =
       UnmodifiableListView<AppMessage>(const <AppMessage>[]);
 
-  int get capacity => _capacity;
+  /// A lower bound on [capacity] set with [setMinimumCapacity], or `null`.
+  int? _minimumCapacity;
+
+  /// How many messages the timeline keeps: the value given to
+  /// [setCapacity], raised to the minimum set with [setMinimumCapacity].
+  int get capacity {
+    final int? minimum = _minimumCapacity;
+    return minimum != null && minimum > _capacity ? minimum : _capacity;
+  }
+
+  /// Whether the timeline holds [capacity] messages, so the next older
+  /// message would be dropped right after it is added.
+  bool get isAtCapacity => _messages.length >= capacity;
 
   /// Snapshot of the timeline at the time of the last mutation. The
   /// returned view is cheap (O(1)) and stable across reads — the inner
@@ -59,24 +71,59 @@ class TimelineStore extends ChangeNotifier {
   }
 
   void addAll(List<AppMessage> messages) {
-    bool changed = false;
-
+    final List<AppMessage> incoming = <AppMessage>[];
     for (final AppMessage message in messages) {
-      if (_knownIds.contains(message.id)) {
-        continue;
+      // `add` returns false for an id already known, including one that
+      // appeared earlier in this batch.
+      if (_knownIds.add(message.id)) {
+        incoming.add(message);
       }
-
-      _insertSorted(message);
-      _knownIds.add(message.id);
-      changed = true;
     }
 
-    if (!changed) {
+    if (incoming.isEmpty) {
       return;
+    }
+
+    if (_isOlderThanAll(incoming)) {
+      // Issue #1068: each timeshift batch is older than everything shown.
+      // Inserting its messages one by one at the front would move the
+      // whole list for each of them, so the batch goes in at once.
+      _messages.insertAll(0, _sortedByTimestamp(incoming));
+    } else {
+      for (final AppMessage message in incoming) {
+        _insertSorted(message);
+      }
     }
 
     _trimOverflow();
     _publishAndNotify();
+  }
+
+  /// Whether every message in [batch] is strictly older than the oldest
+  /// message held (always true while the timeline is empty).
+  bool _isOlderThanAll(List<AppMessage> batch) {
+    if (_messages.isEmpty) {
+      return true;
+    }
+    final DateTime oldest = _messages.first.timestamp;
+    for (final AppMessage message in batch) {
+      if (!message.timestamp.isBefore(oldest)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// [messages] in ascending timestamp order. Messages with the same
+  /// timestamp keep their order in [messages], as inserting them one by one
+  /// with [_insertSorted] would.
+  static List<AppMessage> _sortedByTimestamp(List<AppMessage> messages) {
+    final List<int> order = List<int>.generate(messages.length, (int i) => i);
+    order.sort((int a, int b) {
+      final int byTime = messages[a].timestamp.compareTo(messages[b].timestamp);
+      return byTime != 0 ? byTime : a - b;
+    });
+    return <AppMessage>[for (final int i in order) messages[i]];
   }
 
   void clear() {
@@ -105,6 +152,32 @@ class TimelineStore extends ChangeNotifier {
     // actually evicted entries — that way consumers that diff via
     // identity see a stable list reference across pure-capacity
     // changes, mirroring the no-op behaviour of duplicate add().
+    if (_messages.length != previousLength) {
+      _publishSnapshot();
+    }
+    notifyListeners();
+  }
+
+  /// Keeps [capacity] at [value] or more until it is cleared with `null`.
+  ///
+  /// Issue #1068: a timeshift fetch adds comments from new to old, so with
+  /// the live capacity every comment past it was dropped right after it was
+  /// added. The fetch raises the capacity with this while it runs; the
+  /// [setCapacity] calls made on a reconnect to the same program then
+  /// cannot shrink it, and clearing it on a program switch returns to the
+  /// live value. Notifies listeners only when [capacity] changes.
+  void setMinimumCapacity(int? value) {
+    final int? next = value == null ? null : _validateCapacity(value);
+    if (_minimumCapacity == next) {
+      return;
+    }
+    final int previousCapacity = capacity;
+    final int previousLength = _messages.length;
+    _minimumCapacity = next;
+    if (capacity == previousCapacity) {
+      return;
+    }
+    _trimOverflow();
     if (_messages.length != previousLength) {
       _publishSnapshot();
     }
@@ -144,23 +217,41 @@ class TimelineStore extends ChangeNotifier {
   }
 
   /// Inserts [message] at the correct position to maintain ascending
-  /// timestamp order. Searches from the end since most arrivals are
-  /// newer than existing messages.
+  /// timestamp order. A message with the same timestamp as existing ones
+  /// goes after them.
   void _insertSorted(AppMessage message) {
-    for (int i = _messages.length - 1; i >= 0; i--) {
-      if (!message.timestamp.isBefore(_messages[i].timestamp)) {
-        _messages.insert(i + 1, message);
-        return;
+    // Most live arrivals are the newest: append without searching.
+    if (_messages.isEmpty ||
+        !message.timestamp.isBefore(_messages.last.timestamp)) {
+      _messages.add(message);
+      return;
+    }
+    // Older messages (a timeshift fetch goes from new to old, Issue #1068)
+    // would make a scan from the end walk the whole list each time, so
+    // binary-search for the first message newer than [message].
+    int low = 0;
+    int high = _messages.length - 1;
+    while (low < high) {
+      final int middle = (low + high) >> 1;
+      if (message.timestamp.isBefore(_messages[middle].timestamp)) {
+        high = middle;
+      } else {
+        low = middle + 1;
       }
     }
-    // message is older than all existing messages.
-    _messages.insert(0, message);
+    _messages.insert(low, message);
   }
 
   void _trimOverflow() {
-    while (_messages.length > _capacity) {
-      final AppMessage removed = _messages.removeAt(0);
-      _knownIds.remove(removed.id);
+    final int excess = _messages.length - capacity;
+    if (excess <= 0) {
+      return;
     }
+    // Removed in one step: clearing a large minimum capacity can drop many
+    // messages at once (Issue #1068).
+    for (int i = 0; i < excess; i++) {
+      _knownIds.remove(_messages[i].id);
+    }
+    _messages.removeRange(0, excess);
   }
 }

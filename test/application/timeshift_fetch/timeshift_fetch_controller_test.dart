@@ -266,6 +266,93 @@ void main() {
       expect(fetchMoreCallCount, 3);
     });
 
+    group('stops when the timeline is full (#1068)', () {
+      // The timeline keeps `capacity` comments; each fetch adds `batch`.
+      const int capacity = 6000;
+      late int retained;
+      late int fetchMoreCalls;
+      late FakeTimeshiftClient client;
+      late TimeshiftFetchController controller;
+
+      setUp(() {
+        retained = 0;
+        fetchMoreCalls = 0;
+        client = FakeTimeshiftClient(
+          fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
+          fetchMoreHandler: (int count) async {
+            fetchMoreCalls += 1;
+            retained += count;
+            client.setTotalFetched(client.totalFetched + count);
+          },
+        );
+        controller = TimeshiftFetchController(
+          client: client,
+          onMessages: (_) {},
+          isTimelineFull: () => retained >= capacity,
+          fetchAllBatchSize: 500,
+          fetchAllBatchDelay: Duration.zero,
+        );
+        addTearDown(controller.dispose);
+      });
+
+      Future<void> fetchInitial() async {
+        await controller.fetchInitial(Uri.parse('http://example.com/view'));
+        retained = 5000;
+      }
+
+      test('fetchAll stops at the limit with limitReached instead of '
+          'completed, while older comments remain', () async {
+        await fetchInitial();
+
+        await controller.fetchAll();
+
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+        expect(controller.hasMore, isTrue);
+        expect(controller.isFetchingAll, isFalse);
+        expect(fetchMoreCalls, 2);
+      });
+
+      test('fetchMore reports limitReached, and later fetches do not reach '
+          'the client', () async {
+        await fetchInitial();
+
+        await controller.fetchMore(500);
+        expect(controller.status, TimeshiftFetchStatus.paused);
+        await controller.fetchMore(1000);
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+
+        await controller.fetchMore(500);
+        await controller.fetchAll();
+
+        expect(fetchMoreCalls, 2);
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+      });
+
+      test('limitReached wins over completed when the last batch fills the '
+          'timeline, because it may have dropped older comments', () async {
+        client.fetchMoreHandler = (int count) async {
+          fetchMoreCalls += 1;
+          retained += count;
+          client.setHasMore(false);
+        };
+        await fetchInitial();
+
+        await controller.fetchMore(1000);
+
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+      });
+
+      test('reset after the limit returns to idle for the next '
+          'program', () async {
+        await fetchInitial();
+        await controller.fetchAll();
+
+        controller.reset();
+
+        expect(controller.status, TimeshiftFetchStatus.idle);
+      });
+    });
+
     test('cancel stops fetchAll', () async {
       int fetchMoreCallCount = 0;
       final Completer<void> secondBatchStarted = Completer<void>();

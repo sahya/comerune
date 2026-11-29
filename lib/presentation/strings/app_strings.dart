@@ -506,6 +506,11 @@ final class TimeshiftStrings {
   String fetchedCount(int count) => '取得済み: $count件';
   String get fetching => '取得中...';
   String get fetchComplete => '取得完了';
+
+  /// Issue #1068: タイムラインが表示の上限に達して、取得を止めたときの表示。
+  /// それより古いコメントは表示されないことを、「取得完了」と区別して伝える。
+  /// パネルの 1 行に収まるよう短くしている。
+  String get fetchLimitReached => '表示の上限に達しました';
   String get fetchError => '取得に失敗しました';
   String get retry => '再試行';
 

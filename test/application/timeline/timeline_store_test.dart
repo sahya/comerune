@@ -348,6 +348,140 @@ void main() {
         ]);
       },
     );
+
+    // Issue #1068: a timeshift fetch adds comments from new to old, so the
+    // live capacity dropped every comment past it right after adding it.
+    test('a minimum capacity keeps comments fetched from new to old up to the '
+        'minimum, then drops only the oldest (#1068)', () {
+      final int liveCapacity = PastCommentFetchCount.count500.displayCapacity;
+      final int minimum = PastCommentFetchCount.all.displayCapacity;
+      final int fetched = minimum + 1000;
+      final TimelineStore store = TimelineStore(capacity: liveCapacity)
+        ..setMinimumCapacity(minimum);
+
+      // Batches of 500, each older than the one before.
+      for (int newest = fetched; newest > 0; newest -= 500) {
+        store.addAll(<AppMessage>[
+          for (int i = newest; i > newest - 500 && i > 0; i--) _message(i),
+        ]);
+      }
+
+      expect(store.capacity, minimum);
+      expect(store.messages.length, minimum);
+      expect(store.isAtCapacity, isTrue);
+      expect(store.messages.first.id, 'id-${fetched - minimum + 1}');
+      expect(store.messages.last.id, 'id-$fetched');
+    });
+
+    test('setCapacity on a reconnect does not shrink below the minimum, and '
+        'clearing the minimum returns to that capacity (#1068)', () {
+      final TimelineStore store = TimelineStore(capacity: 3)
+        ..setMinimumCapacity(6);
+      store.addAll(<AppMessage>[for (int i = 1; i <= 6; i++) _message(i)]);
+
+      store.setCapacity(3);
+      expect(store.capacity, 6);
+      expect(store.messages.length, 6);
+
+      int notifications = 0;
+      store.addListener(() => notifications += 1);
+      store.setMinimumCapacity(null);
+
+      expect(store.capacity, 3);
+      expect(store.messages.map((AppMessage m) => m.id).toList(), <String>[
+        'id-4',
+        'id-5',
+        'id-6',
+      ]);
+      expect(store.isAtCapacity, isTrue);
+      expect(notifications, 1);
+    });
+
+    test('a minimum at or below the capacity changes nothing and does not '
+        'notify (#1068)', () {
+      final TimelineStore store = TimelineStore(capacity: 5);
+      store.addAll(<AppMessage>[_message(1), _message(2)]);
+      final List<AppMessage> before = store.messages;
+      int notifications = 0;
+      store.addListener(() => notifications += 1);
+
+      store.setMinimumCapacity(5);
+      store.setMinimumCapacity(2);
+      store.setMinimumCapacity(null);
+
+      expect(store.capacity, 5);
+      expect(identical(store.messages, before), isTrue);
+      expect(store.isAtCapacity, isFalse);
+      expect(notifications, 0);
+      expect(() => store.setMinimumCapacity(0), throwsArgumentError);
+    });
+
+    test('addAll of a batch older than everything held gives the same order '
+        'as adding its messages one by one (#1068)', () {
+      final DateTime at = DateTime.parse('2026-03-22T00:00:00Z');
+      AppMessage tied(String id) => AppMessage(
+        id: id,
+        timestamp: at,
+        userId: 'user',
+        content: id,
+        type: AppMessageType.chat,
+      );
+      // New to old, with a tie and a duplicate id inside the batch.
+      final List<AppMessage> batch = <AppMessage>[
+        _message(-1),
+        tied('x'),
+        _message(-3),
+        tied('y'),
+        _message(-1),
+        _message(-2),
+      ];
+      final TimelineStore batched = TimelineStore(capacity: 10)
+        ..addAll(<AppMessage>[_message(5), _message(6)]);
+      final TimelineStore oneByOne = TimelineStore(capacity: 10)
+        ..addAll(<AppMessage>[_message(5), _message(6)]);
+
+      batched.addAll(batch);
+      batch.forEach(oneByOne.add);
+
+      final List<String> ids = batched.messages
+          .map((AppMessage m) => m.id)
+          .toList();
+      expect(ids, <String>[
+        'id--3',
+        'id--2',
+        'id--1',
+        'x',
+        'y',
+        'id-5',
+        'id-6',
+      ]);
+      expect(ids, oneByOne.messages.map((AppMessage m) => m.id).toList());
+    });
+
+    test('an older message goes after existing ones with the same timestamp, '
+        'as a scan from the end did (#1068)', () {
+      final DateTime at = DateTime.parse('2026-03-22T00:00:00Z');
+      AppMessage at0(String id) => AppMessage(
+        id: id,
+        timestamp: at,
+        userId: 'user',
+        content: id,
+        type: AppMessageType.chat,
+      );
+      final TimelineStore store = TimelineStore(capacity: 10);
+      store.addAll(<AppMessage>[at0('a'), at0('b'), _message(5)]);
+
+      store.add(at0('c'));
+      store.add(_message(-1));
+
+      expect(store.messages.map((AppMessage m) => m.id).toList(), <String>[
+        'id--1',
+        'a',
+        'b',
+        'c',
+        'id-5',
+      ]);
+    });
   });
 
   // Issue #709 / #670: `messages` must return a snapshot whose contents
