@@ -93,6 +93,13 @@ Future<CommentLogDirectoryPickResult> pickCommentLogDirectory() async {
       );
     }
   }
+  // getDirectoryPath() is deprecated since file_picker 13.4.0 in favour of
+  // pickDirectory(). That one answers with a URI, on Android a content://
+  // tree URI, which the auto-save cannot open as a `Directory`, so moving to
+  // it means moving the auto-save to SAF. Until then keep the path API; it
+  // is removed only in a future major version, which a pinned upgrade makes
+  // visible.
+  // ignore: deprecated_member_use
   return _classifyPath(await FilePicker.getDirectoryPath());
 }
 
