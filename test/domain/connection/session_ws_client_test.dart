@@ -1237,6 +1237,219 @@ void main() {
       });
     });
 
+    group('post timeout recovery (Issue #1029)', () {
+      test('comment-only client disconnects when a post times out', () async {
+        final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel();
+        final SessionWsClient client = SessionWsClient(
+          lv: 'lv123456789',
+          startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+          channelFactory: (_, _) async => fakeChannel,
+          postCommentTimeout: const Duration(milliseconds: 50),
+          disconnectOnPostTimeout: true,
+        );
+        final List<SessionWsEventType> events = <SessionWsEventType>[];
+        final StreamSubscription<SessionWsEvent> subscription = client.events
+            .listen((SessionWsEvent e) => events.add(e.type));
+        await client.connect();
+
+        final CommentPostResult result = await client.postComment(
+          text: 'a',
+          vpos: 0,
+          isAnonymous: false,
+        );
+
+        expect(result.success, isFalse);
+        expect(result.errorMessage, 'Comment post timed out');
+        // The next post must already see the connection as dead.
+        expect(client.isConnected, isFalse);
+
+        await Future<void>.delayed(Duration.zero);
+        expect(fakeChannel.closeCount, 1);
+        expect(events, contains(SessionWsEventType.disconnected));
+
+        await subscription.cancel();
+        await client.dispose();
+      });
+
+      test('comment-only client logs instead of throwing when closing the '
+          'timed-out socket fails', () async {
+        final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel(
+          failOnClose: true,
+        );
+        final SessionWsClient client = SessionWsClient(
+          lv: 'lv123456789',
+          startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+          channelFactory: (_, _) async => fakeChannel,
+          postCommentTimeout: const Duration(milliseconds: 50),
+          disconnectOnPostTimeout: true,
+        );
+        await client.connect();
+
+        final List<String> logs = <String>[];
+        final List<Object> unhandled = <Object>[];
+        CommentPostResult? result;
+        await withCapturedDebugPrint(logs, () async {
+          await runZonedGuarded(() async {
+            result = await client.postComment(
+              text: 'a',
+              vpos: 0,
+              isAnonymous: false,
+            );
+            // Let the background disconnect reach the failing close().
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }, (Object error, StackTrace _) => unhandled.add(error));
+        });
+
+        expect(result?.errorMessage, 'Comment post timed out');
+        expect(unhandled, isEmpty);
+        expect(fakeChannel.closeCount, 1);
+        expect(client.isConnected, isFalse);
+        expect(
+          logs,
+          contains(contains('postComment: disconnect after timeout failed')),
+        );
+
+        await client.dispose();
+      });
+
+      test(
+        'full-mode client keeps the connection when a post times out',
+        () async {
+          final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel();
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            channelFactory: (_, _) async => fakeChannel,
+            postCommentTimeout: const Duration(milliseconds: 50),
+          );
+          final List<SessionWsEventType> events = <SessionWsEventType>[];
+          final StreamSubscription<SessionWsEvent> subscription = client.events
+              .listen((SessionWsEvent e) => events.add(e.type));
+          await client.connect();
+
+          final CommentPostResult result = await client.postComment(
+            text: 'a',
+            vpos: 0,
+            isAnonymous: false,
+          );
+          await Future<void>.delayed(Duration.zero);
+
+          expect(result.errorMessage, 'Comment post timed out');
+          expect(client.isConnected, isTrue);
+          expect(fakeChannel.closeCount, 0);
+          expect(events, isNot(contains(SessionWsEventType.disconnected)));
+
+          await subscription.cancel();
+          await client.dispose();
+        },
+      );
+    });
+
+    test(
+      'default channel factory gives up on a silent server (Issue #1029)',
+      () async {
+        final ServerSocket server = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        final List<Socket> accepted = <Socket>[];
+        server.listen(accepted.add);
+        addTearDown(() async {
+          for (final Socket socket in accepted) {
+            socket.destroy();
+          }
+          await server.close();
+        });
+
+        final SessionWsClient client = SessionWsClient(
+          lv: 'lv123456789',
+          webSocketUri: Uri.parse('ws://127.0.0.1:${server.port}/'),
+          connectTimeout: const Duration(milliseconds: 300),
+        );
+        final List<SessionWsEvent> events = <SessionWsEvent>[];
+        final StreamSubscription<SessionWsEvent> subscription = client.events
+            .listen(events.add);
+
+        final Stopwatch stopwatch = Stopwatch()..start();
+        await client.connect();
+
+        final Duration elapsed = stopwatch.elapsed;
+        await Future<void>.delayed(Duration.zero);
+
+        expect(elapsed, lessThan(const Duration(seconds: 2)));
+        expect(client.isConnected, isFalse);
+        expect(
+          events.map((SessionWsEvent e) => e.errorCode),
+          contains(SessionWsErrorCode.connectFailed),
+        );
+
+        await subscription.cancel();
+        await client.dispose();
+      },
+      timeout: const Timeout(Duration(seconds: 5)),
+    );
+
+    group('connect abort (Issue #1029)', () {
+      test(
+        'does not connect when disposed while the channel is pending',
+        () async {
+          final Completer<SessionWsChannel> pending =
+              Completer<SessionWsChannel>();
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+            channelFactory: (_, _) => pending.future,
+          );
+
+          final Future<void> connecting = client.connect();
+          await Future<void>.delayed(Duration.zero);
+          await client.dispose();
+
+          final FakeSessionWsChannel lateChannel = FakeSessionWsChannel();
+          pending.complete(lateChannel);
+          await connecting;
+          await Future<void>.delayed(Duration.zero);
+
+          expect(client.isDisposed, isTrue);
+          expect(client.isConnected, isFalse);
+          expect(lateChannel.sentMessages, isEmpty);
+          expect(lateChannel.closeCount, 1);
+        },
+      );
+
+      test(
+        'does not connect when disconnected while the channel is pending',
+        () async {
+          final Completer<SessionWsChannel> pending =
+              Completer<SessionWsChannel>();
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+            channelFactory: (_, _) => pending.future,
+          );
+          final List<SessionWsEventType> events = <SessionWsEventType>[];
+          final StreamSubscription<SessionWsEvent> subscription = client.events
+              .listen((SessionWsEvent e) => events.add(e.type));
+
+          final Future<void> connecting = client.connect();
+          await Future<void>.delayed(Duration.zero);
+          await client.disconnect();
+
+          final FakeSessionWsChannel lateChannel = FakeSessionWsChannel();
+          pending.complete(lateChannel);
+          await connecting;
+          await Future<void>.delayed(Duration.zero);
+
+          expect(client.isConnected, isFalse);
+          expect(lateChannel.sentMessages, isEmpty);
+          expect(lateChannel.closeCount, 1);
+          expect(events, isNot(contains(SessionWsEventType.connected)));
+
+          await subscription.cancel();
+          await client.dispose();
+        },
+      );
+    });
+
     test('does not log the URL query token when the handshake is '
         'rejected', () async {
       const String token = 'test-audience-token-do-not-log';

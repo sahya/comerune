@@ -11,6 +11,7 @@ class FakeSessionWsChannel implements SessionWsChannel {
     this.failOnKeepSeat = false,
     this.failOnStartWatching = false,
     this.closeDelay = Duration.zero,
+    this.failOnClose = false,
   }) : _incoming = StreamController<dynamic>(),
        _sink = FakeSessionWsSink() {
     _sink.onAdd = (dynamic data) {
@@ -38,6 +39,10 @@ class FakeSessionWsChannel implements SessionWsChannel {
   final bool failOnKeepSeat;
   final bool failOnStartWatching;
   final Duration closeDelay;
+
+  /// When true, [close] counts the call and then throws, like closing a
+  /// socket that is already broken.
+  final bool failOnClose;
   final StreamController<dynamic> _incoming;
   final FakeSessionWsSink _sink;
   final List<dynamic> sentMessages = <dynamic>[];
@@ -56,6 +61,9 @@ class FakeSessionWsChannel implements SessionWsChannel {
   @override
   Future<void> close([int? code, String? reason]) async {
     closeCount += 1;
+    if (failOnClose) {
+      throw StateError('close failed');
+    }
     if (closeDelay > Duration.zero) {
       await Future<void>.delayed(closeDelay);
     }
