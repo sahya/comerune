@@ -5727,7 +5727,8 @@ class _CommentScreenState extends State<CommentScreen>
     final bool fetchFinished =
         previous == TimeshiftFetchStatus.fetching &&
         (current == TimeshiftFetchStatus.paused ||
-            current == TimeshiftFetchStatus.completed);
+            current == TimeshiftFetchStatus.completed ||
+            current == TimeshiftFetchStatus.limitReached);
     if (!fetchFinished || _timeshiftNoticeShown) {
       return;
     }
