@@ -67,6 +67,25 @@ void main() {
       expect(find.text('500件取得'), findsNothing);
     });
 
+    testWidgets('shows the limit instead of completed, and hides the fetch '
+        'buttons even with older comments left (#1068)', (
+      WidgetTester tester,
+    ) async {
+      final FakeTimeshiftFetchController controller =
+          FakeTimeshiftFetchController(
+            status: TimeshiftFetchStatus.limitReached,
+            hasMore: true,
+            totalFetched: 15000,
+          );
+
+      await tester.pumpWidget(_wrap(controller));
+
+      expect(find.text('表示の上限に達しました'), findsOneWidget);
+      expect(find.text('取得完了'), findsNothing);
+      expect(find.text('500件取得'), findsNothing);
+      expect(find.text('全件取得'), findsNothing);
+    });
+
     testWidgets('shows retry button on error', (WidgetTester tester) async {
       final FakeTimeshiftFetchController controller =
           FakeTimeshiftFetchController(status: TimeshiftFetchStatus.error);

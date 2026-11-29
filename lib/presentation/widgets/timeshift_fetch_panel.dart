@@ -66,7 +66,12 @@ class TimeshiftFetchPanel extends StatelessWidget {
               child: LinearProgressIndicator(),
             ),
           if (status == TimeshiftFetchStatus.error) _buildErrorRow(context),
-          if (hasMore && !isFetching && status != TimeshiftFetchStatus.error)
+          // Issue #1068: a full timeline cannot show older comments, so the
+          // fetch buttons are hidden once the limit is reached.
+          if (hasMore &&
+              !isFetching &&
+              status != TimeshiftFetchStatus.error &&
+              status != TimeshiftFetchStatus.limitReached)
             _buildFetchButtons(context),
           if (isFetching) _buildCancelButton(context),
         ],
@@ -92,6 +97,9 @@ class TimeshiftFetchPanel extends StatelessWidget {
       case TimeshiftFetchStatus.completed:
         statusText = AppStrings.timeshift.fetchComplete;
         icon = Icons.check_circle_outline;
+      case TimeshiftFetchStatus.limitReached:
+        statusText = AppStrings.timeshift.fetchLimitReached;
+        icon = Icons.info_outline;
       case TimeshiftFetchStatus.error:
         statusText = AppStrings.timeshift.fetchError;
         icon = Icons.error_outline;

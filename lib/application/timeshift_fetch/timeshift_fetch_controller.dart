@@ -6,8 +6,30 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/connection/ndgr_timeshift_client.dart';
 import '../../domain/models/app_message.dart';
+import '../../domain/models/app_settings.dart';
 
-enum TimeshiftFetchStatus { idle, fetching, paused, completed, error }
+enum TimeshiftFetchStatus {
+  idle,
+  fetching,
+  paused,
+  completed,
+
+  /// The timeline is full, so fetching stopped even though older comments
+  /// may remain (Issue #1068). Older comments would be dropped right after
+  /// they were added.
+  limitReached,
+  error,
+}
+
+/// How many comments the timeline keeps while a timeshift fetch runs
+/// (Issue #1068).
+///
+/// The live capacity comes from the "過去コメント取得数" setting and is
+/// usually smaller than what a timeshift fetch can return. This uses the
+/// largest value that setting offers, which the timeline is already tested
+/// at. Raise it only after measuring memory use and responsiveness on a
+/// device.
+int get timeshiftTimelineCapacity => PastCommentFetchCount.all.displayCapacity;
 
 /// Classified error captured by [TimeshiftFetchController].
 ///
@@ -95,17 +117,27 @@ class TimeshiftFetchController extends ChangeNotifier {
   TimeshiftFetchController({
     required NdgrTimeshiftClient client,
     required void Function(List<AppMessage> messages) onMessages,
+    bool Function()? isTimelineFull,
     int fetchAllBatchSize = 500,
     Duration fetchAllBatchDelay = const Duration(milliseconds: 100),
   }) : _client = client,
        _onMessages = onMessages,
+       _isTimelineFull = isTimelineFull ?? _never,
        _fetchAllBatchSize = fetchAllBatchSize,
        _fetchAllBatchDelay = fetchAllBatchDelay {
     _subscription = _client.events.listen(_handleTimeshiftEvent);
   }
 
+  static bool _never() => false;
+
   final NdgrTimeshiftClient _client;
   final void Function(List<AppMessage> messages) _onMessages;
+
+  /// Whether the timeline that receives [_onMessages] is full (Issue
+  /// #1068). Once it is, fetching more would only add comments that are
+  /// dropped right away, so the fetch stops with
+  /// [TimeshiftFetchStatus.limitReached].
+  final bool Function() _isTimelineFull;
   final int _fetchAllBatchSize;
   final Duration _fetchAllBatchDelay;
 
@@ -197,8 +229,8 @@ class TimeshiftFetchController extends ChangeNotifier {
         return;
       }
     }
-    if (!_client.hasMore) {
-      _setStatus(TimeshiftFetchStatus.completed);
+    if (!_client.hasMore || _isTimelineFull()) {
+      _setStatus(_settledStatus());
       return;
     }
     final int generation = _generation;
@@ -231,8 +263,8 @@ class TimeshiftFetchController extends ChangeNotifier {
       }
       return;
     }
-    if (!_client.hasMore) {
-      _setStatus(TimeshiftFetchStatus.completed);
+    if (!_client.hasMore || _isTimelineFull()) {
+      _setStatus(_settledStatus());
       return;
     }
 
@@ -245,9 +277,10 @@ class TimeshiftFetchController extends ChangeNotifier {
     try {
       while (generation == _generation &&
           _client.hasMore &&
-          !_cancelRequested) {
+          !_cancelRequested &&
+          !_isTimelineFull()) {
         await _track(_client.fetchMore(count: _fetchAllBatchSize));
-        if (_client.hasMore && !_cancelRequested) {
+        if (_client.hasMore && !_cancelRequested && !_isTimelineFull()) {
           await Future<void>.delayed(_fetchAllBatchDelay);
         }
       }
@@ -270,11 +303,21 @@ class TimeshiftFetchController extends ChangeNotifier {
     if (generation != _generation) {
       return;
     }
-    _setStatus(
-      _client.hasMore
-          ? TimeshiftFetchStatus.paused
-          : TimeshiftFetchStatus.completed,
-    );
+    _setStatus(_settledStatus());
+  }
+
+  /// The status after a fetch stops without an error.
+  ///
+  /// A full timeline wins over "completed": the last batch may have pushed
+  /// out older comments, so "取得完了" could claim that every comment is
+  /// shown when it is not (Issue #1068).
+  TimeshiftFetchStatus _settledStatus() {
+    if (_isTimelineFull()) {
+      return TimeshiftFetchStatus.limitReached;
+    }
+    return _client.hasMore
+        ? TimeshiftFetchStatus.paused
+        : TimeshiftFetchStatus.completed;
   }
 
   void _fail(int generation, Object error) {
@@ -298,11 +341,7 @@ class TimeshiftFetchController extends ChangeNotifier {
       );
     }
     if (_status == TimeshiftFetchStatus.fetching) {
-      _setStatus(
-        _client.hasMore
-            ? TimeshiftFetchStatus.paused
-            : TimeshiftFetchStatus.completed,
-      );
+      _setStatus(_settledStatus());
     }
     _isFetchingAll = false;
   }
