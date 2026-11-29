@@ -74,28 +74,23 @@ import 'extension/extension_loader.dart';
 import 'extension/extension_registry.dart';
 import 'extension/extension_scope.dart';
 
-/// Feature flag: タイムシフト（過去放送）コメント取得の有効化。
+/// 終わった放送（タイムシフト）のコメントを取得するかどうか。
 ///
-/// Issue #654: 終了放送では programinfo が `rooms=[]` を返して viewUri が
-/// 取れないため、[TimeshiftViewUriResolver]（視聴ページ → 視聴 WebSocket の
-/// `messageServer`）で viewUri を取得してから `fetchInitial` を呼ぶ。
-/// 取得できないときは理由別の案内ダイアログを出す。
+/// 終わった放送では、programinfo から viewUri が取れないことがある。そのときは
+/// [TimeshiftViewUriResolver] で取得してから `fetchInitial` を呼ぶ。
+/// 取得できないときは、理由に応じた案内ダイアログを出す。
 ///
-/// 緊急停止用のスイッチとして残している。`false` に戻すと取得を行わず、
-/// 検出時に「未対応」ダイアログ（`AppStrings.timeshift.unsupported*`）を
-/// lv ごとに 1 度だけ提示する従来の挙動に戻る。
+/// 緊急停止用。`false` にすると取得せず、「未対応」ダイアログを lv ごとに
+/// 1 度だけ出す。
 ///
-/// フラグや取得の流れを変えるときの確認事項（Issue #1049）:
-/// - ライブで視聴していた放送が再接続の途中で終わった場合は、フラグの値に
-///   かかわらず、取得もダイアログも行わない。ライブで受け取ったコメントが
-///   すでにタイムラインにあるので、取り直すと同じ放送のコメントを二重に
-///   取得することになる。
-/// - この判定は [TimeshiftFetchStarter.onTimeshiftDetected] の先頭にある。
-///   [ConnectionSupervisor.hasStreamedSinceConnectionStart]（今回の接続で
-///   一度でもライブとして受信したか）が `true` なら、何もせずに戻る。
-///   viewUri の取得中にライブの受信が始まった場合も、取得結果を捨てる。
-/// - 終わった放送を最初から開いた場合（今回の接続で一度もライブとして
-///   受信していない）は、従来どおり取得を始める。
+/// ライブで見ていた放送が再接続中に終わったときは、フラグに関係なく、
+/// 取得もダイアログもしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
+/// が [ConnectionSupervisor.hasStreamedSinceConnectionStart] を見て行う。
+/// この判定の理由と代償:
+/// - 取り直すと、受信済みのコメントをもう一度受信する。
+/// - NDGR のコメントは、通常はライブとタイムシフトで ID が揃うので、画面には
+///   二重に出ない。旧方式（legacy）のコメントは ID が揃わないので、二重に出る。
+/// - 取り直さないので、再接続中に取りこぼしたコメントは埋まらない。
 const bool kTimeshiftFetchEnabled = true;
 
 Future<void> main() async {
