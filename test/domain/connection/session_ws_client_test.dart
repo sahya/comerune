@@ -1271,6 +1271,47 @@ void main() {
         await client.dispose();
       });
 
+      test('comment-only client logs instead of throwing when closing the '
+          'timed-out socket fails', () async {
+        final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel(
+          failOnClose: true,
+        );
+        final SessionWsClient client = SessionWsClient(
+          lv: 'lv123456789',
+          startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+          channelFactory: (_, _) async => fakeChannel,
+          postCommentTimeout: const Duration(milliseconds: 50),
+          disconnectOnPostTimeout: true,
+        );
+        await client.connect();
+
+        final List<String> logs = <String>[];
+        final List<Object> unhandled = <Object>[];
+        CommentPostResult? result;
+        await withCapturedDebugPrint(logs, () async {
+          await runZonedGuarded(() async {
+            result = await client.postComment(
+              text: 'a',
+              vpos: 0,
+              isAnonymous: false,
+            );
+            // Let the background disconnect reach the failing close().
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }, (Object error, StackTrace _) => unhandled.add(error));
+        });
+
+        expect(result?.errorMessage, 'Comment post timed out');
+        expect(unhandled, isEmpty);
+        expect(fakeChannel.closeCount, 1);
+        expect(client.isConnected, isFalse);
+        expect(
+          logs,
+          contains(contains('postComment: disconnect after timeout failed')),
+        );
+
+        await client.dispose();
+      });
+
       test(
         'full-mode client keeps the connection when a post times out',
         () async {

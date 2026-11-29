@@ -22,7 +22,11 @@ abstract final class CommentPostTimeBudget {
   /// Waiting for `postCommentResult`.
   static const Duration response = SessionWsClient.defaultPostCommentTimeout;
 
-  /// The longest a single post may take before it returns to the caller.
+  /// The longest the network steps of a single post may take before it
+  /// returns to the caller.
+  ///
+  /// On-device steps are not bounded and not counted here: reading the
+  /// stored session and cancelling the old event subscription.
   static const Duration total = Duration(seconds: 30);
 
   /// Sum of the step bounds above.

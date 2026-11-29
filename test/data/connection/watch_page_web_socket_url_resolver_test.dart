@@ -367,6 +367,22 @@ void main() {
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
     }, timeout: const Timeout(Duration(seconds: 5)));
 
+    test('stops at the fetch deadline when the response headers never arrive '
+        '(Issue #1029)', () async {
+      // Never respond: the request waits for headers until the per-step
+      // limit.
+      handler = (HttpRequest request) {};
+
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final WatchPageWebSocketUrlResult result = await buildResolver(
+        responseTimeout: const Duration(seconds: 30),
+        fetchTimeout: const Duration(milliseconds: 300),
+      ).resolve(lv: 'lv1', userSession: 's');
+
+      expect(result.status, WatchPageWebSocketUrlStatus.unavailable);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
     test('reports unavailable instead of throwing when the connection '
         'fails', () async {
       await server.close(force: true);

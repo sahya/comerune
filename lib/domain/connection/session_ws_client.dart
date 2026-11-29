@@ -156,9 +156,7 @@ class SessionWsClient {
     bool disconnectOnPostTimeout = false,
   }) : _webSocketUriOverride = webSocketUri,
        _channelFactory =
-           channelFactory ??
-           ((Uri uri, Map<String, String> headers) =>
-               _defaultChannelFactory(uri, headers, connectTimeout)),
+           channelFactory ?? channelFactoryWithConnectTimeout(connectTimeout),
        _postCommentTimeout = postCommentTimeout,
        _disconnectOnPostTimeout = disconnectOnPostTimeout,
        _endpointFallbackDelay = endpointFallbackDelay,
@@ -462,9 +460,18 @@ class SessionWsClient {
         _postCommentCompleter = null;
         if (_disconnectOnPostTimeout) {
           // Mark the connection dead right away so the very next post does
-          // not reuse it, then tear it down in the background.
+          // not reuse it, then tear it down in the background. Closing a
+          // dead socket can fail; the caller re-opens a new client anyway,
+          // so the failure is only logged.
           _isConnected = false;
-          unawaited(disconnect());
+          unawaited(
+            disconnect().catchError((Object error) {
+              debugPrint(
+                '[SessionWsClient] postComment: disconnect after timeout '
+                'failed: ${SessionWsLogSanitizer.sanitizeText('$error')}',
+              );
+            }),
+          );
         }
         return const CommentPostResult(
           success: false,
@@ -695,12 +702,14 @@ class SessionWsClient {
     _eventsController.add(event);
   }
 
-  /// The channel factory used when none is given: a real WebSocket that
-  /// gives up after [defaultConnectTimeout].
-  static Future<SessionWsChannel> defaultChannelFactory(
-    Uri uri,
-    Map<String, String> headers,
-  ) => _defaultChannelFactory(uri, headers, defaultConnectTimeout);
+  /// A channel factory that opens a real WebSocket and gives up after
+  /// [connectTimeout], closing a socket that connects later. This is what a
+  /// client uses when no factory is given, with its own connect timeout.
+  static SessionWsChannelFactory channelFactoryWithConnectTimeout(
+    Duration connectTimeout,
+  ) =>
+      (Uri uri, Map<String, String> headers) =>
+          _defaultChannelFactory(uri, headers, connectTimeout);
 
   static Future<SessionWsChannel> _defaultChannelFactory(
     Uri uri,
