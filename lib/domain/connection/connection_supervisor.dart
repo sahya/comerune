@@ -5,6 +5,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'connection_clients.dart';
+// Only the static log sanitizer; the supervisor still talks to the session
+// WebSocket through the abstractions in connection_clients.dart.
+import 'session_ws_client.dart' show SessionWsLogSanitizer;
 
 enum ConnectionStatus {
   idle,
@@ -246,6 +249,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   Uri? _currentNdgrViewApiUri;
   NdgrResumeCursor? _lastNdgrResumeCursor;
   Uri? _currentLegacyWsUrl;
+  bool _hasStreamedSinceConnectionStart = false;
 
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
@@ -257,6 +261,18 @@ class ConnectionSupervisor extends ChangeNotifier {
   DateTime? get lastReceivedAt => _lastReceivedAt;
   ConnectionErrorCode? get lastError => _lastError;
   String? get lastErrorDetail => _lastErrorDetail;
+
+  /// Whether this connection has reached a streaming state
+  /// ([ConnectionStatus.streamingNdgr] / [ConnectionStatus.streamingLegacy])
+  /// at least once since the latest [startConnection].
+  ///
+  /// Lets callers tell "the broadcast was already over when it was opened"
+  /// (`false`) apart from "a broadcast being watched live ended while
+  /// reconnecting" (`true`). Reconnects keep the value; only
+  /// [startConnection] (including [retryConnectionFromTerminal]) resets it
+  /// to `false` (Issue #1017).
+  bool get hasStreamedSinceConnectionStart => _hasStreamedSinceConnectionStart;
+
   WifiIndicatorColor get wifiIndicatorColor => _status.usesGreenWifiIcon
       ? WifiIndicatorColor.green
       : WifiIndicatorColor.red;
@@ -491,7 +507,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   void recordError(ConnectionErrorCode errorCode, {String? errorDetail}) {
     _lastError = errorCode;
-    _lastErrorDetail = errorDetail;
+    _lastErrorDetail = _normalizeErrorDetail(errorDetail);
     notifyListeners();
   }
 
@@ -759,7 +775,7 @@ class ConnectionSupervisor extends ChangeNotifier {
             return false;
           }
           _lastError = failure.errorCode;
-          _lastErrorDetail = failure.errorDetail;
+          _lastErrorDetail = _normalizeErrorDetail(failure.errorDetail);
           if (_status != ConnectionStatus.reconnecting) {
             _transitionTo(
               ConnectionStatus.reconnecting,
@@ -842,6 +858,12 @@ class ConnectionSupervisor extends ChangeNotifier {
       _lastNdgrResumeCursor = null;
       _currentNdgrViewApiUri = null;
       _currentLegacyWsUrl = null;
+      _hasStreamedSinceConnectionStart = false;
+    }
+
+    if (next == ConnectionStatus.streamingNdgr ||
+        next == ConnectionStatus.streamingLegacy) {
+      _hasStreamedSinceConnectionStart = true;
     }
 
     if (incrementReconnectCount) {
@@ -850,7 +872,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (errorCode != null) {
       _lastError = errorCode;
-      _lastErrorDetail = errorDetail;
+      _lastErrorDetail = _normalizeErrorDetail(errorDetail);
     }
 
     _status = next;
@@ -858,6 +880,14 @@ class ConnectionSupervisor extends ChangeNotifier {
       notifyListeners();
     }
     return true;
+  }
+
+  /// URLs are stored without their query, fragment and user info.
+  static String? _normalizeErrorDetail(String? errorDetail) {
+    if (errorDetail == null) {
+      return null;
+    }
+    return SessionWsLogSanitizer.sanitizeText(errorDetail);
   }
 
   void _logInvalidTransition(ConnectionStatus next) {

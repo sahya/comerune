@@ -1,5 +1,4 @@
 import '../../domain/connection/session_ws_client.dart';
-import 'watch_page_web_socket_url_resolver.dart';
 
 /// Upper bounds for each step of posting a comment over a freshly opened
 /// comment-only session WebSocket (Issue #1029).
@@ -13,9 +12,9 @@ abstract final class CommentPostTimeBudget {
   /// Disposing the previous (possibly half-open) client.
   static const Duration disposePrevious = Duration(seconds: 2);
 
-  /// Fetching the watch page to resolve the authenticated WebSocket URL.
-  static const Duration watchPageFetch =
-      WatchPageWebSocketUrlResolver.defaultFetchTimeout;
+  /// Fetching the watch page to resolve the authenticated WebSocket URL
+  /// (the whole fetch, every redirect included).
+  static const Duration watchPageFetch = Duration(seconds: 8);
 
   /// Opening the WebSocket.
   static const Duration connect = SessionWsClient.defaultConnectTimeout;

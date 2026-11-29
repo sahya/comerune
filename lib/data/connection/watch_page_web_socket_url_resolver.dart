@@ -2,94 +2,225 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meta/meta.dart';
+
 import '../../app_logging.dart';
 
-/// Resolves the logged-in viewer's session WebSocket URL from the niconico
-/// watch page (`<script id="embedded-data">` → `site.relive.webSocketUrl`).
+/// Outcome of reading the watch WebSocket URL from a niconico live watch
+/// page.
+enum WatchPageWebSocketUrlStatus {
+  /// The page exposed a non-empty `site.relive.webSocketUrl`.
+  resolved,
+
+  /// The page was read, but `site.relive.webSocketUrl` was empty. For an
+  /// ended program this means the logged-in user cannot watch it right now
+  /// (no timeshift reservation, no ticket, or the viewing period expired).
+  notWatchable,
+
+  /// The page could not be fetched or did not contain the expected data
+  /// (network error, non-200 response, redirect to the mobile site,
+  /// missing or malformed embedded data).
+  unavailable,
+}
+
+/// Result of [WatchPageWebSocketUrlResolver.resolve] and
+/// [parseWatchPageWebSocketUrl].
+@immutable
+class WatchPageWebSocketUrlResult {
+  const WatchPageWebSocketUrlResult.resolved(Uri this.url)
+    : status = WatchPageWebSocketUrlStatus.resolved;
+
+  const WatchPageWebSocketUrlResult.notWatchable()
+    : status = WatchPageWebSocketUrlStatus.notWatchable,
+      url = null;
+
+  const WatchPageWebSocketUrlResult.unavailable()
+    : status = WatchPageWebSocketUrlStatus.unavailable,
+      url = null;
+
+  final WatchPageWebSocketUrlStatus status;
+
+  /// The watch WebSocket URL; non-null only when [status] is
+  /// [WatchPageWebSocketUrlStatus.resolved].
+  final Uri? url;
+}
+
+final RegExp _embeddedDataPattern = RegExp(
+  r'<script[^>]*\bid="embedded-data"[^>]*\bdata-props="([^"]*)"',
+  caseSensitive: false,
+);
+
+/// Extracts `site.relive.webSocketUrl` from the HTML of a watch page.
 ///
-/// Used by the comment-post path before opening a comment-only session
-/// WebSocket. Every failure is reported as `null` so that the caller can
-/// fall back to cookie authentication.
+/// A missing `frontend_id` query parameter is filled with `9`, which the
+/// watch WebSocket expects from web clients. Only `wss://` URLs on a
+/// `nicovideo.jp` host are accepted, because callers send the session
+/// cookie to this URL.
+WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
+  final RegExpMatch? match = _embeddedDataPattern.firstMatch(html);
+  final String? escaped = match?.group(1);
+  if (escaped == null || escaped.isEmpty) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(_unescapeHtmlAttribute(escaped));
+  } on FormatException {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+  if (decoded is! Map<String, dynamic>) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+  final Object? site = decoded['site'];
+  if (site is! Map<String, dynamic>) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+  final Object? relive = site['relive'];
+  if (relive is! Map<String, dynamic>) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+
+  final Object? rawUrl = relive['webSocketUrl'];
+  if (rawUrl != null && rawUrl is! String) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+  if (rawUrl == null || (rawUrl as String).isEmpty) {
+    return const WatchPageWebSocketUrlResult.notWatchable();
+  }
+
+  final Uri? parsed = Uri.tryParse(rawUrl);
+  if (parsed == null ||
+      parsed.scheme != 'wss' ||
+      !_isNicovideoHost(parsed.host)) {
+    return const WatchPageWebSocketUrlResult.unavailable();
+  }
+  final Map<String, String> queryParams = Map<String, String>.from(
+    parsed.queryParameters,
+  );
+  queryParams.putIfAbsent('frontend_id', () => '9');
+  return WatchPageWebSocketUrlResult.resolved(
+    parsed.replace(queryParameters: queryParams),
+  );
+}
+
+bool _isNicovideoHost(String host) {
+  final String lower = host.toLowerCase();
+  return lower == 'nicovideo.jp' || lower.endsWith('.nicovideo.jp');
+}
+
+String _unescapeHtmlAttribute(String input) {
+  String s = input;
+  s = s.replaceAll('&lt;', '<');
+  s = s.replaceAll('&gt;', '>');
+  s = s.replaceAll('&quot;', '"');
+  s = s.replaceAll('&apos;', "'");
+  s = s.replaceAll('&#34;', '"');
+  s = s.replaceAll('&#39;', "'");
+  s = s.replaceAll('&#x22;', '"');
+  s = s.replaceAll('&#x27;', "'");
+  s = s.replaceAll('&#x2F;', '/');
+  s = s.replaceAll('&#47;', '/');
+  s = s.replaceAll('&#60;', '<');
+  s = s.replaceAll('&#62;', '>');
+  s = s.replaceAll('&amp;', '&');
+  return s;
+}
+
+/// Fetches a niconico live watch page with the user's session cookie and
+/// reads the watch WebSocket URL from its embedded data.
+///
+/// Used by the comment-post path and by the timeshift path. Never throws:
+/// every failure is reported as [WatchPageWebSocketUrlStatus.unavailable].
+///
+/// Redirects are followed only within the watch page's own scheme and
+/// host, so the session cookie is never sent to another host.
 class WatchPageWebSocketUrlResolver {
   WatchPageWebSocketUrlResolver({
     HttpClient Function()? httpClientFactory,
     Uri? watchPageBaseUri,
-    Duration fetchTimeout = defaultFetchTimeout,
+    Duration connectionTimeout = const Duration(seconds: 5),
+    Duration responseTimeout = const Duration(seconds: 8),
+    Duration? fetchTimeout,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
-       _watchPageBaseUri = watchPageBaseUri ?? Uri.parse(_watchPageBaseUrl),
+       _watchPageBaseUri =
+           watchPageBaseUri ?? Uri.parse('https://live.nicovideo.jp/watch/'),
+       _connectionTimeout = connectionTimeout,
+       _responseTimeout = responseTimeout,
        _fetchTimeout = fetchTimeout;
-
-  /// Upper bound for the whole watch-page fetch (all redirects, headers and
-  /// body). Part of the comment-post time budget (Issue #1029).
-  static const Duration defaultFetchTimeout = Duration(seconds: 8);
-
-  static const String _watchPageBaseUrl = 'https://live.nicovideo.jp/watch/';
 
   /// Desktop User-Agent for the watch page fetch.
   ///
   /// The mobile Android UA (`Chrome Mobile`) triggers a 302 redirect to
-  /// `sp.live.nicovideo.jp` which serves a mobile page WITHOUT the
+  /// `sp.live.nicovideo.jp`, which serves a mobile page WITHOUT the
   /// `<script id="embedded-data">` tag. A desktop Chrome UA returns the
-  /// desktop page that contains embedded-data with the webSocketUrl.
-  static const String _desktopUserAgent =
+  /// desktop page that contains the embedded data.
+  static const String desktopUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-  static final RegExp _embeddedDataPattern = RegExp(
-    r'<script[^>]*\bid="embedded-data"[^>]*\bdata-props="([^"]*)"',
-    caseSensitive: false,
-  );
-
-  static const int _maxWatchPageRedirects = 5;
+  static const int _maxRedirects = 5;
 
   final HttpClient Function() _httpClientFactory;
   final Uri _watchPageBaseUri;
-  final Duration _fetchTimeout;
+  final Duration _connectionTimeout;
+  final Duration _responseTimeout;
 
-  /// Returns the session WebSocket URL for [lv], or `null` on any failure.
-  Future<Uri?> resolve(String lv, String userSession) async {
-    return _fetchWatchPageWsUrl(_watchPageBaseUri.resolve(lv), userSession);
-  }
+  /// Optional upper bound for the whole fetch (every redirect, headers and
+  /// body). `null` keeps only the per-step limits above.
+  ///
+  /// The per-step limits alone add up across redirects, so the comment-post
+  /// path sets this to keep the post within its time budget (Issue #1029).
+  final Duration? _fetchTimeout;
 
-  Future<Uri?> _fetchWatchPageWsUrl(Uri watchUri, String userSession) async {
+  Future<WatchPageWebSocketUrlResult> resolve({
+    required String lv,
+    required String userSession,
+  }) async {
     HttpClient? httpClient;
     Timer? deadline;
     try {
       httpClient = _httpClientFactory();
-      httpClient.connectionTimeout = const Duration(seconds: 5);
-      // Force-closing the client aborts whatever step is pending (connect,
-      // headers or body read) so the fetch really stops at the deadline. A
-      // plain `Future.timeout` would leave the request running and skip the
-      // `finally` below until the stalled read completed (Issue #1029).
-      final HttpClient client = httpClient;
-      deadline = Timer(_fetchTimeout, () => client.close(force: true));
+      httpClient.connectionTimeout = _connectionTimeout;
+      final Duration? fetchTimeout = _fetchTimeout;
+      if (fetchTimeout != null) {
+        // Force-closing the client fails whatever step is pending (connect,
+        // headers or body read), so the fetch stops at the deadline and the
+        // error is reported as `unavailable` below.
+        final HttpClient client = httpClient;
+        deadline = Timer(fetchTimeout, () => client.close(force: true));
+      }
 
-      Uri currentUri = watchUri;
+      Uri currentUri = _watchPageBaseUri.resolve(lv);
       HttpClientResponse? response;
 
       for (
         int redirectCount = 0;
-        redirectCount <= _maxWatchPageRedirects;
+        redirectCount <= _maxRedirects;
         redirectCount++
       ) {
         final HttpClientRequest request = await httpClient.getUrl(currentUri);
         request.followRedirects = false;
         request.headers.set('Cookie', 'user_session=$userSession');
         request.headers.set('X-Niconico-Session', userSession);
-        request.headers.set('User-Agent', _desktopUserAgent);
+        request.headers.set('User-Agent', desktopUserAgent);
         request.headers.set('Accept', 'text/html');
 
-        response = await request.close().timeout(const Duration(seconds: 8));
+        response = await request.close().timeout(_responseTimeout);
         if (response.statusCode >= 300 && response.statusCode < 400) {
           final String? location = response.headers.value('location');
-          await response.drain<void>();
+          await response.drain<void>().timeout(_responseTimeout);
           if (location == null || location.isEmpty) {
-            return null;
+            return const WatchPageWebSocketUrlResult.unavailable();
           }
           currentUri = currentUri.resolve(location);
-          if (currentUri.host.startsWith('sp.')) {
-            return null;
+          // A redirect to the mobile site (`sp.`) serves no embedded data,
+          // and any other host must not receive the session cookie.
+          if (currentUri.scheme != _watchPageBaseUri.scheme ||
+              currentUri.host != _watchPageBaseUri.host) {
+            return const WatchPageWebSocketUrlResult.unavailable();
           }
+          response = null;
           continue;
         }
 
@@ -98,76 +229,26 @@ class WatchPageWebSocketUrlResolver {
 
       if (response == null || response.statusCode != 200) {
         if (response != null) {
-          await response.drain<void>();
+          await response.drain<void>().timeout(_responseTimeout);
         }
-        return null;
+        return const WatchPageWebSocketUrlResult.unavailable();
       }
 
-      final String body = await response.transform(utf8.decoder).join();
-      return _extractWsUrlFromHtml(body);
-    } on Object catch (e) {
-      appDebugLog('[WatchPageWebSocketUrlResolver] fetch failed: $e');
-      return null;
+      final String body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(_responseTimeout);
+      return parseWatchPageWebSocketUrl(body);
+    } on Object catch (error) {
+      // Only the error type is logged: the request carried the session
+      // cookie and messages from the HTTP stack may echo request details.
+      appDebugLog(
+        '[WatchPageWebSocketUrlResolver] fetch failed: ${error.runtimeType}',
+      );
+      return const WatchPageWebSocketUrlResult.unavailable();
     } finally {
       deadline?.cancel();
       httpClient?.close(force: true);
     }
-  }
-
-  Uri? _extractWsUrlFromHtml(String body) {
-    final RegExpMatch? match = _embeddedDataPattern.firstMatch(body);
-    if (match == null) {
-      return null;
-    }
-
-    final String? escaped = match.group(1);
-    if (escaped == null || escaped.isEmpty) {
-      return null;
-    }
-    final String json = _unescapeHtmlAttribute(escaped);
-    final Object? decoded = jsonDecode(json);
-    if (decoded is! Map<String, dynamic>) {
-      return null;
-    }
-
-    final Object? site = decoded['site'];
-    if (site is! Map<String, dynamic>) {
-      return null;
-    }
-    final Object? relive = site['relive'];
-    if (relive is! Map<String, dynamic>) {
-      return null;
-    }
-    final String? wsUrl = relive['webSocketUrl'] as String?;
-    if (wsUrl == null || wsUrl.isEmpty) {
-      return null;
-    }
-
-    final Uri parsed = Uri.parse(wsUrl);
-    final Map<String, String> queryParams = Map<String, String>.from(
-      parsed.queryParameters,
-    );
-    if (!queryParams.containsKey('frontend_id')) {
-      queryParams['frontend_id'] = '9';
-    }
-    return parsed.replace(queryParameters: queryParams);
-  }
-
-  static String _unescapeHtmlAttribute(String input) {
-    String s = input;
-    s = s.replaceAll('&lt;', '<');
-    s = s.replaceAll('&gt;', '>');
-    s = s.replaceAll('&quot;', '"');
-    s = s.replaceAll('&apos;', "'");
-    s = s.replaceAll('&#34;', '"');
-    s = s.replaceAll('&#39;', "'");
-    s = s.replaceAll('&#x22;', '"');
-    s = s.replaceAll('&#x27;', "'");
-    s = s.replaceAll('&#x2F;', '/');
-    s = s.replaceAll('&#47;', '/');
-    s = s.replaceAll('&#60;', '<');
-    s = s.replaceAll('&#62;', '>');
-    s = s.replaceAll('&amp;', '&');
-    return s;
   }
 }
