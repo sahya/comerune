@@ -1282,19 +1282,27 @@ void main() {
           ..responseStatusCode = status
           ..responseBody = body;
         final List<String> lookups = <String>[];
+        final ProgramInfoWatchPageLookup? lookup = withLookup
+            ? ({required String lv, required String userSession}) {
+                lookups.add('$lv/$userSession');
+                return page?.call() ??
+                    Future<WatchPageWebSocketUrlResult>.value(
+                      const WatchPageWebSocketUrlResult.unavailable(),
+                    );
+              }
+            : null;
         final ProgramInfoResolver resolver = ProgramInfoResolver(
           httpClient: httpClient,
-          watchPageLookup: withLookup
-              ? ({required String lv, required String userSession}) {
-                  lookups.add('$lv/$userSession');
-                  return page?.call() ??
-                      Future<WatchPageWebSocketUrlResult>.value(
-                        const WatchPageWebSocketUrlResult.unavailable(),
-                      );
-                }
-              : null,
         );
-        return (resolver: resolver, lookups: lookups);
+        return (
+          resolver: resolver,
+          resolve: () => resolver.resolve(
+            lv: 'lv123',
+            userSession: 'session',
+            watchPageLookup: lookup,
+          ),
+          lookups: lookups,
+        );
       }
 
       Matcher failure({required int? statusCode, bool notFound = false}) {
@@ -1321,10 +1329,7 @@ void main() {
               WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: true),
         );
 
-        final ProgramInfo info = await built.resolver.resolve(
-          lv: 'lv123',
-          userSession: 'session',
-        );
+        final ProgramInfo info = await built.resolve();
 
         expect(info.isTimeshift, isTrue);
         expect(info.viewUri, isNull);
@@ -1343,10 +1348,7 @@ void main() {
           ),
         );
 
-        final ProgramInfo info = await built.resolver.resolve(
-          lv: 'lv123',
-          userSession: 'session',
-        );
+        final ProgramInfo info = await built.resolve();
 
         expect(info.isTimeshift, isTrue);
         built.resolver.dispose();
@@ -1361,7 +1363,7 @@ void main() {
           );
 
           await expectLater(
-            built.resolver.resolve(lv: 'lv123', userSession: 'session'),
+            built.resolve(),
             failure(statusCode: 404, notFound: true),
           );
           built.resolver.dispose();
@@ -1388,10 +1390,7 @@ void main() {
             page: entry.value,
           );
 
-          await expectLater(
-            built.resolver.resolve(lv: 'lv123', userSession: 'session'),
-            failure(statusCode: 404),
-          );
+          await expectLater(built.resolve(), failure(statusCode: 404));
           expect(built.lookups, hasLength(1));
           built.resolver.dispose();
         });
@@ -1403,10 +1402,7 @@ void main() {
           withLookup: false,
         );
 
-        await expectLater(
-          built.resolver.resolve(lv: 'lv123', userSession: 'session'),
-          failure(statusCode: 404),
-        );
+        await expectLater(built.resolve(), failure(statusCode: 404));
         built.resolver.dispose();
       });
 
@@ -1419,7 +1415,7 @@ void main() {
           );
 
           await expectLater(
-            built.resolver.resolve(lv: 'lv123', userSession: 'session'),
+            built.resolve(),
             throwsA(
               isA<ProgramInfoResolveException>()
                   .having(
@@ -1452,10 +1448,7 @@ void main() {
           }),
         );
 
-        final ProgramInfo info = await built.resolver.resolve(
-          lv: 'lv123',
-          userSession: 'session',
-        );
+        final ProgramInfo info = await built.resolve();
 
         expect(info.isTimeshift, isFalse);
         expect(built.lookups, isEmpty);
@@ -1468,16 +1461,20 @@ void main() {
         int lookups = 0;
         final ProgramInfoResolver resolver = ProgramInfoResolver(
           httpClient: httpClient,
-          watchPageLookup: ({required String lv, required String userSession}) {
-            lookups += 1;
-            return Future<WatchPageWebSocketUrlResult>.value(
-              const WatchPageWebSocketUrlResult.notFound(),
-            );
-          },
         );
 
         await expectLater(
-          resolver.resolve(lv: 'lv123', userSession: 'session'),
+          resolver.resolve(
+            lv: 'lv123',
+            userSession: 'session',
+            watchPageLookup:
+                ({required String lv, required String userSession}) {
+                  lookups += 1;
+                  return Future<WatchPageWebSocketUrlResult>.value(
+                    const WatchPageWebSocketUrlResult.notFound(),
+                  );
+                },
+          ),
           throwsA(isA<SocketException>()),
         );
         expect(lookups, 0);
@@ -1568,6 +1565,7 @@ void main() {
 /// A resolver with a recording watch page lookup (#1069).
 typedef _ResolverWithLookups = ({
   ProgramInfoResolver resolver,
+  Future<ProgramInfo> Function() resolve,
   List<String> lookups,
 });
 

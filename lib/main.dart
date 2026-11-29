@@ -577,11 +577,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _sessionWsClient = _SessionWsClientAdapter(
       lvProvider: () => _currentLv,
       userSessionProvider: () => widget.userSessionStore.load(),
-      // Issue #1069: programinfo can answer 404 for an ended program whose
-      // watch page still works, so the resolver reads the watch page then.
-      programInfoResolver: ProgramInfoResolver(
-        watchPageLookup: _watchPageWebSocketUrlResolver.resolve,
-      ),
+      programInfoResolver: ProgramInfoResolver(),
       watchPageWebSocketUrlResolver: _watchPageWebSocketUrlResolver,
       onProgramTitleResolved: (String title) {
         _programTitleNotifier.value = title;
@@ -619,7 +615,10 @@ class _ComeruneAppState extends State<ComeruneApp> {
       onTimeshiftDetected: (Uri? viewApiUri) {
         unawaited(_timeshiftFetchStarter.onTimeshiftDetected(viewApiUri));
       },
-      // Issue #1069: 番組情報と視聴ページがどちらも 404 なら、理由を案内する。
+      // Issue #1069: 番組情報が 404 でも視聴ページが使える終了番組があるため、
+      // 404 のときは視聴ページを読む。番組情報と視聴ページがどちらも 404
+      // なら、理由を案内する。
+      programInfoWatchPageLookup: _watchPageWebSocketUrlResolver.resolve,
       onProgramNotFound: () {
         if (mounted) {
           _showProgramNotFoundDialogIfNeeded();
@@ -1002,6 +1001,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     void Function(DateTime beginAt)? onBeginAtResolved,
     void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
     void Function(Uri? viewApiUri)? onTimeshiftDetected,
+    ProgramInfoWatchPageLookup? programInfoWatchPageLookup,
     void Function()? onProgramNotFound,
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
@@ -1013,6 +1013,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
        _onBeginAtResolved = onBeginAtResolved,
        _onVposBaseAtResolved = onVposBaseAtResolved,
        _onTimeshiftDetected = onTimeshiftDetected,
+       _programInfoWatchPageLookup = programInfoWatchPageLookup,
        _onProgramNotFound = onProgramNotFound;
 
   final String Function() _lvProvider;
@@ -1025,6 +1026,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final void Function(DateTime beginAt)? _onBeginAtResolved;
   final void Function(DateTime vposBaseAt)? _onVposBaseAtResolved;
   final void Function(Uri? viewApiUri)? _onTimeshiftDetected;
+
+  /// Reads the watch page when programinfo answers 404 (Issue #1069).
+  final ProgramInfoWatchPageLookup? _programInfoWatchPageLookup;
   final void Function()? _onProgramNotFound;
   final StreamController<reconnect.SessionWsEvent> _eventsController =
       StreamController<reconnect.SessionWsEvent>.broadcast();
@@ -1056,6 +1060,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
+        watchPageLookup: _programInfoWatchPageLookup,
       );
       // Notify callbacks in dependency order:
       //   1. title — no dependencies, shown first in the UI header.

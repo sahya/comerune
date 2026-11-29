@@ -30,11 +30,9 @@ class ProgramInfoResolver {
     HttpClient Function()? httpClientFactory,
     String userAgent = defaultUserAgent,
     Duration connectionTimeout = const Duration(seconds: 10),
-    ProgramInfoWatchPageLookup? watchPageLookup,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _userAgent = userAgent,
-       _connectionTimeout = connectionTimeout,
-       _watchPageLookup = watchPageLookup {
+       _connectionTimeout = connectionTimeout {
     if (httpClient != null) {
       _seedHttpClient = httpClient;
     }
@@ -49,10 +47,6 @@ class ProgramInfoResolver {
   final HttpClient Function() _httpClientFactory;
   final String _userAgent;
   final Duration _connectionTimeout;
-
-  /// Reads the watch page when programinfo answers 404 (Issue #1069).
-  /// `null` keeps the plain 404 failure.
-  final ProgramInfoWatchPageLookup? _watchPageLookup;
   HttpClient? _seedHttpClient;
   HttpClient? _httpClient;
 
@@ -86,15 +80,17 @@ class ProgramInfoResolver {
   /// Throws [ProgramInfoResolveException] on failure, including when a
   /// non-ended program has no usable view URI.
   ///
-  /// When programinfo answers 404, the watch page is read instead (Issue
-  /// #1069; seen on ended official programs). If it says the program has
-  /// ended, an ended [ProgramInfo] without a view URI is returned, so the
-  /// caller looks the view URI up as in Issue #654. If the watch page is
-  /// also 404, the exception has [ProgramInfoResolveException.programNotFound]
-  /// set.
+  /// When programinfo answers 404 and [watchPageLookup] is given, the watch
+  /// page is read instead (Issue #1069; seen on ended official programs).
+  /// If it says the program has ended, an ended [ProgramInfo] without a view
+  /// URI is returned, so the caller looks the view URI up as in Issue #654.
+  /// If the watch page is also 404, the exception has
+  /// [ProgramInfoResolveException.programNotFound] set. Without
+  /// [watchPageLookup], a 404 is a plain failure.
   Future<ProgramInfo> resolve({
     required String lv,
     String userSession = '',
+    ProgramInfoWatchPageLookup? watchPageLookup,
   }) async {
     final Uri uri = Uri.parse('$_live2BaseUrl/watch/$lv/programinfo');
     final HttpClientRequest request = await _activeHttpClient.getUrl(uri);
@@ -113,7 +109,11 @@ class ProgramInfoResolver {
       // the status is needed (Issue #1069).
       await response.drain<void>();
       if (statusCode == HttpStatus.notFound) {
-        final ProgramInfo? ended = await _resolveAfterNotFound(lv, userSession);
+        final ProgramInfo? ended = await _resolveAfterNotFound(
+          lv,
+          userSession,
+          watchPageLookup,
+        );
         if (ended != null) {
           return ended;
         }
@@ -411,8 +411,8 @@ class ProgramInfoResolver {
   Future<ProgramInfo?> _resolveAfterNotFound(
     String lv,
     String userSession,
+    ProgramInfoWatchPageLookup? lookup,
   ) async {
-    final ProgramInfoWatchPageLookup? lookup = _watchPageLookup;
     if (lookup == null) {
       return null;
     }
