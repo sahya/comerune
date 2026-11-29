@@ -456,6 +456,20 @@ final class ConnectionStrings {
 
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
   String get nonRetryableNotice => '再接続しても解消しません。';
+
+  /// 番組が見つからないときのダイアログのタイトル。
+  ///
+  /// Issue #1069: 番組情報と視聴ページがどちらも 404 のとき、lv ごとに
+  /// 1 回だけ表示する。
+  String get programNotFoundDialogTitle => '番組が見つかりません';
+
+  /// 番組が見つからないときのダイアログの本文。
+  String get programNotFoundDialogBody =>
+      'この番組は存在しないか、削除された可能性があります。\n'
+      '番組 ID や URL が正しいか確認してください。';
+
+  /// 番組が見つからないときのダイアログの確認ボタン。
+  String get programNotFoundDialogConfirm => 'OK';
 }
 
 /// `CommentDisplaySettingsScreen`（コメント表示設定画面）で使用する文字列の集約。

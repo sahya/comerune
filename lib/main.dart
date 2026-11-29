@@ -615,6 +615,15 @@ class _ComeruneAppState extends State<ComeruneApp> {
       onTimeshiftDetected: (Uri? viewApiUri) {
         unawaited(_timeshiftFetchStarter.onTimeshiftDetected(viewApiUri));
       },
+      // Issue #1069: 番組情報が 404 でも視聴ページが使える終了番組があるため、
+      // 404 のときは視聴ページを読む。番組情報と視聴ページがどちらも 404
+      // なら、理由を案内する。
+      programInfoWatchPageLookup: _watchPageWebSocketUrlResolver.resolve,
+      onProgramNotFound: () {
+        if (mounted) {
+          _showProgramNotFoundDialogIfNeeded();
+        }
+      },
     );
     _ndgrClient = _NdgrClientAdapter(
       client: ndgr_impl.NdgrClient(),
@@ -744,9 +753,26 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 
+  /// Issue #1069: 番組情報と視聴ページがどちらも 404（その ID の番組が
+  /// 無い）のときに、理由を案内する。
+  ///
+  /// 同じ lv では 1 度だけ、などの条件は [_showTimeshiftDialogIfNeeded] と
+  /// 共通にする（番組が無ければタイムシフトの案内は出ないため、提示済みの
+  /// 記録を共有しても重ならない）。
+  void _showProgramNotFoundDialogIfNeeded() {
+    _showTimeshiftDialogIfNeeded(
+      dialogKey: const Key('program-not-found-dialog'),
+      confirmKey: const Key('program-not-found-dialog-confirm'),
+      title: AppStrings.connection.programNotFoundDialogTitle,
+      body: AppStrings.connection.programNotFoundDialogBody,
+      confirmLabel: AppStrings.connection.programNotFoundDialogConfirm,
+    );
+  }
+
   /// タイムシフトの案内ダイアログを出す共通の本体。
-  /// [_showTimeshiftUnsupportedDialogIfNeeded] と
-  /// [_showTimeshiftUnavailableDialogIfNeeded] から呼ばれる。
+  /// [_showTimeshiftUnsupportedDialogIfNeeded]、
+  /// [_showTimeshiftUnavailableDialogIfNeeded]、
+  /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
   /// 次の場合は出さない:
   /// - 番組を開いていない（`_currentLv` が空）。
@@ -975,6 +1001,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     void Function(DateTime beginAt)? onBeginAtResolved,
     void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
     void Function(Uri? viewApiUri)? onTimeshiftDetected,
+    ProgramInfoWatchPageLookup? programInfoWatchPageLookup,
+    void Function()? onProgramNotFound,
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
@@ -984,7 +1012,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
        _onBroadcasterNameResolved = onBroadcasterNameResolved,
        _onBeginAtResolved = onBeginAtResolved,
        _onVposBaseAtResolved = onVposBaseAtResolved,
-       _onTimeshiftDetected = onTimeshiftDetected;
+       _onTimeshiftDetected = onTimeshiftDetected,
+       _programInfoWatchPageLookup = programInfoWatchPageLookup,
+       _onProgramNotFound = onProgramNotFound;
 
   final String Function() _lvProvider;
   final Future<String> Function() _userSessionProvider;
@@ -996,6 +1026,10 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final void Function(DateTime beginAt)? _onBeginAtResolved;
   final void Function(DateTime vposBaseAt)? _onVposBaseAtResolved;
   final void Function(Uri? viewApiUri)? _onTimeshiftDetected;
+
+  /// Reads the watch page when programinfo answers 404 (Issue #1069).
+  final ProgramInfoWatchPageLookup? _programInfoWatchPageLookup;
+  final void Function()? _onProgramNotFound;
   final StreamController<reconnect.SessionWsEvent> _eventsController =
       StreamController<reconnect.SessionWsEvent>.broadcast();
 
@@ -1026,6 +1060,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
+        watchPageLookup: _programInfoWatchPageLookup,
       );
       // Notify callbacks in dependency order:
       //   1. title — no dependencies, shown first in the UI header.
@@ -1108,6 +1143,11 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     } on ProgramInfoResolveException catch (error) {
       if (error.title != null) {
         _onProgramTitleResolved?.call(error.title!);
+      }
+      // Issue #1069: tell the user why nothing arrives. The WebSocket
+      // fallback below still runs, as it did before.
+      if (error.programNotFound) {
+        _onProgramNotFound?.call();
       }
       appDebugLog(
         '[SessionWsClientAdapter] programinfo resolution failed, '

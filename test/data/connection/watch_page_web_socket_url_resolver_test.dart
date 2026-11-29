@@ -19,12 +19,17 @@ String _watchPage(Map<String, Object?> props) {
       '</body></html>';
 }
 
-Map<String, Object?> _props({Object? webSocketUrl = _absent}) {
+Map<String, Object?> _props({
+  Object? webSocketUrl = _absent,
+  Object? programStatus = _absent,
+}) {
   final Map<String, Object?> relive = <String, Object?>{};
   if (!identical(webSocketUrl, _absent)) {
     relive['webSocketUrl'] = webSocketUrl;
   }
   return <String, Object?>{
+    if (!identical(programStatus, _absent))
+      'program': <String, Object?>{'status': programStatus},
     'site': <String, Object?>{'relive': relive},
   };
 }
@@ -92,6 +97,52 @@ void main() {
         WatchPageWebSocketUrlStatus.notWatchable,
         reason: 'webSocketUrl key missing',
       );
+    });
+
+    test('reports an ended program from program.status (#1069)', () {
+      final WatchPageWebSocketUrlResult resolved = parseWatchPageWebSocketUrl(
+        _watchPage(
+          _props(
+            webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+            programStatus: 'ENDED',
+          ),
+        ),
+      );
+      final WatchPageWebSocketUrlResult notWatchable =
+          parseWatchPageWebSocketUrl(
+            _watchPage(_props(webSocketUrl: '', programStatus: 'ENDED')),
+          );
+
+      expect(resolved.status, WatchPageWebSocketUrlStatus.resolved);
+      expect(resolved.programEnded, isTrue);
+      expect(notWatchable.status, WatchPageWebSocketUrlStatus.notWatchable);
+      expect(notWatchable.programEnded, isTrue);
+    });
+
+    test('does not report an ended program for any other program.status '
+        '(#1069)', () {
+      for (final Object? status in <Object?>[
+        'ON_AIR',
+        'RELEASED',
+        'ended',
+        '',
+        null,
+        42,
+        _absent,
+      ]) {
+        expect(
+          parseWatchPageWebSocketUrl(
+            _watchPage(
+              _props(
+                webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+                programStatus: status,
+              ),
+            ),
+          ).programEnded,
+          isFalse,
+          reason: 'program.status: $status',
+        );
+      }
     });
 
     final Map<String, String> unavailablePages = <String, String>{
@@ -293,6 +344,22 @@ void main() {
       );
 
       expect(result.status, WatchPageWebSocketUrlStatus.unavailable);
+    });
+
+    test('reports notFound for a 404 response (#1069)', () async {
+      handler = (HttpRequest request) async {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      };
+
+      final WatchPageWebSocketUrlResult result = await buildResolver().resolve(
+        lv: 'lv1',
+        userSession: 's',
+      );
+
+      expect(result.status, WatchPageWebSocketUrlStatus.notFound);
+      expect(result.url, isNull);
+      expect(result.programEnded, isFalse);
     });
 
     test('reports unavailable for a non-200 response', () async {

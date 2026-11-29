@@ -136,6 +136,16 @@ void main() {
       expect(connectedUri, isNull);
     });
 
+    test('fails with watchPageUnavailable when the watch page is 404, as '
+        'before notFound existed (#1069)', () async {
+      final TimeshiftViewUriResult result = await start(
+        buildResolver(const WatchPageWebSocketUrlResult.notFound()),
+      );
+
+      expect(result.failure, TimeshiftViewUriFailure.watchPageUnavailable);
+      expect(connectedUri, isNull);
+    });
+
     test('fails with sessionFailed when the WebSocket closes before '
         'messageServer', () async {
       final Future<TimeshiftViewUriResult> pending = start(
