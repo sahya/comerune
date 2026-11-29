@@ -76,7 +76,7 @@ import 'extension/extension_scope.dart';
 
 /// 終わった放送（タイムシフト）のコメントを取得するかどうか。
 ///
-/// 終わった放送では programinfo から viewUri が取れないので、
+/// 終わった放送では、programinfo から viewUri が取れないことがある。そのときは
 /// [TimeshiftViewUriResolver] で取得してから `fetchInitial` を呼ぶ。
 /// 取得できないときは、理由に応じた案内ダイアログを出す。
 ///
@@ -86,9 +86,9 @@ import 'extension/extension_scope.dart';
 /// ライブで見ていた放送が再接続中に終わったときは、フラグに関係なく、
 /// 取得もダイアログもしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
 /// が [ConnectionSupervisor.hasStreamedSinceConnectionStart] を見て行う。
-/// この判定を変えるときの注意:
+/// この判定の理由と代償:
 /// - 取り直すと、受信済みのコメントをもう一度受信する。
-/// - NDGR のコメントはライブとタイムシフトで ID が揃うので、画面には
+/// - NDGR のコメントは、通常はライブとタイムシフトで ID が揃うので、画面には
 ///   二重に出ない。旧方式（legacy）のコメントは ID が揃わないので、二重に出る。
 /// - 取り直さないので、再接続中に取りこぼしたコメントは埋まらない。
 const bool kTimeshiftFetchEnabled = true;
