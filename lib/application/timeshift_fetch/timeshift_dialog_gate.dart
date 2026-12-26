@@ -24,9 +24,10 @@ class TimeshiftDialogGate {
   ///   broadcast watched live just ended while reconnecting, so only the
   ///   "broadcast ended" status is shown (Issue #1017). [lv] is not
   ///   recorded, so when the user opens the ended program again and a
-  ///   notice is needed, it is shown once then. `TimeshiftFetchStarter`
-  ///   normally stops earlier on the same condition; it is checked here too
-  ///   so that it holds for every caller.
+  ///   notice is needed, it is shown once then. Notices that come through
+  ///   `TimeshiftFetchStarter` are normally stopped there on the same
+  ///   condition; the others (login required, program not found) are
+  ///   stopped only here.
   /// - A notice was already shown for the same [lv], whichever it was.
   bool tryAcquire({required String lv, required bool hasStreamedLive}) {
     if (lv.isEmpty) {
