@@ -101,7 +101,7 @@ void main() {
     );
 
     test(
-      'does not notify stall before first frame and stop aborts provided client connection',
+      'does not notify stall before response headers and stop aborts provided client connection',
       () async {
         final HttpServer server = await HttpServer.bind(
           InternetAddress.loopbackIPv4,
