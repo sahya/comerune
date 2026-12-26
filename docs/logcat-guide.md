@@ -16,7 +16,7 @@
 
 - Dart のログは、すべて `flutter` タグに出ます。クラスは、本文の先頭にある `[SelectScreen]` のような `[クラス名]` で見分けます。
 - `appErrorLog` の行には `[クラス名]` が付かないものがあります。クラス名で絞ると見落とすので、[3 章](#3-目的別キーワード)の文言で探してください。
-- Kotlin の `Log.*` を使っているのは読み上げ機能だけです。接続・フォロー・お気に入りのログには含まれません。
+- アプリの Kotlin コードで `Log.*` を使っているのは、読み上げ機能だけです。接続・フォロー・お気に入りのログには含まれません。
 
 ## 2. 基本の手順
 
@@ -25,7 +25,7 @@
 最初から絞り込まず、`flutter` タグを丸ごと保存してから検索します。絞り込みながら取ると、`[クラス名]` の付かないエラー行や、2 行目以降のスタックトレースが消えるためです。
 
 ```bash
-# 端末が 1 台だけ見えていることを確認する
+# リポジトリのルートで実行する。端末が 1 台だけ見えていることを確認する
 adb devices
 
 # 古いログを消してから、記録を始める（Ctrl+C で終了）
@@ -38,10 +38,10 @@ adb logcat -v time -s flutter > .local/logcat.txt
 
 ### 2.2 保存したログを検索する
 
-まず、[3 章](#3-目的別キーワード)の必須ログをまとめて拾います。
+まず、[3 章](#3-目的別キーワード)の必須ログをまとめて拾います。`newComment:` は行数が多いので、ここには含めていません。受信が止まる不具合のときに、別に検索してください。
 
 ```bash
-grep -nE 'startConnection\(|connect skipped\(|program tapped|favorite status refresh|SessionWsClient|FlutterError|PlatformDispatcher' .local/logcat.txt
+grep -nE 'startConnection\(|connect skipped\(|program tapped|favorite status refresh|Unexpected error during program fetch|SessionWsClient|FlutterError|PlatformDispatcher' .local/logcat.txt
 ```
 
 次に、気になった行の前後を見ます。
@@ -78,7 +78,7 @@ adb logcat -d -v time -b crash
 
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
-| 必須 | `[SelectScreen] startConnection(source=` | × | 接続を始めた。`source` は操作元（`submit` は入力欄の確定、`manual-button` は接続ボタン、`follow-program` はフォロー、`favorite-user` はお気に入り）。末尾が `=> false` なら開始できていない |
+| 必須 | `[SelectScreen] startConnection(source=` | × | 接続を始めた。`source` は操作元（`submit` は入力欄の確定、`manual-button` は接続ボタン、`follow-program` はフォロー中の番組か自分の放送、`favorite-user` はお気に入り）。末尾が `=> false` なら開始できていない |
 | 必須 | `[SelectScreen] connect skipped(source=` | × | 接続せずに戻った。`empty` は未入力、`status=` は別の接続が動作中、`lv parse failed` は番組 ID を読み取れなかった |
 | 必須 | `[SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API` | × | 番組情報を取得できた。`status` が `onAir` なら放送中、`ended` なら終了した番組 |
 | 任意 | `[ProgramInfoResolver] response data keys:` | ○ | 番組情報の応答を受け取った（項目名だけが出る） |
@@ -107,17 +107,19 @@ adb logcat -d -v time -b crash
 2. `channel ready` — つながった
 3. `sending startWatching...` → `startWatching sent` — 視聴の開始を伝えた
 
-`channel open failed:` は 2 に、`startWatching failed:` は 3 に失敗したことを表します。`cancelled, closing channel` は、つながる前に停止や切断をしたときに出ます。
+`channel open failed:` は 2 に、`startWatching failed:` は 3 に失敗したことを表します。`cancelled, closing channel` は、つながるのを待つ間に停止や切断をしたときに出ます。
+
+`startWatching sent` の後、コメントサーバーの接続先が届かずに時間切れになっても、logcat には何も出ません。[4 章](#4-logcat-に出ないものの調べ方)のエラーコードで確かめてください。
 
 `mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。
 
 ### 受信と再接続
 
-**NDGR・旧方式・再接続の処理には、logcat に出るログがありません。** 次の手がかりと、[4 章](#4-logcat-に出ないものの調べ方)の方法で補います。
+**NDGR と旧方式の接続・切断や、再接続の開始・成功・失敗を示すログは、logcat に出ません。** 次の手がかりと、[4 章](#4-logcat-に出ないものの調べ方)の方法で補います。
 
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
-| 必須 | `[CommentScreen] newComment:` | × | コメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
+| 必須 | `[CommentScreen] newComment:` | × | コメント画面を開いている間に、チャットのコメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
 | 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した |
 
 同じ接続先に NDGR でつなぎ直したときは、どちらの行も手がかりになりません。コメントの少ない番組では `newComment:` の間隔も空くので、画面の再接続回数と合わせて判断してください。
@@ -126,7 +128,7 @@ adb logcat -d -v time -b crash
 
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
-| 必須 | `[SelectScreen] follow program tapped:` | × | フォロー中の番組をタップした。直後に `startConnection(source=follow-program` か `connect skipped(` が続く |
+| 必須 | `[SelectScreen] follow program tapped:` | × | フォロー中の番組か自分の放送をタップした。直後に `startConnection(source=follow-program` か `connect skipped(` が続く |
 | 必須 | `Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた |
 | 任意 | `[MyProgramRepository]` | × | 自分の放送をどの経路で取得したか。`cache=Hit` / `cache=Miss` / `cache=Expire` は予備の経路のキャッシュの状態 |
 | 任意 | `Error fetching own program from` | × | 自分の放送の取得で例外が起きた（`[クラス名]` なし） |
@@ -137,7 +139,7 @@ adb logcat -d -v time -b crash
 
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
-| 必須 | `[SelectScreen] favorite status refresh` | × | 放送状態の確認の `start`（登録人数）と `done`（放送中の人数）。`done` がなければ途中で止まっている |
+| 必須 | `[SelectScreen] favorite status refresh` | × | 放送状態の確認の `start`（登録人数）と `done`（放送中の人数）。`done` がなければ、確認が終わっていないか、終わる前に画面が閉じられた。お気に入りが 0 人なら、どちらも出ない |
 | 必須 | `[SelectScreen] favorite program tapped:` | × | お気に入りの番組をタップした。直後に `startConnection(source=favorite-user` か `connect skipped(` が続く |
 | 任意 | `[FavoriteUserLiveChecker]` | × | ユーザーごとの確認結果。`http=`、`rate-limited`、`on-air program=`、`(not on-air)` を見る |
 | 任意 | `Error checking broadcast status for favorite user` | × | 通信などの例外（`[クラス名]` なし） |
@@ -170,6 +172,8 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | 番組情報が 404 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended` |
 | 終了した番組のコメント取得 | `NdgrTimeshiftClient` / `TimeshiftFetchController` | `Timeshift fetch failed`、`Timeshift event error:` |
 | フォロー中の番組一覧 | `FollowProgramRepository` | `Failed to fetch follow programs: HTTP`、`Error fetching follow programs:` |
+
+リリースビルドの `[FlutterError]` と `[PlatformDispatcher.onError]` のスタックトレースは、難読化されていて、そのままでは読めません。戻し方は [debug-info-policy.md](debug-info-policy.md) にあります。
 
 ### アプリの「デバッグモード」（リリースビルドでも使える）
 
@@ -208,12 +212,12 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 - [ ] `startConnection(` が出て、`=> true` になっているか。出ていなければ `connect skipped(` の理由は何か
 - [ ] `Resolved NDGR endpoint via programinfo API` と `falling back to WebSocket` のどちらに進んだか
 - [ ] フォールバックしたなら、`[SessionWsClient] connect:` はどの段階で止まったか
-- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続: ` の回数はどうか
+- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続: ` の回数（つなぎ直している間だけ 1 以上になる）はどうか
 - [ ] `[FlutterError]` か `[PlatformDispatcher.onError]` が出ていないか
 
 ## 6. 共有する前に伏せるもの
 
-デバッグビルドのログには、個人や番組を特定できる値が残ります。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
+ログには、個人や番組を特定できる値が残ります。リリースビルドのログも同じです。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
 
 | 伏せるもの | 出る場所の例 |
 |---|---|
