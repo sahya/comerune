@@ -3709,188 +3709,215 @@ class _CommentScreenState extends State<CommentScreen>
                     onTap: widget.callbacks.onSpeechMuteToggled,
                   ),
                 Expanded(
-                  child: Stack(
-                    children: <Widget>[
-                      if (showSearchEmptyState)
-                        Builder(
-                          key: const Key('comment-search-empty'),
-                          builder: (BuildContext context) {
-                            // Show the user's query in the empty state so they
-                            // can confirm what was searched for. Truncate long
-                            // queries to keep the AppBar-below area tidy.
-                            //
-                            // Truncate by grapheme cluster (via the
-                            // `characters` package) rather than UTF-16 code
-                            // units so we never slice an emoji / surrogate
-                            // pair in half and render `\uFFFD`.
-                            final String trimmedQuery = _searchQuery.trim();
-                            final Characters queryChars =
-                                trimmedQuery.characters;
-                            final String displayQuery = queryChars.length > 20
-                                ? '${queryChars.take(20)}...'
-                                : trimmedQuery;
-                            final String emptyMessage =
-                                '"$displayQuery" は見つかりません';
-                            // The visible text keeps the quotes for visual
-                            // emphasis, but the Semantics label drops them so
-                            // screen readers (e.g. TalkBack) do not literally
-                            // announce "double quote".
-                            final String semanticsLabel =
-                                '検索結果: $displayQuery は見つかりません';
-                            return Center(
-                              child: Semantics(
-                                label: semanticsLabel,
-                                child: Text(emptyMessage),
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints area) => Column(
+                      children: <Widget>[
+                        Expanded(
+                          child: Stack(
+                            children: <Widget>[
+                              if (showSearchEmptyState)
+                                Builder(
+                                  key: const Key('comment-search-empty'),
+                                  builder: (BuildContext context) {
+                                    // Show the user's query in the empty state so they
+                                    // can confirm what was searched for. Truncate long
+                                    // queries to keep the AppBar-below area tidy.
+                                    //
+                                    // Truncate by grapheme cluster (via the
+                                    // `characters` package) rather than UTF-16 code
+                                    // units so we never slice an emoji / surrogate
+                                    // pair in half and render `\uFFFD`.
+                                    final String trimmedQuery = _searchQuery
+                                        .trim();
+                                    final Characters queryChars =
+                                        trimmedQuery.characters;
+                                    final String displayQuery =
+                                        queryChars.length > 20
+                                        ? '${queryChars.take(20)}...'
+                                        : trimmedQuery;
+                                    final String emptyMessage =
+                                        '"$displayQuery" は見つかりません';
+                                    // The visible text keeps the quotes for visual
+                                    // emphasis, but the Semantics label drops them so
+                                    // screen readers (e.g. TalkBack) do not literally
+                                    // announce "double quote".
+                                    final String semanticsLabel =
+                                        '検索結果: $displayQuery は見つかりません';
+                                    return Center(
+                                      child: Semantics(
+                                        label: semanticsLabel,
+                                        child: Text(emptyMessage),
+                                      ),
+                                    );
+                                  },
+                                )
+                              else
+                                Listener(
+                                  onPointerDown: (_) {
+                                    _touchActive = true;
+                                  },
+                                  onPointerUp: (_) {
+                                    _touchActive = false;
+                                    _checkAutoScrollResume();
+                                  },
+                                  onPointerCancel: (_) {
+                                    _touchActive = false;
+                                    _checkAutoScrollResume();
+                                  },
+                                  child: ListView.builder(
+                                    key: const Key('comment-list'),
+                                    controller: _scrollController,
+                                    itemCount: sortedMessages.length,
+                                    itemBuilder:
+                                        (BuildContext context, int index) {
+                                          final AppMessage message =
+                                              sortedMessages[index];
+                                          final int? userColor =
+                                              message.userId != null
+                                              ? widget
+                                                    .contentFilter
+                                                    .userColorMap[message
+                                                    .userId!]
+                                              : null;
+                                          return _CommentRow(
+                                            message: message,
+                                            themeColors: themeColors,
+                                            resolvedUserName:
+                                                _resolveDisplayName(message),
+                                            showUserName: widget.showUserName,
+                                            fontSize: widget.commentFontSize,
+                                            textScaler: textScaler,
+                                            starPrefixHidingEnabled: widget
+                                                .contentFilter
+                                                .starPrefixHidingEnabled,
+                                            commentTwoLineEnabled:
+                                                widget.commentTwoLineEnabled,
+                                            commentTwoLineMetaFontPercent: widget
+                                                .commentTwoLineMetaFontPercent,
+                                            zebraStripingEnabled: widget
+                                                .commentZebraStripingEnabled,
+                                            emphasizeGiftNicoadComment: widget
+                                                .contentFilter
+                                                .emphasizeGiftNicoadComment,
+                                            showCommentNo: widget.showCommentNo,
+                                            commentIndex: index,
+                                            userColor: userColor != null
+                                                ? colorFromARGB32(userColor)
+                                                : null,
+                                            onLongPress: () =>
+                                                _showCommentActions(message),
+                                            onOpenUrl: _showUrlConfirmDialog,
+                                            beginAt: widget.programInfo.beginAt,
+                                            ngMatcher: _ngMatcher,
+                                            normalizedSearchQuery:
+                                                _normalizedSearchQuery.isEmpty
+                                                ? null
+                                                : _normalizedSearchQuery,
+                                          );
+                                        },
+                                  ),
+                                ),
+                              // Tap-outside-to-close backdrop. Active only while
+                              // the input overlay is expanded so regular list taps
+                              // (long-press, URL open, etc.) remain unaffected in
+                              // the normal state. While a send is in flight the
+                              // backdrop does not dismiss the bar — otherwise a
+                              // stray tap would tear the expanded UI out from
+                              // under an in-progress submission.
+                              if (_commentInputExpanded)
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    key: const Key('comment-input-backdrop'),
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: _commentInputSending
+                                        ? null
+                                        : _collapseCommentInput,
+                                  ),
+                                ),
+                              if (!_autoScrollEnabled)
+                                Positioned(
+                                  right: 12,
+                                  bottom:
+                                      _shouldShowCommentPostFab ||
+                                          _shouldShowReconnectFab(status)
+                                      ? 72
+                                      : 12,
+                                  child: FloatingActionButton.small(
+                                    key: const Key('scroll-to-latest-button'),
+                                    onPressed: _scrollToLatest,
+                                    tooltip: '最新までスクロール',
+                                    child: Icon(
+                                      _sortOrder == CommentSortOrder.ascending
+                                          ? Icons.arrow_downward
+                                          : Icons.arrow_upward,
+                                    ),
+                                  ),
+                                ),
+                              if (_shouldShowCommentPostFab)
+                                Positioned(
+                                  right: 12,
+                                  bottom: 12,
+                                  child: CommentPostFab(
+                                    onPressed: _expandCommentInput,
+                                  ),
+                                ),
+                              if (_shouldShowReconnectFab(status))
+                                Positioned(
+                                  right: 12,
+                                  bottom: 12,
+                                  child: _ReconnectFab(
+                                    key: const Key('reconnect-button'),
+                                    onPressed:
+                                        widget.callbacks.onReconnectSameLv,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (_pendingStats != null)
+                          ConstrainedBox(
+                            // Large text on a small screen leaves less than the height
+                            // the panel would like to have.
+                            constraints: BoxConstraints(
+                              maxHeight: area.maxHeight,
+                            ),
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              // The input bar below the panel has its own bottom inset.
+                              removeBottom: _isCommentInputBarShown,
+                              child: CommentLogStatsPanel(
+                                key: const Key('stats-panel'),
+                                stats: _pendingStats!,
+                                themeMode: widget.themeMode,
+                                expanded: _statsPanelExpanded,
+                                // A connection the user stopped is not the end of the
+                                // broadcast.
+                                showsBroadcastEnded:
+                                    status == ConnectionStatus.ended &&
+                                    !_isOpenedEndedProgram(status),
+                                minimizable: !_isOpenedEndedProgram(status),
+                                programTitle: widget.programInfo.programTitle,
+                                lv: widget.programInfo.lv,
+                                highlightPickupEnabled:
+                                    widget.statistics.highlightPickupEnabled,
+                                messages: _pendingStatsMessages,
+                                ngUserIds: widget.contentFilter.ngUserIds,
+                                onBarTapped: (int minuteOffset) {
+                                  _closeStatsPanel();
+                                  _scrollToMinuteOffset(minuteOffset);
+                                },
+                                onPeakTapped: (int minuteOffset) {
+                                  _closeStatsPanel();
+                                  _scrollToMinuteOffset(minuteOffset);
+                                },
+                                onToggleExpanded: _toggleStatsPanelExpanded,
                               ),
-                            );
-                          },
-                        )
-                      else
-                        Listener(
-                          onPointerDown: (_) {
-                            _touchActive = true;
-                          },
-                          onPointerUp: (_) {
-                            _touchActive = false;
-                            _checkAutoScrollResume();
-                          },
-                          onPointerCancel: (_) {
-                            _touchActive = false;
-                            _checkAutoScrollResume();
-                          },
-                          child: ListView.builder(
-                            key: const Key('comment-list'),
-                            controller: _scrollController,
-                            itemCount: sortedMessages.length,
-                            itemBuilder: (BuildContext context, int index) {
-                              final AppMessage message = sortedMessages[index];
-                              final int? userColor = message.userId != null
-                                  ? widget.contentFilter.userColorMap[message
-                                        .userId!]
-                                  : null;
-                              return _CommentRow(
-                                message: message,
-                                themeColors: themeColors,
-                                resolvedUserName: _resolveDisplayName(message),
-                                showUserName: widget.showUserName,
-                                fontSize: widget.commentFontSize,
-                                textScaler: textScaler,
-                                starPrefixHidingEnabled: widget
-                                    .contentFilter
-                                    .starPrefixHidingEnabled,
-                                commentTwoLineEnabled:
-                                    widget.commentTwoLineEnabled,
-                                commentTwoLineMetaFontPercent:
-                                    widget.commentTwoLineMetaFontPercent,
-                                zebraStripingEnabled:
-                                    widget.commentZebraStripingEnabled,
-                                emphasizeGiftNicoadComment: widget
-                                    .contentFilter
-                                    .emphasizeGiftNicoadComment,
-                                showCommentNo: widget.showCommentNo,
-                                commentIndex: index,
-                                userColor: userColor != null
-                                    ? colorFromARGB32(userColor)
-                                    : null,
-                                onLongPress: () => _showCommentActions(message),
-                                onOpenUrl: _showUrlConfirmDialog,
-                                beginAt: widget.programInfo.beginAt,
-                                ngMatcher: _ngMatcher,
-                                normalizedSearchQuery:
-                                    _normalizedSearchQuery.isEmpty
-                                    ? null
-                                    : _normalizedSearchQuery,
-                              );
-                            },
-                          ),
-                        ),
-                      // Tap-outside-to-close backdrop. Active only while
-                      // the input overlay is expanded so regular list taps
-                      // (long-press, URL open, etc.) remain unaffected in
-                      // the normal state. While a send is in flight the
-                      // backdrop does not dismiss the bar — otherwise a
-                      // stray tap would tear the expanded UI out from
-                      // under an in-progress submission.
-                      if (_commentInputExpanded)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            key: const Key('comment-input-backdrop'),
-                            behavior: HitTestBehavior.translucent,
-                            onTap: _commentInputSending
-                                ? null
-                                : _collapseCommentInput,
-                          ),
-                        ),
-                      if (!_autoScrollEnabled)
-                        Positioned(
-                          right: 12,
-                          bottom:
-                              _shouldShowCommentPostFab ||
-                                  _shouldShowReconnectFab(status)
-                              ? 72
-                              : 12,
-                          child: FloatingActionButton.small(
-                            key: const Key('scroll-to-latest-button'),
-                            onPressed: _scrollToLatest,
-                            tooltip: '最新までスクロール',
-                            child: Icon(
-                              _sortOrder == CommentSortOrder.ascending
-                                  ? Icons.arrow_downward
-                                  : Icons.arrow_upward,
                             ),
                           ),
-                        ),
-                      if (_shouldShowCommentPostFab)
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          child: CommentPostFab(onPressed: _expandCommentInput),
-                        ),
-                      if (_shouldShowReconnectFab(status))
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          child: _ReconnectFab(
-                            key: const Key('reconnect-button'),
-                            onPressed: widget.callbacks.onReconnectSameLv,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (_pendingStats != null)
-                  MediaQuery.removePadding(
-                    context: context,
-                    // The input bar below the panel has its own bottom inset.
-                    removeBottom: _isCommentInputBarShown,
-                    child: CommentLogStatsPanel(
-                      key: const Key('stats-panel'),
-                      stats: _pendingStats!,
-                      themeMode: widget.themeMode,
-                      expanded: _statsPanelExpanded,
-                      // A connection the user stopped is not the end of the
-                      // broadcast.
-                      showsBroadcastEnded:
-                          status == ConnectionStatus.ended &&
-                          !_isOpenedEndedProgram(status),
-                      minimizable: !_isOpenedEndedProgram(status),
-                      programTitle: widget.programInfo.programTitle,
-                      lv: widget.programInfo.lv,
-                      highlightPickupEnabled:
-                          widget.statistics.highlightPickupEnabled,
-                      messages: _pendingStatsMessages,
-                      ngUserIds: widget.contentFilter.ngUserIds,
-                      onBarTapped: (int minuteOffset) {
-                        _closeStatsPanel();
-                        _scrollToMinuteOffset(minuteOffset);
-                      },
-                      onPeakTapped: (int minuteOffset) {
-                        _closeStatsPanel();
-                        _scrollToMinuteOffset(minuteOffset);
-                      },
-                      onToggleExpanded: _toggleStatsPanelExpanded,
+                      ],
                     ),
                   ),
+                ),
                 // Issue #580 / #581: 入力バーは FAB タップ経由でしか展開
                 // できないため、FAB を `kCommentPostFeatureEnabled` でゲート
                 // していれば実質的に到達しないが、将来別経路から

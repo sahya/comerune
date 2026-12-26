@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
@@ -122,7 +124,7 @@ class CommentLogStatsPanel extends StatelessWidget {
   final VoidCallback? onToggleExpanded;
 
   /// Whether the heading of the expanded panel says that the broadcast has
-  /// ended, instead of naming the panel. Screen readers announce it.
+  /// ended, instead of naming the panel.
   final bool showsBroadcastEnded;
 
   /// Whether closing the expanded panel leaves the header bar behind. Only
@@ -190,13 +192,11 @@ class CommentLogStatsPanel extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final double available = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : MediaQuery.of(context).size.height;
-        final double height = (available * _expandedHeightRatio).clamp(
+        final double wanted = math.max(
+          MediaQuery.sizeOf(context).height * _expandedHeightRatio,
           _expandedMinHeight,
-          available,
         );
+        final double height = math.min(wanted, constraints.maxHeight);
         return Material(
           key: const Key('stats-panel-expanded'),
           color: Theme.of(context).scaffoldBackgroundColor,
@@ -220,6 +220,9 @@ class CommentLogStatsPanel extends StatelessWidget {
                     : Icons.close,
                 closeTooltip: minimizable ? '最小化' : '閉じる',
                 showsBroadcastEnded: showsBroadcastEnded,
+                // The panel opens without moving the focus, and away from the
+                // button that opens it.
+                announcesTitle: true,
               ),
             ),
           ),
@@ -244,6 +247,7 @@ class _StatsBody extends StatelessWidget {
     this.closeIcon = Icons.close,
     this.closeTooltip = '閉じる',
     this.showsBroadcastEnded = false,
+    this.announcesTitle = false,
   });
 
   final CommentLogStats stats;
@@ -263,6 +267,9 @@ class _StatsBody extends StatelessWidget {
   final IconData closeIcon;
   final String closeTooltip;
   final bool showsBroadcastEnded;
+
+  /// Whether screen readers announce the title when the stats appear.
+  final bool announcesTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -370,7 +377,7 @@ class _StatsBody extends StatelessWidget {
             child: Semantics(
               container: true,
               header: true,
-              liveRegion: showsBroadcastEnded,
+              liveRegion: announcesTitle,
               child: Text(
                 showsBroadcastEnded ? '放送が終了しました' : 'コメント統計サマリ',
                 key: const Key('stats-sheet-title'),
@@ -446,9 +453,13 @@ class _StatRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
           Text(label, style: const TextStyle(fontSize: 14)),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

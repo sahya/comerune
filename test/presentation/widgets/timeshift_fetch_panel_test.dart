@@ -222,13 +222,19 @@ void main() {
         );
       }
 
-      final ({Rect status, Rect button}) normal = await layout(500, 1);
-      expect(normal.button.center.dy, closeTo(normal.status.center.dy, 1));
-      expect(normal.button.right, closeTo(500 - 12, 1));
+      // The text wraps before it pushes the button off the line.
+      for (final double textScale in <double>[1, 1.3]) {
+        final ({Rect status, Rect button}) beside = await layout(
+          320,
+          textScale,
+        );
+        expect(beside.button.center.dy, closeTo(beside.status.center.dy, 1));
+        expect(beside.button.right, closeTo(320 - 12, 1));
+      }
 
-      final ({Rect status, Rect button}) large = await layout(320, 2);
-      expect(large.button.top, greaterThanOrEqualTo(large.status.bottom));
-      expect(large.button.right, lessThanOrEqualTo(320 - 12));
+      final ({Rect status, Rect button}) below = await layout(320, 2);
+      expect(below.button.top, greaterThanOrEqualTo(below.status.bottom));
+      expect(below.button.right, closeTo(320 - 12, 1));
     });
 
     testWidgets('cancel callback is invoked', (WidgetTester tester) async {

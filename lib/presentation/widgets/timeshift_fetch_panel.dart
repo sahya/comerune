@@ -126,47 +126,54 @@ class TimeshiftFetchPanel extends StatelessWidget {
 
     final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
 
-    return SizedBox(
-      width: double.infinity,
-      // Moves the button below the text when both do not fit in one line
-      // (large text or a narrow screen).
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Semantics(
-                  container: true,
-                  // Announces the result, but not every step of a fetch.
-                  liveRegion: status != TimeshiftFetchStatus.fetching,
-                  child: Text(
-                    statusText,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: color),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (showsStatsButton)
-            TextButton.icon(
-              key: const Key('timeshift-show-stats'),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              onPressed: onShowStats,
-              icon: const Icon(Icons.bar_chart, size: 18),
-              label: Text(AppStrings.timeshift.showStats),
+    final Widget statusLabel = Row(
+      children: <Widget>[
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Semantics(
+            container: true,
+            // Announces the result, but not every step of a fetch.
+            liveRegion: status != TimeshiftFetchStatus.fetching,
+            child: Text(
+              statusText,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: color),
             ),
-        ],
+          ),
+        ),
+      ],
+    );
+    if (!showsStatsButton) {
+      return statusLabel;
+    }
+
+    final Widget statsButton = TextButton.icon(
+      key: const Key('timeshift-show-stats'),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
+      onPressed: onShowStats,
+      icon: const Icon(Icons.bar_chart, size: 18),
+      label: Text(AppStrings.timeshift.showStats),
+    );
+    // Beside the button, large text would break in the middle of a word.
+    if (MediaQuery.textScalerOf(context).scale(10) > 15) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: <Widget>[statusLabel, statsButton],
+        ),
+      );
+    }
+    return Row(
+      children: <Widget>[
+        Expanded(child: statusLabel),
+        statsButton,
+      ],
     );
   }
 

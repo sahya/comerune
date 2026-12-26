@@ -5128,6 +5128,7 @@ void main() {
 
       testWidgets('the strip opens the stats, and closing them leaves '
           'nothing at the bottom', (WidgetTester tester) async {
+        final SemanticsHandle semantics = tester.ensureSemantics();
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
         final FakeTimeshiftFetchController controller =
             FakeTimeshiftFetchController();
@@ -5150,7 +5151,12 @@ void main() {
         await tester.tap(showStats);
         await tester.pump();
         expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
-        expect(find.text('コメント統計サマリ'), findsOneWidget);
+        // The panel is far from the button, so screen readers announce it.
+        expect(
+          tester.getSemantics(find.text('コメント統計サマリ')),
+          isSemantics(label: 'コメント統計サマリ', isHeader: true, isLiveRegion: true),
+        );
+        semantics.dispose();
         expect(find.text('放送が終了しました'), findsNothing);
         expect(totalComments(tester), 2);
 
@@ -5204,6 +5210,41 @@ void main() {
         await tester.tap(showStats);
         await tester.pump();
         expect(totalComments(tester), 4);
+      });
+
+      testWidgets('the stats fit under the strip on a small screen with '
+          'large text', (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController(hasMore: true, totalFetched: 4058);
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        await tester.tap(showStats);
+        await tester.pump();
+
+        // A RenderFlex overflow would fail the test here.
+        expect(tester.takeException(), isNull);
+        final Rect panel = tester.getRect(find.byKey(const Key('stats-panel')));
+        expect(panel.bottom, lessThanOrEqualTo(568));
+        expect(
+          panel.top,
+          greaterThanOrEqualTo(tester.getRect(showStats).bottom),
+        );
       });
 
       testWidgets('no entry to the stats without comments to count', (
