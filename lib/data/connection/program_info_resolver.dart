@@ -87,6 +87,16 @@ class ProgramInfoResolver {
   /// If the watch page is also 404, the exception has
   /// [ProgramInfoResolveException.programNotFound] set. Without
   /// [watchPageLookup], a 404 is a plain failure.
+  ///
+  /// When programinfo answers 401 and [watchPageLookup] is given, the watch
+  /// page is read too (Issue #1064). If it says the program has ended, the
+  /// exception has [ProgramInfoResolveException.loginRequiredForEndedProgram]
+  /// set: the comments of an ended program are fetched only after logging
+  /// in. Otherwise a 401 is a plain failure, as before.
+  ///
+  /// A program that the watch page showed as not ended is remembered, so
+  /// reconnects to it after another 401 skip the watch page; call
+  /// [forgetWatchPageChecks] when the user opens a program.
   Future<ProgramInfo> resolve({
     required String lv,
     String userSession = '',
@@ -117,6 +127,9 @@ class ProgramInfoResolver {
         if (ended != null) {
           return ended;
         }
+      }
+      if (statusCode == HttpStatus.unauthorized) {
+        await _throwIfEndedAfterUnauthorized(lv, userSession, watchPageLookup);
       }
       throw ProgramInfoResolveException(
         'Failed to fetch program info: HTTP $statusCode',
@@ -413,18 +426,13 @@ class ProgramInfoResolver {
     String userSession,
     ProgramInfoWatchPageLookup? lookup,
   ) async {
-    if (lookup == null) {
-      return null;
-    }
-    final WatchPageWebSocketUrlResult page;
-    try {
-      page = await lookup(lv: lv, userSession: userSession);
-    } on Object catch (error) {
-      // The lookup is documented never to throw; only the type is logged.
-      log(
-        'Watch page lookup after programinfo 404 failed: ${error.runtimeType}',
-        name: 'ProgramInfoResolver',
-      );
+    final WatchPageWebSocketUrlResult? page = await _readWatchPage(
+      lv,
+      userSession,
+      lookup,
+      programInfoStatus: HttpStatus.notFound,
+    );
+    if (page == null) {
       return null;
     }
     if (page.status == WatchPageWebSocketUrlStatus.notFound) {
@@ -442,6 +450,80 @@ class ProgramInfoResolver {
       name: 'ProgramInfoResolver',
     );
     return const ProgramInfo(programStatus: ProgramStatus.ended);
+  }
+
+  /// Handles a programinfo 401 by reading the watch page (Issue #1064).
+  ///
+  /// Throws with [ProgramInfoResolveException.loginRequiredForEndedProgram]
+  /// set when the page says the program has ended. Returns normally for
+  /// anything else (no lookup, a live or unknown program, a page that could
+  /// not be read), and the caller throws the plain 401 failure as before.
+  Future<void> _throwIfEndedAfterUnauthorized(
+    String lv,
+    String userSession,
+    ProgramInfoWatchPageLookup? lookup,
+  ) async {
+    if (_lvNotEndedAfterUnauthorized == lv) {
+      return;
+    }
+    final WatchPageWebSocketUrlResult? page = await _readWatchPage(
+      lv,
+      userSession,
+      lookup,
+      programInfoStatus: HttpStatus.unauthorized,
+    );
+    if (page == null) {
+      return;
+    }
+    if (!page.programEnded) {
+      // A page that could not be read is tried again next time.
+      if (page.status != WatchPageWebSocketUrlStatus.unavailable) {
+        _lvNotEndedAfterUnauthorized = lv;
+      }
+      return;
+    }
+    throw ProgramInfoResolveException(
+      'Program info is HTTP 401 for an ended program: login is required',
+      statusCode: HttpStatus.unauthorized,
+      loginRequiredForEndedProgram: true,
+    );
+  }
+
+  /// Reads the watch page after programinfo answered [programInfoStatus].
+  /// Returns `null` without [lookup] or when the lookup throws.
+  Future<WatchPageWebSocketUrlResult?> _readWatchPage(
+    String lv,
+    String userSession,
+    ProgramInfoWatchPageLookup? lookup, {
+    required int programInfoStatus,
+  }) async {
+    if (lookup == null) {
+      return null;
+    }
+    try {
+      return await lookup(lv: lv, userSession: userSession);
+    } on Object catch (error) {
+      // The lookup is documented never to throw; only the type is logged.
+      log(
+        'Watch page lookup after programinfo $programInfoStatus failed: '
+        '${error.runtimeType}',
+        name: 'ProgramInfoResolver',
+      );
+      return null;
+    }
+  }
+
+  /// The program whose watch page, read after a programinfo 401, did not
+  /// say it has ended. While it stays set, another 401 for it skips the
+  /// watch page, so a logged-out user watching a live program does not
+  /// download the page on every reconnect (Issue #1064).
+  String? _lvNotEndedAfterUnauthorized;
+
+  /// Forgets which program the watch page showed as not ended. Call when
+  /// the user opens a program (also the same one again), because a program
+  /// can end in the meantime.
+  void forgetWatchPageChecks() {
+    _lvNotEndedAfterUnauthorized = null;
   }
 
   void dispose() {
@@ -528,6 +610,7 @@ class ProgramInfoResolveException implements Exception {
     this.title,
     this.statusCode,
     this.programNotFound = false,
+    this.loginRequiredForEndedProgram = false,
   });
 
   /// What went wrong. Never contains the response body or URLs, because
@@ -544,6 +627,12 @@ class ProgramInfoResolveException implements Exception {
   /// Whether no program has this ID: programinfo and the watch page both
   /// answered 404 (Issue #1069).
   final bool programNotFound;
+
+  /// Whether programinfo answered 401 (not logged in, or the session has
+  /// expired) for a program that the watch page says has ended
+  /// (Issue #1064). The comments of an ended program are fetched only
+  /// after logging in.
+  final bool loginRequiredForEndedProgram;
 
   @override
   String toString() => 'ProgramInfoResolveException: $message';

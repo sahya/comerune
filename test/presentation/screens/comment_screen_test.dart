@@ -737,6 +737,39 @@ void main() {
       expect(reconnectCalls, 1);
     });
 
+    testWidgets('hides reconnect button on an ended program opened as a '
+        'timeshift (#646)', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = ConnectionSupervisor();
+      expect(supervisor.startConnection(), isTrue);
+      expect(supervisor.onSessionWsConnected(), isTrue);
+      expect(supervisor.endBroadcast(), isTrue);
+      expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
+
+      await tester.pumpWidget(
+        _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('reconnect-button')), findsNothing);
+    });
+
+    testWidgets('shows reconnect button on FAILED even when the connection '
+        'never streamed (#646)', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = ConnectionSupervisor();
+      expect(supervisor.startConnection(), isTrue);
+      expect(
+        supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed),
+        isTrue,
+      );
+
+      await tester.pumpWidget(
+        _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const Key('reconnect-button')), findsOneWidget);
+    });
+
     testWidgets('save button uses an archive icon and label', (
       WidgetTester tester,
     ) async {
