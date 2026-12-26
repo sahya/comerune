@@ -1118,13 +1118,16 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
 
   @override
   Future<reconnect.SessionEndpoints> connectAndResolveEndpoints() async {
-    await disconnect();
+    // Read before waiting: another attempt or a stop that comes in during
+    // the wait must make this attempt the replaced one.
+    final Future<void> disconnected = disconnect();
+    final int attempt = _attemptGeneration;
+    await disconnected;
 
     final String lv = _lvProvider();
     if (lv.isEmpty) {
       throw StateError('lv is empty');
     }
-    final int attempt = _attemptGeneration;
     // Throws when this attempt was replaced or the user opened another
     // program, before any result reaches the screen (Issue #1048). The
     // supervisor ignores the failure of a replaced connection.
