@@ -261,6 +261,11 @@ class ConnectionSupervisor extends ChangeNotifier {
   Uri? _currentLegacyWsUrl;
   bool _hasStreamedSinceConnectionStart = false;
 
+  /// Whether the running reconnect loop replaces the session WebSocket, rather
+  /// than only the comment stream. Meaningful while [_status] is
+  /// [ConnectionStatus.reconnecting].
+  bool _isReconnectingSessionWs = false;
+
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
       _ndgrClient != null &&
@@ -316,6 +321,17 @@ class ConnectionSupervisor extends ChangeNotifier {
         success: false,
         errorCode: CommentPostErrorCode.networkError,
         errorMessage: 'Session WebSocket client not available',
+      );
+    }
+    // A post now would open its own connection and drop the one being set up,
+    // and the next attempt would drop the post's in turn (Issue #1036).
+    if (_status == ConnectionStatus.connectingSessionWs ||
+        (_status == ConnectionStatus.reconnecting &&
+            _isReconnectingSessionWs)) {
+      return const CommentPostResult(
+        success: false,
+        errorCode: CommentPostErrorCode.networkError,
+        errorMessage: 'Session WebSocket is being connected',
       );
     }
     return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
@@ -426,6 +442,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     return _attemptReconnect(
       errorCode: ConnectionErrorCode.sessionWsConnectFailed,
       reconnectOperation: _reconnectViaSessionWsOperation,
+      isSessionWsReconnect: true,
     );
   }
 
@@ -762,6 +779,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   Future<bool> _attemptReconnect({
     required ConnectionErrorCode errorCode,
     required Future<void> Function(int generation) reconnectOperation,
+    bool isSessionWsReconnect = false,
   }) async {
     final int generation = _connectionGeneration;
     if (_shouldSuppressReconnect()) {
@@ -784,6 +802,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     _reconnectLoopGeneration = generation;
+    _isReconnectingSessionWs = isSessionWsReconnect;
 
     try {
       while (_isCurrentConnection(generation) && !_shouldSuppressReconnect()) {
