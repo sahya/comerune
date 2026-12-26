@@ -73,7 +73,7 @@ class NdgrClient {
     HttpClient Function()? httpClientFactory,
     NdgrProtobufDecoder? protobufDecoder,
     NdgrMessageNormalizer? normalizer,
-    Duration stallThreshold = const Duration(seconds: 15),
+    Duration stallThreshold = NdgrStallDetector.defaultThreshold,
     Duration stallCheckInterval = const Duration(seconds: 1),
     Duration backwardSegmentInterval = const Duration(milliseconds: 7),
     Duration connectionTimeout = const Duration(seconds: 15),

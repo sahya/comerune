@@ -1,0 +1,3 @@
+# Shell cannot run these with CRLF line endings (core.autocrlf on Windows).
+/scripts/git-hooks/* text eol=lf
+/scripts/install-git-hooks.sh text eol=lf
