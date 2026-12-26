@@ -323,7 +323,7 @@ void main() {
         Object? error;
         checker
             .checkBroadcastStatus(<String>{'12345'})
-            .then(
+            .then<void>(
               (Map<String, FollowProgram> value) => result = value,
               onError: (Object e) => error = e,
             );
