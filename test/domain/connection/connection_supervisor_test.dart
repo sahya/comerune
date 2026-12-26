@@ -1342,6 +1342,185 @@ void main() {
       expect(supervisor.status, ConnectionStatus.ended);
       expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
     });
+
+    test('a reconnect of the previous program that ends after a restart does '
+        'not end the new connection (#1048)', () async {
+      final Uri oldUri = Uri.parse('https://example.com/api/view/v4/old');
+      final Uri newUri = Uri.parse('https://example.com/api/view/v4/new');
+      final Completer<SessionEndpoints> oldReconnect =
+          Completer<SessionEndpoints>();
+      final Completer<SessionEndpoints> newConnect =
+          Completer<SessionEndpoints>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[],
+      );
+      sessionWsClient.resolveOverride = (int call) {
+        switch (call) {
+          case 1:
+            return Future<SessionEndpoints>.value(
+              SessionEndpoints(ndgrViewApiUri: oldUri),
+            );
+          case 2:
+            return oldReconnect.future;
+          default:
+            return newConnect.future;
+        }
+      };
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) async {},
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+
+      await _startAndDrain(supervisor);
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+
+      // The previous program drops and its reconnect waits on the lookup.
+      final Future<bool> oldLoop = supervisor.onSessionWsDisconnected();
+      await _drainEventLoop();
+      expect(sessionWsClient.connectCalls, 2);
+
+      // The user stops and opens another program.
+      expect(supervisor.stopByUser(), isTrue);
+      expect(await _startAndDrain(supervisor), isTrue);
+      expect(sessionWsClient.connectCalls, 3);
+
+      oldReconnect.completeError(
+        const SessionWsConnectException(
+          SessionWsConnectFailureKind.broadcastEnded,
+        ),
+      );
+      expect(await oldLoop, isFalse);
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+
+      newConnect.complete(SessionEndpoints(ndgrViewApiUri: newUri));
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(ndgrClient.connectedUris, <Uri>[oldUri, newUri]);
+    });
+
+    test('endpoints of the previous program that arrive after a restart are '
+        'not streamed (#1048)', () async {
+      final Uri oldUri = Uri.parse('https://example.com/api/view/v4/old');
+      final Uri newUri = Uri.parse('https://example.com/api/view/v4/new');
+      final Completer<SessionEndpoints> oldConnect =
+          Completer<SessionEndpoints>();
+      final Completer<SessionEndpoints> newConnect =
+          Completer<SessionEndpoints>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[],
+      );
+      sessionWsClient.resolveOverride = (int call) =>
+          call == 1 ? oldConnect.future : newConnect.future;
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+      );
+      addTearDown(supervisor.dispose);
+
+      await _startAndDrain(supervisor);
+      expect(supervisor.stopByUser(), isTrue);
+      await _startAndDrain(supervisor);
+
+      oldConnect.complete(SessionEndpoints(ndgrViewApiUri: oldUri));
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      expect(ndgrClient.connectCalls, 0);
+
+      newConnect.complete(SessionEndpoints(ndgrViewApiUri: newUri));
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(ndgrClient.connectedUris, <Uri>[newUri]);
+    });
+
+    test('a lookup failure of the previous program after a restart does not '
+        'fail the new connection (#1048)', () async {
+      final Completer<SessionEndpoints> oldConnect =
+          Completer<SessionEndpoints>();
+      final Completer<SessionEndpoints> newConnect =
+          Completer<SessionEndpoints>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[],
+      );
+      sessionWsClient.resolveOverride = (int call) =>
+          call == 1 ? oldConnect.future : newConnect.future;
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: FakeNdgrClient(),
+        legacyCommentClient: FakeLegacyCommentClient(),
+      );
+      addTearDown(supervisor.dispose);
+
+      await _startAndDrain(supervisor);
+      expect(supervisor.stopByUser(), isTrue);
+      await _startAndDrain(supervisor);
+
+      oldConnect.completeError(
+        const SessionWsConnectException(
+          SessionWsConnectFailureKind.connectFailed,
+        ),
+      );
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      expect(supervisor.lastError, isNull);
+    });
+
+    test('a reconnect loop left from the previous program neither reconnects '
+        'nor blocks the reconnect of the new connection (#1048)', () async {
+      final Uri oldUri = Uri.parse('https://example.com/api/view/v4/old');
+      final Uri newUri = Uri.parse('https://example.com/api/view/v4/new');
+      final List<Completer<void>> delays = <Completer<void>>[];
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[
+          SessionEndpoints(ndgrViewApiUri: oldUri),
+          SessionEndpoints(ndgrViewApiUri: newUri),
+        ],
+      );
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) {
+          final Completer<void> delay = Completer<void>();
+          delays.add(delay);
+          return delay.future;
+        },
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+
+      await _startAndDrain(supervisor);
+      final Future<bool> oldLoop = supervisor.onNdgrStreamStalled();
+      await _drainEventLoop();
+      expect(delays, hasLength(1));
+
+      expect(supervisor.stopByUser(), isTrue);
+      await _startAndDrain(supervisor);
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+
+      final Future<bool> newLoop = supervisor.onNdgrStreamStalled();
+      await _drainEventLoop();
+      expect(delays, hasLength(2));
+
+      delays[0].complete();
+      expect(await oldLoop, isFalse);
+      expect(supervisor.status, ConnectionStatus.reconnecting);
+      expect(ndgrClient.connectedUris, <Uri>[oldUri, newUri]);
+
+      delays[1].complete();
+      expect(await newLoop, isTrue);
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(ndgrClient.connectedUris, <Uri>[oldUri, newUri, newUri]);
+      expect(sessionWsClient.connectCalls, 2);
+    });
   });
 }
 
@@ -1376,6 +1555,10 @@ class FakeSessionWsClient implements SessionWsClient {
   /// runs (the app reads supervisor state from the same point).
   void Function()? onConnectAndResolveEndpoints;
 
+  /// When set, answers call number `connectCalls` (1-based) in place of
+  /// the queues, so a test can hold one lookup open (Issue #1048).
+  Future<SessionEndpoints> Function(int call)? resolveOverride;
+
   @override
   Stream<SessionWsEvent> get events => _eventsController.stream;
 
@@ -1383,6 +1566,11 @@ class FakeSessionWsClient implements SessionWsClient {
   Future<SessionEndpoints> connectAndResolveEndpoints() async {
     connectCalls += 1;
     onConnectAndResolveEndpoints?.call();
+    final Future<SessionEndpoints> Function(int call)? override =
+        resolveOverride;
+    if (override != null) {
+      return override(connectCalls);
+    }
     if (_connectExceptions.isNotEmpty) {
       throw _connectExceptions.removeAt(0);
     }
