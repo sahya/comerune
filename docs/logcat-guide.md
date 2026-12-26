@@ -111,7 +111,7 @@ adb logcat -d -v time -b crash
 
 `channel open failed:` は 2 に、`startWatching failed:` は 3 に失敗したことを表します。`cancelled, closing channel` は、つながるのを待つ間に停止や切断をしたときに出ます。
 
-`startWatching sent` の後、コメントサーバーの接続先が届かずに時間切れになっても、logcat には何も出ません。[4 章](#4-logcat-に出ないものの調べ方)のエラーコードで確かめてください。
+`mode=full` では、`startWatching sent` の後にコメントサーバーの接続先が届かず時間切れになっても、logcat には何も出ません。[4 章](#4-logcat-に出ないものの調べ方)のエラーコードで確かめてください。
 
 `mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。リリースビルドでは `falling back to WebSocket` が出ないので、`mode=full` の行がフォールバックの手がかりになります。
 
