@@ -303,6 +303,72 @@ void main() {
       );
     });
 
+    test('cancel during the initial fetch returns to idle instead of '
+        'completed, so the fetch can start again (#645)', () async {
+      final Completer<void> release = Completer<void>();
+      final FakeTimeshiftClient client = FakeTimeshiftClient(
+        fetchPastResult: const FakeFetchResult(hasMore: true, totalFetched: 3),
+        fetchPastHandler: () => release.future,
+      );
+      final TimeshiftFetchController controller = TimeshiftFetchController(
+        client: client,
+        onMessages: (_) {},
+      );
+      addTearDown(controller.dispose);
+      final List<TimeshiftFetchStatus> statuses = <TimeshiftFetchStatus>[];
+      controller.addListener(() => statuses.add(controller.status));
+
+      final Future<void> fetching = controller.fetchInitial(
+        Uri.parse('https://example.com/view'),
+      );
+      final Future<void> cancelling = controller.cancel();
+      release.complete();
+      await cancelling;
+      await fetching;
+
+      expect(client.stopCalls, 1);
+      expect(controller.status, TimeshiftFetchStatus.idle);
+      expect(statuses, isNot(contains(TimeshiftFetchStatus.completed)));
+      expect(statuses, isNot(contains(TimeshiftFetchStatus.paused)));
+
+      client.fetchPastHandler = null;
+      await controller.fetchInitial(Uri.parse('https://example.com/view'));
+
+      expect(client.fetchPastCalls, 2);
+      expect(controller.status, TimeshiftFetchStatus.paused);
+      expect(controller.totalFetched, 3);
+    });
+
+    test(
+      'cancel after fetched comments keeps them and pauses (#645)',
+      () async {
+        final FakeTimeshiftClient client = FakeTimeshiftClient(
+          fetchPastResult: const FakeFetchResult(
+            hasMore: true,
+            totalFetched: 5,
+          ),
+        );
+        final TimeshiftFetchController controller = TimeshiftFetchController(
+          client: client,
+          onMessages: (_) {},
+        );
+        addTearDown(controller.dispose);
+        await controller.fetchInitial(Uri.parse('https://example.com/view'));
+        final Completer<void> release = Completer<void>();
+        client.fetchMoreHandler = (_) => release.future;
+
+        final Future<void> fetching = controller.fetchMore(500);
+        await controller.cancel();
+        release.complete();
+        await fetching;
+
+        expect(client.stopCalls, 1);
+        expect(client.resetSessionCalls, 0);
+        expect(controller.status, TimeshiftFetchStatus.paused);
+        expect(controller.totalFetched, 5);
+      },
+    );
+
     test('progress events deliver messages via onMessages callback', () async {
       final List<AppMessage> receivedMessages = <AppMessage>[];
       final FakeTimeshiftClient client = FakeTimeshiftClient(
@@ -694,13 +760,20 @@ class FakeTimeshiftClient implements NdgrTimeshiftClient {
     this.fetchPastResult = const FakeFetchResult(),
     this.fetchMoreResult,
     this.fetchMoreHandler,
+    this.fetchPastHandler,
     this.progressMessages = const <AppMessage>[],
   });
 
   FakeFetchResult fetchPastResult;
   FakeFetchResult? fetchMoreResult;
   Future<void> Function(int count)? fetchMoreHandler;
+
+  /// When set, fetchPastComments() waits for this before opening the
+  /// session. A stop() meanwhile makes it return without a session, like
+  /// NdgrTimeshiftClient.
+  Future<void> Function()? fetchPastHandler;
   List<AppMessage> progressMessages;
+  bool _stopped = false;
 
   int fetchPastCalls = 0;
   int resetSessionCalls = 0;
@@ -742,7 +815,17 @@ class FakeTimeshiftClient implements NdgrTimeshiftClient {
       throw StateError('NdgrTimeshiftClient is already running');
     }
     _isRunning = true;
+    _stopped = false;
     fetchPastCalls += 1;
+
+    final Future<void> Function()? handler = fetchPastHandler;
+    if (handler != null) {
+      await handler();
+      if (_stopped) {
+        _isRunning = false;
+        return;
+      }
+    }
 
     if (fetchPastResult.error != null) {
       _isRunning = false;
@@ -796,6 +879,7 @@ class FakeTimeshiftClient implements NdgrTimeshiftClient {
     // Like NdgrTimeshiftClient, stopping aborts the request but the running
     // fetch only clears `isRunning` when it returns.
     stopCalls += 1;
+    _stopped = true;
     await stopHandler?.call();
   }
 
