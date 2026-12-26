@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/connection/legacy_comment_client.dart'
     as legacy_impl;
+import 'package:comerune/domain/connection/ndgr_stall_detector.dart';
 
 import '../../helpers/fake_legacy_web_socket.dart';
 
@@ -195,7 +197,7 @@ void main() {
 
       final bool stalledReconnected = await supervisor.onNdgrStreamStalled();
       expect(stalledReconnected, isTrue);
-      expect(supervisor.reconnectCount, 0);
+      expect(supervisor.reconnectCount, 2);
 
       supervisor.recordReceivedAt(timestamp: DateTime(2026, 1, 1));
       final bool failed = supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
@@ -245,7 +247,7 @@ void main() {
 
         final bool reconnected = await supervisor.onNdgrStreamStalled();
         expect(reconnected, isTrue);
-        expect(supervisor.reconnectCount, 0);
+        expect(supervisor.reconnectCount, 2);
 
         supervisor.recordReceivedAt(timestamp: DateTime(2026, 1, 1));
         final bool failed = supervisor.fail(
@@ -562,7 +564,7 @@ void main() {
         final bool reconnected = await supervisor.onNdgrStreamStalled();
         expect(reconnected, isTrue);
         expect(supervisor.status, ConnectionStatus.streamingNdgr);
-        expect(supervisor.reconnectCount, 0);
+        expect(supervisor.reconnectCount, 1);
         expect(ndgrClient.disconnectCalls, 1);
         expect(ndgrClient.connectCalls, 2);
         expect(ndgrClient.connectedUris, <Uri>[ndgrUri, ndgrUri]);
@@ -625,7 +627,7 @@ void main() {
         final bool reconnected = await supervisor.onLegacyWsDisconnected();
         expect(reconnected, isTrue);
         expect(supervisor.status, ConnectionStatus.streamingLegacy);
-        expect(supervisor.reconnectCount, 0);
+        expect(supervisor.reconnectCount, 1);
         expect(legacyClient.disconnectCalls, 1);
         expect(legacyClient.connectCalls, 2);
         expect(legacyClient.connectedUris, <Uri>[legacyUrl, legacyUrl]);
@@ -666,7 +668,7 @@ void main() {
         final bool reconnected = await supervisor.onSessionWsDisconnected();
         expect(reconnected, isTrue);
         expect(supervisor.status, ConnectionStatus.streamingNdgr);
-        expect(supervisor.reconnectCount, 0);
+        expect(supervisor.reconnectCount, 1);
         expect(sessionWsClient.connectCalls, 2);
         expect(sessionWsClient.disconnectCalls, 1);
         expect(ndgrClient.disconnectCalls, 1);
@@ -706,7 +708,7 @@ void main() {
       await _drainEventLoop();
 
       expect(supervisor.status, ConnectionStatus.streamingNdgr);
-      expect(supervisor.reconnectCount, 0);
+      expect(supervisor.reconnectCount, 1);
       expect(sessionWsClient.connectCalls, 2);
       // Only the second one tells the server it is a reconnect (Issue #1033).
       expect(sessionWsClient.isReconnectArguments, <bool>[false, true]);
@@ -785,7 +787,7 @@ void main() {
         final bool reconnected = await supervisor.onLegacyWsDisconnected();
         expect(reconnected, isTrue);
         expect(supervisor.status, ConnectionStatus.streamingLegacy);
-        expect(supervisor.reconnectCount, 0);
+        expect(supervisor.reconnectCount, 4);
         expect(sessionWsClient.connectCalls, 2);
         expect(sessionWsClient.disconnectCalls, 1);
         expect(legacyClient.disconnectCalls, 4);
@@ -878,7 +880,7 @@ void main() {
       await _drainEventLoop();
 
       expect(supervisor.status, ConnectionStatus.streamingLegacy);
-      expect(supervisor.reconnectCount, 0);
+      expect(supervisor.reconnectCount, 1);
       expect(legacyClient.disconnectCalls, 1);
       expect(legacyClient.connectCalls, 2);
       expect(legacyClient.connectedUris, <Uri>[legacyUrl, legacyUrl]);
@@ -1053,58 +1055,260 @@ void main() {
       await _drainEventLoop();
 
       expect(supervisor.status, ConnectionStatus.streamingNdgr);
-      expect(supervisor.reconnectCount, 0);
+      expect(supervisor.reconnectCount, 1);
       expect(ndgrClient.disconnectCalls, 1);
       expect(ndgrClient.connectCalls, 2);
       expect(ndgrClient.connectedResumeCursors.last?.at, 'now');
       expect(ndgrClient.connectedResumeCursors.last?.next, 'segment-1');
     });
 
-    test(
-      'reconnectCount resets after successful reconnect so subsequent stalls can reconnect',
-      () async {
-        final Uri ndgrUri = Uri.parse('https://example.com/api/view/v4/stream');
-        final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
-          endpointsQueue: <SessionEndpoints>[
-            SessionEndpoints(ndgrViewApiUri: ndgrUri),
-          ],
-        );
-        final FakeNdgrClient ndgrClient = FakeNdgrClient();
-        final ConnectionSupervisor supervisor = ConnectionSupervisor(
-          sessionWsClient: sessionWsClient,
-          ndgrClient: ndgrClient,
-          legacyCommentClient: FakeLegacyCommentClient(),
-          maxReconnectAttempts: 2,
-          delayExecutor: (_) async {},
-          jitterProvider: (_) => Duration.zero,
-        );
-        addTearDown(supervisor.dispose);
+    // Issue #1030: a successful reconnect alone must not reset the count, or
+    // a server that accepts and drops at once is retried every second forever.
+    for (final (
+          String name,
+          SessionEndpoints endpoints,
+          void Function(_StabilityHarness h) drop,
+        )
+        in <(String, SessionEndpoints, void Function(_StabilityHarness))>[
+          (
+            'NDGR stream',
+            _ndgrEndpoints,
+            (_StabilityHarness h) => h.ndgr.emitDisconnected(),
+          ),
+          (
+            'legacy stream',
+            _legacyEndpoints,
+            (_StabilityHarness h) => h.legacy.emitDisconnected(),
+          ),
+          (
+            'session WebSocket',
+            _ndgrEndpoints,
+            (_StabilityHarness h) => h.session.emitDisconnected(),
+          ),
+        ]) {
+      test('backs off and fails when the $name drops right after every '
+          'reconnect (#1030)', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, endpoints);
 
-        final bool started = await _startAndDrain(supervisor);
-        expect(started, isTrue);
-        expect(supervisor.status, ConnectionStatus.streamingNdgr);
+          for (int i = 0; i < 9; i += 1) {
+            h.dropAndReconnect(() => drop(h));
+            expect(h.supervisor.reconnectCount, i + 1);
+          }
+          expect(h.delaySeconds, <int>[1, 2, 4, 6, 8, 10, 15, 20, 30]);
 
-        // First stall — reconnect succeeds.
-        ndgrClient.emitStalled();
-        await _drainEventLoop();
-        expect(supervisor.status, ConnectionStatus.streamingNdgr);
-        expect(supervisor.reconnectCount, 0);
+          final int ndgrDisconnects = h.ndgr.disconnectCalls;
+          final int legacyDisconnects = h.legacy.disconnectCalls;
+          drop(h);
+          async.elapse(const Duration(minutes: 5));
 
-        // Second stall — reconnect succeeds again.
-        ndgrClient.emitStalled();
-        await _drainEventLoop();
-        expect(supervisor.status, ConnectionStatus.streamingNdgr);
-        expect(supervisor.reconnectCount, 0);
+          expect(h.supervisor.status, ConnectionStatus.failed);
+          expect(h.delaySeconds, hasLength(9));
+          // A comment stream that did not drop must not keep delivering.
+          expect(h.ndgr.disconnectCalls, ndgrDisconnects + 1);
+          expect(h.legacy.disconnectCalls, legacyDisconnects + 1);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+    }
 
-        // Third stall — reconnect succeeds again (would have failed if
-        // count was not reset, because maxReconnectAttempts is 2).
-        ndgrClient.emitStalled();
-        await _drainEventLoop();
-        expect(supervisor.status, ConnectionStatus.streamingNdgr);
-        expect(supervisor.reconnectCount, 0);
-        expect(ndgrClient.connectCalls, 4);
-      },
-    );
+    test('past comments alone do not reset the count (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+        for (int i = 0; i < 9; i += 1) {
+          h.dropAndReconnect(h.ndgr.emitDisconnected);
+          // The app records every received message, past comments included;
+          // only live ones are also reported by the client.
+          h.supervisor.recordReceivedAt(notify: false);
+          async.elapse(const Duration(seconds: 10));
+        }
+
+        expect(h.delaySeconds, <int>[1, 2, 4, 6, 8, 10, 15, 20, 30]);
+        h.ndgr.emitDisconnected();
+        async.flushMicrotasks();
+        expect(h.supervisor.status, ConnectionStatus.failed);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('a stream that connects but stalls without a message does not reset '
+        'the count (#1030)', () {
+      expect(
+        ConnectionSupervisor.quietStreamStableDuration,
+        greaterThan(NdgrStallDetector.defaultThreshold * 2),
+      );
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+        for (int i = 0; i < 3; i += 1) {
+          h.dropAndReconnect(h.ndgr.emitStalled);
+          async.elapse(
+            NdgrStallDetector.defaultThreshold + const Duration(seconds: 1),
+          );
+        }
+
+        expect(h.delaySeconds, <int>[1, 2, 4]);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    for (final (
+          String name,
+          SessionEndpoints endpoints,
+          void Function(_StabilityHarness h) drop,
+          void Function(_StabilityHarness h) receive,
+        )
+        in <
+          (
+            String,
+            SessionEndpoints,
+            void Function(_StabilityHarness),
+            void Function(_StabilityHarness),
+          )
+        >[
+          (
+            'NDGR',
+            _ndgrEndpoints,
+            (_StabilityHarness h) => h.ndgr.emitDisconnected(),
+            (_StabilityHarness h) => h.ndgr.emitLiveMessage(),
+          ),
+          (
+            'legacy',
+            _legacyEndpoints,
+            (_StabilityHarness h) => h.legacy.emitDisconnected(),
+            (_StabilityHarness h) => h.legacy.emitLiveMessage(),
+          ),
+        ]) {
+      test('resets the count once a $name stream lasts after a live message '
+          '(#1030)', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, endpoints);
+          h.dropAndReconnect(() => drop(h));
+          h.dropAndReconnect(() => drop(h));
+          expect(h.supervisor.reconnectCount, 2);
+          int notifications = 0;
+          h.supervisor.addListener(() => notifications += 1);
+
+          // Later messages must not postpone the reset.
+          for (int i = 0; i < 4; i += 1) {
+            receive(h);
+            async.elapse(const Duration(seconds: 1));
+          }
+          expect(h.supervisor.reconnectCount, 2);
+          expect(notifications, 0);
+          receive(h);
+          async.elapse(const Duration(seconds: 1));
+          expect(h.supervisor.reconnectCount, 0);
+          expect(notifications, 1);
+
+          h.dropAndReconnect(() => drop(h));
+          expect(h.delaySeconds, <int>[1, 2, 1]);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+    }
+
+    test('drops right after a live message still back off (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+        // An active program: comments arrive on every reconnect, but the
+        // session WebSocket does not last.
+        for (int i = 0; i < 4; i += 1) {
+          h.dropAndReconnect(h.session.emitDisconnected);
+          h.ndgr.emitLiveMessage();
+          async.elapse(const Duration(seconds: 1));
+        }
+
+        expect(h.delaySeconds, <int>[1, 2, 4, 6]);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('a healthy program without live messages never fails, however often '
+        'it stalls (#237, #1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+        for (int i = 0; i < 12; i += 1) {
+          h.dropAndReconnect(h.ndgr.emitStalled);
+          async.elapse(const Duration(seconds: 60));
+          expect(h.supervisor.reconnectCount, 0);
+        }
+
+        expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+        expect(h.delaySeconds, everyElement(1));
+        expect(h.delaySeconds, hasLength(12));
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('a late first live message does not postpone the reset (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+        h.dropAndReconnect(h.ndgr.emitDisconnected);
+        async.elapse(const Duration(seconds: 58));
+        h.ndgr.emitLiveMessage();
+        async.elapse(const Duration(seconds: 1));
+        expect(h.supervisor.reconnectCount, 1);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(h.supervisor.reconnectCount, 0);
+        expect(async.nonPeriodicTimerCount, 0);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('neither a message nor the time of an earlier stream resets the '
+        'count of the next one (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+        h.dropAndReconnect(h.ndgr.emitDisconnected);
+        async.elapse(const Duration(seconds: 56));
+        h.ndgr.emitLiveMessage();
+        async.elapse(const Duration(seconds: 3));
+
+        // Both waits of the first stream would now end within seconds.
+        h.ndgr.emitDisconnected();
+        async.flushMicrotasks();
+        expect(h.supervisor.status, ConnectionStatus.reconnecting);
+        h.ndgr.emitLiveMessage();
+        async.elapse(const Duration(seconds: 2));
+        expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+        async.elapse(const Duration(seconds: 50));
+        expect(h.supervisor.reconnectCount, 2);
+
+        async.elapse(const Duration(seconds: 10));
+        expect(h.supervisor.reconnectCount, 0);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('stopping cancels the wait, and it does not carry over to the next '
+        'program (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+        h.dropAndReconnect(h.ndgr.emitDisconnected);
+        h.ndgr.emitLiveMessage();
+        async.flushMicrotasks();
+        expect(async.nonPeriodicTimerCount, 2);
+
+        expect(h.supervisor.stopByUser(), isTrue);
+        expect(async.nonPeriodicTimerCount, 0);
+        h.ndgr.emitLiveMessage();
+        async.elapse(const Duration(minutes: 2));
+        expect(h.supervisor.reconnectCount, 1);
+
+        expect(h.supervisor.startConnection(), isTrue);
+        async.flushMicrotasks();
+        expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+        expect(h.supervisor.reconnectCount, 0);
+        h.dropAndReconnect(h.ndgr.emitDisconnected);
+        expect(h.supervisor.reconnectCount, 1);
+        h.disposeAndExpectNoTimers();
+      });
+    });
 
     test(
       'auto transitions to ENDED when NDGR broadcast ended event is emitted',
@@ -1603,6 +1807,66 @@ Future<void> _drainEventLoop() async {
   }
 }
 
+final SessionEndpoints _ndgrEndpoints = SessionEndpoints(
+  ndgrViewApiUri: Uri.parse('https://example.com/api/view/v4/stream'),
+);
+final SessionEndpoints _legacyEndpoints = SessionEndpoints(
+  legacyWsUrl: Uri.parse('wss://example.com/legacy'),
+);
+
+/// A supervisor that is already streaming, driven by fake time (Issue #1030).
+class _StabilityHarness {
+  _StabilityHarness(this.async, SessionEndpoints endpoints) {
+    session.resolveOverride = (_) => Future<SessionEndpoints>.value(endpoints);
+    supervisor = ConnectionSupervisor(
+      sessionWsClient: session,
+      ndgrClient: ndgr,
+      legacyCommentClient: legacy,
+      delayExecutor: (Duration delay) {
+        delaySeconds.add(delay.inSeconds);
+        return Future<void>.delayed(delay);
+      },
+      jitterProvider: (_) => Duration.zero,
+    );
+    supervisor.startConnection();
+    async.flushMicrotasks();
+    _expectStreaming();
+  }
+
+  final FakeAsync async;
+  final FakeSessionWsClient session = FakeSessionWsClient(
+    endpointsQueue: <SessionEndpoints>[],
+  );
+  final FakeNdgrClient ndgr = FakeNdgrClient();
+  final FakeLegacyCommentClient legacy = FakeLegacyCommentClient();
+  final List<int> delaySeconds = <int>[];
+  late final ConnectionSupervisor supervisor;
+
+  /// Runs [drop] and waits just long enough for the next stream to open.
+  void dropAndReconnect(void Function() drop) {
+    final int before = delaySeconds.length;
+    drop();
+    async.flushMicrotasks();
+    expect(supervisor.status, ConnectionStatus.reconnecting);
+    expect(delaySeconds, hasLength(before + 1));
+    async.elapse(Duration(seconds: delaySeconds.last));
+    _expectStreaming();
+  }
+
+  void disposeAndExpectNoTimers() {
+    supervisor.dispose();
+    async.flushMicrotasks();
+    expect(async.nonPeriodicTimerCount, 0);
+  }
+
+  void _expectStreaming() {
+    expect(
+      supervisor.status,
+      anyOf(ConnectionStatus.streamingNdgr, ConnectionStatus.streamingLegacy),
+    );
+  }
+}
+
 class FakeSessionWsClient implements SessionWsClient {
   FakeSessionWsClient({
     required this.endpointsQueue,
@@ -1733,6 +1997,10 @@ class FakeNdgrClient implements NdgrClient {
   void emitBroadcastEnded() {
     _eventsController.add(const NdgrEvent(NdgrEventType.broadcastEnded));
   }
+
+  void emitLiveMessage() {
+    _eventsController.add(const NdgrEvent(NdgrEventType.liveMessageReceived));
+  }
 }
 
 class FakeLegacyCommentClient implements LegacyCommentClient {
@@ -1774,6 +2042,12 @@ class FakeLegacyCommentClient implements LegacyCommentClient {
   void emitDisconnected() {
     _eventsController.add(
       const LegacyCommentEvent(LegacyCommentEventType.disconnected),
+    );
+  }
+
+  void emitLiveMessage() {
+    _eventsController.add(
+      const LegacyCommentEvent(LegacyCommentEventType.liveMessageReceived),
     );
   }
 }
