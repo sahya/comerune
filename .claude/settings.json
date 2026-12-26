@@ -11,6 +11,11 @@
             "type": "command",
             "command": "bash scripts/setup-flutter.sh",
             "timeout": 300
+          },
+          {
+            "type": "command",
+            "command": "bash scripts/install-git-hooks.sh",
+            "timeout": 30
           }
         ]
       }

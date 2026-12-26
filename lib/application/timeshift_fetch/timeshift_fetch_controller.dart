@@ -270,11 +270,20 @@ class TimeshiftFetchController extends ChangeNotifier {
     if (generation != _generation) {
       return;
     }
-    _setStatus(
-      _client.hasMore
-          ? TimeshiftFetchStatus.paused
-          : TimeshiftFetchStatus.completed,
-    );
+    _setStatus(_statusAfterFetch());
+  }
+
+  /// The status once a fetch has finished or been stopped. A fetch
+  /// stopped before its session opened fetched nothing, so it returns to
+  /// idle: "completed" would be wrong and would keep the fetch from being
+  /// started again when the program is detected again (Issue #645).
+  TimeshiftFetchStatus _statusAfterFetch() {
+    if (!_client.isSessionOpen) {
+      return TimeshiftFetchStatus.idle;
+    }
+    return _client.hasMore
+        ? TimeshiftFetchStatus.paused
+        : TimeshiftFetchStatus.completed;
   }
 
   void _fail(int generation, Object error) {
@@ -285,7 +294,20 @@ class TimeshiftFetchController extends ChangeNotifier {
     _setStatus(TimeshiftFetchStatus.error);
   }
 
+  /// Stops a running fetch and keeps what was fetched.
+  ///
+  /// A fetch stopped before its session opened is reset to idle with
+  /// [cancelAndReset] instead, so it waits for the aborted request and a
+  /// later initial fetch cannot collide with it (Issue #645).
   Future<void> cancel() async {
+    if (_status == TimeshiftFetchStatus.fetching && !_client.isSessionOpen) {
+      await cancelAndReset();
+      return;
+    }
+    await _stop();
+  }
+
+  Future<void> _stop() async {
     _cancelRequested = true;
     try {
       await _client.stop();
@@ -298,11 +320,7 @@ class TimeshiftFetchController extends ChangeNotifier {
       );
     }
     if (_status == TimeshiftFetchStatus.fetching) {
-      _setStatus(
-        _client.hasMore
-            ? TimeshiftFetchStatus.paused
-            : TimeshiftFetchStatus.completed,
-      );
+      _setStatus(_statusAfterFetch());
     }
     _isFetchingAll = false;
   }
@@ -319,7 +337,7 @@ class TimeshiftFetchController extends ChangeNotifier {
     }
     _pendingResets += 1;
     try {
-      await cancel();
+      await _stop();
       final Future<void>? inFlight = _inFlight;
       if (inFlight != null) {
         try {
