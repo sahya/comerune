@@ -1,0 +1,24 @@
+#!/bin/sh
+# managed-by: scripts/install-git-hooks.sh
+#
+# Removes Claude attribution lines from the commit message:
+#   - Co-authored-by: ... <noreply@anthropic.com>
+#   - Claude-Session: ...
+#   - a line that is only a https://claude.ai/code/session_... URL
+# Other co-authors and prose that merely mentions Claude are kept.
+# A failure here never blocks the commit.
+
+message_file="$1"
+filtered_file="$message_file.filtered"
+
+pattern='^[[:space:]]*(co-authored-by:.*<noreply@anthropic\.com>|claude-session:.*|https://claude\.ai/code/session_[^[:space:]]*)[[:space:]]*$'
+
+LC_ALL=C grep -aviE "$pattern" "$message_file" > "$filtered_file"
+# grep exits with 1 when every line was removed; only 2 or more is an error.
+if [ "$?" -le 1 ]; then
+  cat "$filtered_file" > "$message_file"
+else
+  echo "commit-msg: could not filter attribution lines; message left as is." >&2
+fi
+rm -f "$filtered_file"
+exit 0
