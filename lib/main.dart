@@ -1167,8 +1167,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         _onProgramTitleResolved?.call(error.title!);
       }
       // Issue #1069: tell the user why nothing arrives. The WebSocket
-      // fallback below still runs, as it did before.
-      if (error.programNotFound) {
+      // fallback below still runs, as it did before. The notice is about
+      // `lv`, so skip it when the user has opened another program meanwhile.
+      if (error.programNotFound && _lvProvider() == lv) {
         _onProgramNotFound?.call();
       }
       appDebugLog(
@@ -1176,9 +1177,11 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         'falling back to WebSocket: $error',
       );
     } on Object catch (error) {
+      // Log only the type: the message can contain the response body
+      // (FormatException) or the URL (HttpException).
       appDebugLog(
         '[SessionWsClientAdapter] Unexpected error during programinfo '
-        'resolution, falling back to WebSocket: $error',
+        'resolution, falling back to WebSocket: ${error.runtimeType}',
       );
     }
 
