@@ -651,6 +651,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
       status: () => _timeshiftFetchController.status,
       fetchInitial: _timeshiftFetchController.fetchInitial,
       cancelAndReset: _timeshiftFetchController.cancelAndReset,
+      cancel: _timeshiftFetchController.cancel,
       lookUpViewUri: (String lv) async => _timeshiftViewUriResolver.resolve(
         lv: lv,
         userSession: await widget.userSessionStore.load(),
@@ -944,6 +945,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
               broadcastHistoryStore: widget.broadcastHistoryStore,
               commentPostController: _commentPostController,
               timeshiftFetchController: _timeshiftFetchController,
+              onUserStopped: _timeshiftFetchStarter.onUserStopped,
               androidTtsAvailability: _androidTtsAvailability,
               broadcasterEmbedResolver: _broadcasterEmbedResolver,
               playRemainingAfterEndedSink: _playRemainingAfterEndedNotifier,

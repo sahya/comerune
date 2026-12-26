@@ -21,6 +21,8 @@ typedef TimeshiftViewUriLookup =
 /// - Skips the fetch when the current connection was streaming live: the
 ///   user watched the broadcast live and it just ended (Issue #1017), so
 ///   there is nothing to fetch and no dialog to show.
+/// - Stops the lookup and the fetch when the user stops watching, so
+///   nothing keeps downloading in the background (Issue #645).
 class TimeshiftFetchStarter {
   TimeshiftFetchStarter({
     required bool enabled,
@@ -29,6 +31,7 @@ class TimeshiftFetchStarter {
     required TimeshiftFetchStatus Function() status,
     required Future<void> Function(Uri viewApiUri) fetchInitial,
     required Future<void> Function() cancelAndReset,
+    required Future<void> Function() cancel,
     required TimeshiftViewUriLookup lookUpViewUri,
     required void Function() onUnsupported,
     required void Function(TimeshiftViewUriFailure? failure) onUnavailable,
@@ -38,6 +41,7 @@ class TimeshiftFetchStarter {
        _status = status,
        _fetchInitial = fetchInitial,
        _cancelAndReset = cancelAndReset,
+       _cancel = cancel,
        _lookUpViewUri = lookUpViewUri,
        _onUnsupported = onUnsupported,
        _onUnavailable = onUnavailable;
@@ -48,6 +52,7 @@ class TimeshiftFetchStarter {
   final TimeshiftFetchStatus Function() _status;
   final Future<void> Function(Uri viewApiUri) _fetchInitial;
   final Future<void> Function() _cancelAndReset;
+  final Future<void> Function() _cancel;
   final TimeshiftViewUriLookup _lookUpViewUri;
   final void Function() _onUnsupported;
   final void Function(TimeshiftViewUriFailure? failure) _onUnavailable;
@@ -56,8 +61,9 @@ class TimeshiftFetchStarter {
   String? _resolvingLv;
   String? _fetchingLv;
   Future<void>? _pendingReset;
-  // Advanced on every program switch and on dispose; a lookup started in
-  // an older generation is discarded when it finishes.
+  // Advanced on every program switch, on a stop by the user and on
+  // dispose; a lookup started in an older generation is discarded when it
+  // finishes.
   int _generation = 0;
   bool _disposed = false;
 
@@ -94,6 +100,43 @@ class TimeshiftFetchStarter {
     }
   }
 
+  /// Call when the user stops watching (leaves the comment screen).
+  ///
+  /// Drops a view URI lookup that is still running, so it does not start a
+  /// fetch afterwards, and stops a running fetch. What was already fetched
+  /// is kept, as on a reconnect to the same program. A failure is logged
+  /// and never rethrown.
+  Future<void> onUserStopped() async {
+    if (_disposed) {
+      return;
+    }
+    _generation += 1;
+    _resolvingLv = null;
+    // Kept as the pending reset, so reopening the program at once waits
+    // for the stop before deciding whether to fetch.
+    final Future<void> stop = _cancelLogged();
+    _pendingReset = stop;
+    try {
+      await stop;
+    } finally {
+      if (identical(_pendingReset, stop)) {
+        _pendingReset = null;
+      }
+    }
+  }
+
+  /// Stops the fetch; a failure is logged and never rethrown.
+  Future<void> _cancelLogged() async {
+    try {
+      await _cancel();
+    } on Object catch (error, stackTrace) {
+      appDebugLog(
+        '[TimeshiftFetchStarter] Timeshift fetch stop failed: '
+        '${error.runtimeType}\n$stackTrace',
+      );
+    }
+  }
+
   /// Resets the fetch state; a failure is logged and never rethrown.
   Future<void> _resetLogged() async {
     try {
@@ -121,11 +164,12 @@ class TimeshiftFetchStarter {
     // switch during the wait is noticed.
     final int generation = _generation;
     final String lv = _currentLv();
-    // Let a reset for a program switch finish first, so the previous
-    // program's status does not make this one look already fetched.
+    // Let a reset for a program switch, or a stop by the user, finish
+    // first, so the previous status does not make this one look already
+    // fetched.
     final Future<void>? pendingReset = _pendingReset;
     if (pendingReset != null) {
-      // onProgramChanged logs a failed reset and never rethrows.
+      // onProgramChanged and onUserStopped log a failure and never rethrow.
       await pendingReset;
     }
     if (_disposed ||
