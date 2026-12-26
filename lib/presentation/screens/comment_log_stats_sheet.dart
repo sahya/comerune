@@ -128,35 +128,40 @@ class CommentLogStatsPanel extends StatelessWidget {
         key: const Key('stats-panel-minimized'),
         color: themeColors.statusBarBackground,
         elevation: 4,
-        child: InkWell(
-          onTap: onToggleExpanded,
-          child: Semantics(
-            button: true,
-            label: '統計を開く',
-            child: SizedBox(
-              height: _minimizedBarHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(Icons.bar_chart, size: 18),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'コメント統計サマリ',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+        // Keeps the bar above the system navigation buttons, which would
+        // otherwise cover it and take its taps.
+        child: SafeArea(
+          top: false,
+          child: InkWell(
+            onTap: onToggleExpanded,
+            child: Semantics(
+              button: true,
+              label: '統計を開く',
+              child: SizedBox(
+                height: _minimizedBarHeight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.bar_chart, size: 18),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'コメント統計サマリ',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      key: const Key('stats-panel-expand-button'),
-                      icon: const Icon(Icons.keyboard_arrow_up),
-                      onPressed: onToggleExpanded,
-                      tooltip: '統計を開く',
-                    ),
-                  ],
+                      IconButton(
+                        key: const Key('stats-panel-expand-button'),
+                        icon: const Icon(Icons.keyboard_arrow_up),
+                        onPressed: onToggleExpanded,
+                        tooltip: '統計を開く',
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -188,18 +193,21 @@ class CommentLogStatsPanel extends StatelessWidget {
           elevation: 8,
           child: SizedBox(
             height: height,
-            child: _StatsBody(
-              stats: stats,
-              themeMode: themeMode,
-              programTitle: programTitle,
-              lv: lv,
-              peaks: peaks,
-              onBarTapped: onBarTapped,
-              onPeakTapped: onPeakTapped,
-              showDragHandle: false,
-              onClose: onToggleExpanded,
-              closeIcon: Icons.keyboard_arrow_down,
-              closeTooltip: '最小化',
+            child: SafeArea(
+              top: false,
+              child: _StatsBody(
+                stats: stats,
+                themeMode: themeMode,
+                programTitle: programTitle,
+                lv: lv,
+                peaks: peaks,
+                onBarTapped: onBarTapped,
+                onPeakTapped: onPeakTapped,
+                showDragHandle: false,
+                onClose: onToggleExpanded,
+                closeIcon: Icons.keyboard_arrow_down,
+                closeTooltip: '最小化',
+              ),
             ),
           ),
         );

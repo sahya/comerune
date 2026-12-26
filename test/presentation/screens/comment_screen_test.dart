@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/comment_post/comment_post_controller.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/data/comment_log/comment_log_writer.dart';
+import 'package:comerune/data/comment/live_comment_repository.dart';
+import 'package:comerune/data/follow/my_program_repository.dart';
 import 'package:comerune/domain/matchers/ng_matcher.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
@@ -5519,6 +5522,74 @@ void main() {
       );
     });
 
+    testWidgets('stats panel stays above the system navigation buttons', (
+      WidgetTester tester,
+    ) async {
+      const double navigationBarHeight = 48;
+      final double inset = navigationBarHeight * tester.view.devicePixelRatio;
+      tester.view.padding = FakeViewPadding(bottom: inset);
+      tester.view.viewPadding = FakeViewPadding(bottom: inset);
+      addTearDown(tester.view.reset);
+      final double navigationBarTop =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio -
+          navigationBarHeight;
+      double bottomOf(Finder finder) => tester.getRect(finder).bottom;
+
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+          commentPostController: CommentPostController(
+            liveCommentRepository: LiveCommentRepository(),
+            myProgramRepository: MyProgramRepository(),
+          ),
+        ),
+      );
+      (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+              as CommentScreenTestAccess)
+          .setBroadcasterForTesting(isBroadcaster: false, userSession: 'test');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('comment-post-fab')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('comment-input-bar')), findsOneWidget);
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // The input bar below the panel already avoids the buttons, so the panel
+      // must not leave a second gap above it.
+      await tester.tap(find.byKey(const Key('stats-close-button')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('stats-panel-minimized'))).height,
+        48,
+      );
+
+      await tester.tap(find.byKey(const Key('comment-post-close-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('comment-input-bar')), findsNothing);
+      expect(
+        bottomOf(find.byKey(const Key('stats-panel-expand-button'))),
+        lessThanOrEqualTo(navigationBarTop),
+      );
+
+      await tester.tap(find.byKey(const Key('stats-panel-expand-button')));
+      await tester.pumpAndSettle();
+      expect(
+        bottomOf(
+          find.descendant(
+            of: find.byKey(const Key('stats-panel-expanded')),
+            matching: find.byType(ListView),
+          ),
+        ),
+        lessThanOrEqualTo(navigationBarTop),
+      );
+    });
+
     testWidgets('status bar elapsed label freezes after broadcast ends', (
       WidgetTester tester,
     ) async {
@@ -9295,6 +9366,7 @@ Widget _buildScreen({
   CommentSortOrder commentSortOrder = CommentSortOrder.ascending,
   void Function(CommentSortOrder)? onSortOrderChanged,
   TimeshiftFetchController? timeshiftFetchController,
+  CommentPostController? commentPostController,
 }) {
   final UserNameResolution? userNameResolution = resolveUserName == null
       ? null
@@ -9359,6 +9431,7 @@ Widget _buildScreen({
         autoSaveCommentLogPath: autoSaveCommentLogPath,
       ),
       timeshiftFetchController: timeshiftFetchController,
+      commentPostController: commentPostController,
     ),
   );
 }

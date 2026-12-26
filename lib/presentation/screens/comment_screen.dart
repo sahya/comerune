@@ -1841,6 +1841,11 @@ class _CommentScreenState extends State<CommentScreen>
   /// action.
   bool get _keepsActionSnackBar => MediaQuery.accessibleNavigationOf(context);
 
+  bool get _isCommentInputBarShown =>
+      kCommentPostFeatureEnabled &&
+      _commentInputExpanded &&
+      widget.commentPostController != null;
+
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
   /// UX-1). Posted in a post-frame callback so callers from inside a
@@ -3862,35 +3867,38 @@ class _CommentScreenState extends State<CommentScreen>
                   ),
                 ),
                 if (_pendingStats != null)
-                  CommentLogStatsPanel(
-                    key: const Key('stats-panel'),
-                    stats: _pendingStats!,
-                    themeMode: widget.themeMode,
-                    expanded: _statsPanelExpanded,
-                    programTitle: widget.programInfo.programTitle,
-                    lv: widget.programInfo.lv,
-                    highlightPickupEnabled:
-                        widget.statistics.highlightPickupEnabled,
-                    messages: _pendingStatsMessages,
-                    ngUserIds: widget.contentFilter.ngUserIds,
-                    onBarTapped: (int minuteOffset) {
-                      _minimizeStatsPanel();
-                      _scrollToMinuteOffset(minuteOffset);
-                    },
-                    onPeakTapped: (int minuteOffset) {
-                      _minimizeStatsPanel();
-                      _scrollToMinuteOffset(minuteOffset);
-                    },
-                    onToggleExpanded: _toggleStatsPanelExpanded,
+                  MediaQuery.removePadding(
+                    context: context,
+                    // The input bar below the panel has its own bottom inset.
+                    removeBottom: _isCommentInputBarShown,
+                    child: CommentLogStatsPanel(
+                      key: const Key('stats-panel'),
+                      stats: _pendingStats!,
+                      themeMode: widget.themeMode,
+                      expanded: _statsPanelExpanded,
+                      programTitle: widget.programInfo.programTitle,
+                      lv: widget.programInfo.lv,
+                      highlightPickupEnabled:
+                          widget.statistics.highlightPickupEnabled,
+                      messages: _pendingStatsMessages,
+                      ngUserIds: widget.contentFilter.ngUserIds,
+                      onBarTapped: (int minuteOffset) {
+                        _minimizeStatsPanel();
+                        _scrollToMinuteOffset(minuteOffset);
+                      },
+                      onPeakTapped: (int minuteOffset) {
+                        _minimizeStatsPanel();
+                        _scrollToMinuteOffset(minuteOffset);
+                      },
+                      onToggleExpanded: _toggleStatsPanelExpanded,
+                    ),
                   ),
                 // Issue #580 / #581: 入力バーは FAB タップ経由でしか展開
                 // できないため、FAB を `kCommentPostFeatureEnabled` でゲート
                 // していれば実質的に到達しないが、将来別経路から
                 // `_commentInputExpanded` を true にする変更が入った場合の
                 // 防御として、ここでもフラグを評価する。
-                if (kCommentPostFeatureEnabled &&
-                    _commentInputExpanded &&
-                    widget.commentPostController != null)
+                if (_isCommentInputBarShown)
                   CommentInputBar(
                     key: const Key('comment-input-bar'),
                     isBroadcaster: _isBroadcaster,
