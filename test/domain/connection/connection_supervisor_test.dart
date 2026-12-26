@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/domain/connection/session_ws_client.dart'
+    as session_impl;
 import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/connection/legacy_comment_client.dart'
     as legacy_impl;
-import 'package:comerune/domain/connection/session_ws_client.dart'
-    as session_impl;
 
 import '../../helpers/fake_legacy_web_socket.dart';
 import '../../helpers/fake_session_ws_channel.dart';

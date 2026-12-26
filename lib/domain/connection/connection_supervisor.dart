@@ -253,6 +253,12 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// A loop left over from an earlier connection does not block the loop of
   /// the current one.
   int? _reconnectLoopGeneration;
+
+  /// Whether the running reconnect loop replaces the session WebSocket, rather
+  /// than only the comment stream. Meaningful while [_status] is
+  /// [ConnectionStatus.reconnecting].
+  bool _isReconnectingSessionWs = false;
+
   DateTime? _lastReceivedAt;
   ConnectionErrorCode? _lastError;
   String? _lastErrorDetail;
@@ -260,11 +266,6 @@ class ConnectionSupervisor extends ChangeNotifier {
   NdgrResumeCursor? _lastNdgrResumeCursor;
   Uri? _currentLegacyWsUrl;
   bool _hasStreamedSinceConnectionStart = false;
-
-  /// Whether the running reconnect loop replaces the session WebSocket, rather
-  /// than only the comment stream. Meaningful while [_status] is
-  /// [ConnectionStatus.reconnecting].
-  bool _isReconnectingSessionWs = false;
 
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
