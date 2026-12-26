@@ -15,7 +15,7 @@ const String _workflowPath = '.github/workflows/test.yml';
 const String _abcSha256 =
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 
-bool _hasBash() {
+bool _canRunScript() {
   if (Platform.isWindows) {
     return false;
   }
@@ -32,17 +32,49 @@ bool _hasBash() {
 
 /// Sources the script, then runs [snippet] in the same bash process.
 /// Positional arguments are available to [snippet] as `$1`, `$2`, ...
-ProcessResult _runWithScript(String snippet, [List<String> args = const []]) {
-  return Process.runSync('bash', <String>[
-    '-c',
-    'source "$_scriptPath"; $snippet',
-    'setup-flutter-test',
-    ...args,
-  ]);
+/// [home] replaces HOME, so the real `~/tools/flutter` is never touched.
+ProcessResult _runWithScript(
+  String snippet, {
+  required Directory home,
+  List<String> args = const <String>[],
+}) {
+  return Process.runSync(
+    'bash',
+    <String>[
+      '-c',
+      'source "$_scriptPath"; $snippet',
+      'setup-flutter-test',
+      ...args,
+    ],
+    environment: <String, String>{'HOME': home.path},
+  );
+}
+
+/// Runs `main` as if the script were executed from this repository. Sourcing
+/// derives PROJECT_DIR from `$0`, which is not the script's path here.
+ProcessResult _runMain({required Directory home}) {
+  return _runWithScript(r'PROJECT_DIR="$PWD"; main', home: home);
+}
+
+/// Installs a stand-in for `flutter` under [home]. It prints
+/// [versionOutput] for `--version`, or fails when that is null.
+File _installFakeFlutter(Directory home, {String? versionOutput}) {
+  final File bin = File('${home.path}/tools/flutter/bin/flutter')
+    ..createSync(recursive: true)
+    ..writeAsStringSync('''
+#!/usr/bin/env bash
+if [ "\$1" = "--version" ]; then
+  ${versionOutput == null ? 'exit 1' : 'echo "$versionOutput"'}
+else
+  echo "fake flutter \$*"
+fi
+''');
+  Process.runSync('chmod', <String>['+x', bin.path]);
+  return bin;
 }
 
 void main() {
-  final String? skipReason = _hasBash()
+  final String? skipReason = _canRunScript()
       ? null
       : 'bash or sha256sum is not available';
 
@@ -72,6 +104,7 @@ void main() {
 
       final ProcessResult result = _runWithScript(
         r'echo "$FLUTTER_VERSION $FLUTTER_SHA256"',
+        home: tempDir,
       );
 
       expect(result.exitCode, 0, reason: '${result.stderr}');
@@ -86,7 +119,8 @@ void main() {
 
       final ProcessResult result = _runWithScript(
         'FLUTTER_SHA256="$_abcSha256"; verify_archive "\$1"',
-        <String>[archive.path],
+        home: tempDir,
+        args: <String>[archive.path],
       );
 
       expect(result.exitCode, 0, reason: '${result.stderr}');
@@ -99,12 +133,66 @@ void main() {
 
       final ProcessResult result = _runWithScript(
         'verify_archive "\$1"',
-        <String>[archive.path],
+        home: tempDir,
+        args: <String>[archive.path],
       );
 
       expect(result.exitCode, isNot(0));
       expect(result.stderr as String, contains('SHA-256 mismatch'));
       expect(archive.existsSync(), isFalse);
+    }, skip: skipReason);
+
+    test('warns about another installed version and leaves it alone', () {
+      final File flutter = _installFakeFlutter(
+        tempDir,
+        versionOutput: 'Flutter 3.29.3 • channel stable',
+      );
+      final String before = flutter.readAsStringSync();
+
+      final ProcessResult result = _runMain(home: tempDir);
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout as String, contains('already installed: 3.29.3'));
+      expect(result.stderr as String, contains('WARNING'));
+      expect(flutter.readAsStringSync(), before);
+    }, skip: skipReason);
+
+    test('reports an installed SDK whose version cannot be read', () {
+      _installFakeFlutter(tempDir);
+
+      final ProcessResult result = _runMain(home: tempDir);
+
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout as String, contains('unknown version'));
+      expect(result.stdout as String, contains('fake flutter pub get'));
+      expect(result.stderr as String, contains('WARNING'));
+    }, skip: skipReason);
+
+    test('an interrupted extraction does not look like an installed SDK', () {
+      // The archive holds bin/flutter first, then is cut off mid-file.
+      final ProcessResult result = _runWithScript(r'''
+src="$HOME/src"
+mkdir -p "$src/flutter/bin"
+printf '#!/usr/bin/env bash\n' > "$src/flutter/bin/flutter"
+chmod +x "$src/flutter/bin/flutter"
+head -c 300000 /dev/zero > "$src/flutter/rest"
+tar -C "$src" -cf "$src/full.tar" flutter/bin flutter/rest
+head -c 100000 "$src/full.tar" > "$src/cut.tar"
+FLUTTER_SHA256="$(sha256sum "$src/cut.tar" | awk '{ print $1 }')"
+curl() {
+  while [ "$1" != "-o" ]; do shift; done
+  cp "$HOME/src/cut.tar" "$2"
+}
+main
+''', home: tempDir);
+
+      expect(result.exitCode, isNot(0));
+      expect(result.stdout as String, contains('Extracting'));
+      expect(
+        Directory('${tempDir.path}/tools').listSync(),
+        isEmpty,
+        reason: 'Neither an SDK nor a temporary folder may be left behind',
+      );
     }, skip: skipReason);
 
     test('verifies the archive before extracting it', () {

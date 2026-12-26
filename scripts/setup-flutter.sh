@@ -21,11 +21,14 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 
 # ---------- helpers ----------
 info()  { echo "[flutter-setup] $*"; }
+warn()  { echo "[flutter-setup] WARNING: $*" >&2; }
 error() { echo "[flutter-setup] ERROR: $*" >&2; }
 
-# Prints the version of the SDK in FLUTTER_DIR, e.g. "3.47.9".
+# Prints the version of the SDK in FLUTTER_DIR, e.g. "3.47.9". Prints nothing
+# when the SDK is broken, so that the caller can still report it.
 installed_version() {
-  "$FLUTTER_BIN" --version 2>/dev/null | awk '$1 == "Flutter" { print $2 }'
+  { "$FLUTTER_BIN" --version 2>/dev/null || true; } |
+    awk '$1 == "Flutter" { print $2 }'
 }
 
 # Checks the archive against FLUTTER_SHA256; deletes it and fails on mismatch.
@@ -50,11 +53,11 @@ main() {
   if [ -x "$FLUTTER_BIN" ]; then
     local current
     current="$(installed_version)"
-    info "Flutter already installed: $current"
+    info "Flutter already installed: ${current:-unknown version}"
     if [ "$current" != "$FLUTTER_VERSION" ]; then
       # Never replace an existing SDK: other projects may depend on it.
-      error "This project expects Flutter $FLUTTER_VERSION (the version CI uses)."
-      error "Update $FLUTTER_DIR if 'flutter pub get' fails below."
+      warn "This project expects Flutter $FLUTTER_VERSION (the version CI uses)."
+      warn "Update $FLUTTER_DIR if 'flutter pub get' fails below."
     fi
     export PATH="$FLUTTER_DIR/bin:$PATH"
 
@@ -68,12 +71,18 @@ main() {
   fi
 
   # ---------- install ----------
+  if [ -e "$FLUTTER_DIR" ]; then
+    error "$FLUTTER_DIR exists but has no usable Flutter. Check it, then remove it."
+    exit 1
+  fi
+
   info "Installing Flutter SDK $FLUTTER_VERSION ($FLUTTER_CHANNEL) to $FLUTTER_DIR ..."
   mkdir -p "$HOME/tools"
 
   # Download
   local url="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
-  TMP_DIR="$(mktemp -d)"
+  # On the same filesystem as FLUTTER_DIR, so that the final mv is a rename.
+  TMP_DIR="$(mktemp -d "$HOME/tools/.flutter-setup.XXXXXX")"
   trap 'rm -rf "$TMP_DIR"' EXIT
   local archive="$TMP_DIR/flutter_linux.tar.xz"
 
@@ -81,9 +90,11 @@ main() {
   curl -fSL --retry 3 --retry-delay 5 -o "$archive" "$url"
   verify_archive "$archive"
 
-  # Extract
+  # Extract aside and move into place only when complete: an interrupted
+  # extraction must not look like an installed SDK on the next run.
   info "Extracting..."
-  tar -xf "$archive" -C "$HOME/tools"
+  tar -xf "$archive" -C "$TMP_DIR"
+  mv "$TMP_DIR/flutter" "$FLUTTER_DIR"
 
   # Verify
   if [ ! -x "$FLUTTER_BIN" ]; then
