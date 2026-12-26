@@ -1057,6 +1057,13 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   Completer<reconnect.SessionEndpoints>? _pendingEndpointsCompleter;
   reconnect.SessionWsConnectException? _lastSessionFailure;
 
+  /// Advances on every [disconnect]: when the connection stops or ends, and
+  /// at the start of every [connectAndResolveEndpoints]. A program info
+  /// lookup that finishes after that belongs to an attempt nobody waits for
+  /// any more, maybe for another program, so its results are dropped
+  /// (Issue #1048).
+  int _attemptGeneration = 0;
+
   @override
   Stream<reconnect.SessionWsEvent> get events => _eventsController.stream;
 
@@ -1068,6 +1075,18 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     if (lv.isEmpty) {
       throw StateError('lv is empty');
     }
+    final int attempt = _attemptGeneration;
+    // Throws when this attempt was replaced or the user opened another
+    // program, before any result reaches the screen (Issue #1048). The
+    // supervisor ignores the failure of a replaced connection.
+    void throwIfSuperseded() {
+      if (attempt != _attemptGeneration || _lvProvider() != lv) {
+        throw const reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.connectFailed,
+          cause: 'Connection attempt was superseded',
+        );
+      }
+    }
 
     // Try N Air approach: programinfo API → viewUri directly.
     // Even if viewUri resolution fails (e.g. rooms missing), the exception
@@ -1075,12 +1094,14 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // We attempt this even without user_session — the API may return the
     // title (and possibly viewUri) for public broadcasts without auth.
     final String userSession = await _userSessionProvider();
+    throwIfSuperseded();
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
         watchPageLookup: _programInfoWatchPageLookup,
       );
+      throwIfSuperseded();
       // Notify callbacks in dependency order:
       //   1. title — no dependencies, shown first in the UI header.
       //   2. beginAt — no dependencies, enables elapsed-time display
@@ -1160,13 +1181,13 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       // `broadcastEnded` into `endBroadcast()` directly.
       rethrow;
     } on ProgramInfoResolveException catch (error) {
+      throwIfSuperseded();
       if (error.title != null) {
         _onProgramTitleResolved?.call(error.title!);
       }
       // Issue #1069: tell the user why nothing arrives. The WebSocket
-      // fallback below still runs, as it did before. The notice is about
-      // `lv`, so skip it when the user has opened another program meanwhile.
-      if (error.programNotFound && _lvProvider() == lv) {
+      // fallback below still runs, as it did before.
+      if (error.programNotFound) {
         _onProgramNotFound?.call();
       }
       appDebugLog(
@@ -1180,6 +1201,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         '[SessionWsClientAdapter] Unexpected error during programinfo '
         'resolution, falling back to WebSocket: ${error.runtimeType}',
       );
+      throwIfSuperseded();
     }
 
     // Fallback: traditional WebSocket handshake flow
@@ -1213,6 +1235,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
 
   @override
   Future<void> disconnect() async {
+    _attemptGeneration += 1;
     final StreamSubscription<session_impl.SessionWsEvent>? subscription =
         _activeSubscription;
     _activeSubscription = null;
