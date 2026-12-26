@@ -44,7 +44,8 @@ jobs:
       # `flutter pub get` の resolve 結果が振動しないよう明示固定する。
       # バージョンを上げるときは他の workflow と renovate.json の
       # `constraints.flutter` も同じ値に揃えること（Renovate が pubspec.lock を
-      # 再生成する SDK もこの値に固定している）。
+      # 再生成する SDK もこの値に固定している）。docs/build-guide.md の
+      # 前提条件に書いたバージョンも更新すること。
       # サプライチェーン anchor（人手レビュー用、subosito/flutter-action が
       # 公式 releases manifest 経由で検証する値と一致すべき）:
       #   framework SHA: c197ca5199e9ee5661e865596c9c07294dfab51c
