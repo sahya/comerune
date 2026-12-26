@@ -10,13 +10,16 @@ import 'watch_page_web_socket_url_resolver.dart';
 /// Posts a normal comment over the session WebSocket, opening a fresh
 /// comment-only connection when there is no usable one (Issue #1029).
 ///
-/// Every network step is bounded by [CommentPostTimeBudget], so a post
-/// always returns within [CommentPostTimeBudget.total]:
+/// Every network step is bounded by [CommentPostTimeBudget], so the network
+/// part of a post takes at most [CommentPostTimeBudget.total]:
 ///
 /// 1. disposing the previous client
 /// 2. fetching the watch page for the authenticated WebSocket URL
 /// 3. opening the WebSocket
 /// 4. waiting for `postCommentResult`
+///
+/// On-device steps (reading the stored session, [post]'s `adoptClient`
+/// callback) are not bounded.
 ///
 /// A comment is sent at most once per [post] call. When the watch page
 /// cannot be read, the connection falls back to cookie authentication
