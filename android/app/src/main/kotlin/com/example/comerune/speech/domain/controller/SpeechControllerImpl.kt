@@ -149,6 +149,18 @@ class SpeechControllerImpl(
             return Result.failure(IllegalStateException("Controller has been released"))
         }
         started = true
+        // Issue #983: turning speech off and on again reaches native only
+        // through start(), so an engine lost at runtime has to be reconnected
+        // here. A failure is returned so that the app shows the error at once
+        // instead of looking ready until several comments have failed.
+        // `started` is set first so that a stop() arriving meanwhile wins.
+        if (settingsRepository.get().engineType == EngineType.ANDROID_TTS) {
+            val reconnected = ttsSpeaker?.initialize()
+            if (reconnected?.isFailure == true) {
+                started = false
+                return reconnected
+            }
+        }
         startWorkerIfNeeded()
         return Result.success(Unit)
     }
