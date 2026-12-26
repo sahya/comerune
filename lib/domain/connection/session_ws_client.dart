@@ -550,7 +550,7 @@ class SessionWsClient {
     }
 
     final String? messageType = decoded['type']?.toString();
-    if (messageType == 'ping') {
+    if (messageType?.toLowerCase() == 'ping') {
       _restartPingTimeoutTimer();
     }
     if (messageType == 'postCommentResult') {

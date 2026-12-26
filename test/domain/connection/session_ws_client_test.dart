@@ -1424,7 +1424,7 @@ void main() {
 
           for (int i = 0; i < 20; i += 1) {
             async.elapse(const Duration(seconds: 30));
-            channel.pushIncoming(message('ping'));
+            channel.pushIncoming(message(i.isEven ? 'ping' : 'PING'));
           }
           async.flushMicrotasks();
 
