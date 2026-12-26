@@ -4319,9 +4319,26 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  /// Whether to show the reconnect button. Hidden for an ended program
+  /// opened as a timeshift (ended without live streaming on this
+  /// connection): reconnecting cannot bring it back, and leaving is done
+  /// with the back button (Issue #646). A live broadcast that ended while
+  /// watching and a failed connection keep it.
   bool _shouldShowReconnectFab(ConnectionStatus status) {
-    return status == ConnectionStatus.ended ||
-        status == ConnectionStatus.failed;
+    switch (status) {
+      case ConnectionStatus.failed:
+        return true;
+      case ConnectionStatus.ended:
+        return widget.connectionSupervisor.hasStreamedSinceConnectionStart;
+      case ConnectionStatus.idle:
+      case ConnectionStatus.connectingSessionWs:
+      case ConnectionStatus.resolvingEndpoints:
+      case ConnectionStatus.streamingNdgr:
+      case ConnectionStatus.streamingLegacy:
+      case ConnectionStatus.reconnecting:
+      case ConnectionStatus.stopped:
+        return false;
+    }
   }
 
   bool _isStopEnabled(ConnectionStatus status) {
