@@ -410,6 +410,11 @@ class _ComeruneAppState extends State<ComeruneApp> {
   // 「未対応」ダイアログと Issue #654 の「取得できません」ダイアログの
   // 両方で共有する。
   String? _lastTimeshiftDialogLv;
+  // Issue #1064: 前回の接続準備のときの user_session のハッシュ（値そのものは
+  // 持たない）。ログインやログアウトで変わったら、上の提示済みの記録を消す。
+  // 「ログインしてください」の案内のあとにログインして同じ番組を開き直したとき、
+  // 次の案内（視聴権がない、など）を出せるようにするため。
+  int? _userSessionKeyAtLastPrepare;
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
   // 整合を取るため 500 を初期値としている。
@@ -454,6 +459,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
   late final TimeshiftFetchController _timeshiftFetchController;
   final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver =
       WatchPageWebSocketUrlResolver();
+  // Closed by _SessionWsClientAdapter.dispose.
+  final ProgramInfoResolver _programInfoResolver = ProgramInfoResolver();
   late final TimeshiftViewUriResolver _timeshiftViewUriResolver =
       TimeshiftViewUriResolver(
         watchPageResolver: _watchPageWebSocketUrlResolver,
@@ -581,7 +588,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _sessionWsClient = _SessionWsClientAdapter(
       lvProvider: () => _currentLv,
       userSessionProvider: () => widget.userSessionStore.load(),
-      programInfoResolver: ProgramInfoResolver(),
+      programInfoResolver: _programInfoResolver,
       commentPostConnector: CommentPostWsConnector(
         userSessionProvider: () => widget.userSessionStore.load(),
       ),
@@ -943,6 +950,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
     if (_lastTimeshiftDialogLv != null && _lastTimeshiftDialogLv != lv) {
       _lastTimeshiftDialogLv = null;
     }
+    // Issue #1064: 開き直すあいだに番組が終わっていることがあるため、
+    // 「終了番組ではない」と分かった記録は、番組を開くたびに忘れる。
+    _programInfoResolver.forgetWatchPageChecks();
     _programTitleNotifier.value = null;
     _broadcasterNameNotifier.value = null;
     _supplierUserIdNotifier.value = null;
@@ -956,6 +966,25 @@ class _ComeruneAppState extends State<ComeruneApp> {
     // （ライブコメントは TimelineStore が新規と判定したときだけ数えるため。
     // Issue #1034）。そのため _SelectScreen 側の lv 切り替え時の clear と
     // 一緒に行う。同じ lv への手動再接続では、どちらも行わない。
+    await _forgetTimeshiftDialogIfLoginChanged();
+  }
+
+  /// Issue #1064: ログイン状態（user_session）が前回の接続準備から変わって
+  /// いたら、タイムシフトの案内を出した lv の記録を消す。読み込みに失敗した
+  /// ときは何もしない（記録が残るだけで、接続は続けられる）。
+  Future<void> _forgetTimeshiftDialogIfLoginChanged() async {
+    final int sessionKey;
+    try {
+      sessionKey = (await widget.userSessionStore.load()).hashCode;
+    } on Object catch (error) {
+      log('Failed to read the login state: ${error.runtimeType}', name: 'App');
+      return;
+    }
+    final int? previous = _userSessionKeyAtLastPrepare;
+    _userSessionKeyAtLastPrepare = sessionKey;
+    if (previous != null && previous != sessionKey) {
+      _lastTimeshiftDialogLv = null;
+    }
   }
 
   @override
