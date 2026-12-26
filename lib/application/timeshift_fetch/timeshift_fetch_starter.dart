@@ -23,6 +23,9 @@ typedef TimeshiftViewUriLookup =
 ///   there is nothing to fetch and no dialog to show.
 /// - Stops the lookup and the fetch when the user stops watching, so
 ///   nothing keeps downloading in the background (Issue #645).
+/// - Lets the timeline keep more comments from the first fetch of a program
+///   until the user switches to another one (Issue #1068). Stopping or
+///   reconnecting keeps what was fetched, so it keeps the capacity too.
 class TimeshiftFetchStarter {
   TimeshiftFetchStarter({
     required bool enabled,
@@ -32,6 +35,7 @@ class TimeshiftFetchStarter {
     required Future<void> Function(Uri viewApiUri) fetchInitial,
     required Future<void> Function() cancelAndReset,
     required Future<void> Function() cancel,
+    required void Function(int? minimum) setMinimumTimelineCapacity,
     required TimeshiftViewUriLookup lookUpViewUri,
     required void Function() onUnsupported,
     required void Function(TimeshiftViewUriFailure? failure) onUnavailable,
@@ -42,6 +46,7 @@ class TimeshiftFetchStarter {
        _fetchInitial = fetchInitial,
        _cancelAndReset = cancelAndReset,
        _cancel = cancel,
+       _setMinimumTimelineCapacity = setMinimumTimelineCapacity,
        _lookUpViewUri = lookUpViewUri,
        _onUnsupported = onUnsupported,
        _onUnavailable = onUnavailable;
@@ -53,6 +58,10 @@ class TimeshiftFetchStarter {
   final Future<void> Function(Uri viewApiUri) _fetchInitial;
   final Future<void> Function() _cancelAndReset;
   final Future<void> Function() _cancel;
+
+  /// Sets the least number of comments the timeline keeps; `null` returns
+  /// to the live capacity.
+  final void Function(int? minimum) _setMinimumTimelineCapacity;
   final TimeshiftViewUriLookup _lookUpViewUri;
   final void Function() _onUnsupported;
   final void Function(TimeshiftViewUriFailure? failure) _onUnavailable;
@@ -145,6 +154,7 @@ class TimeshiftFetchStarter {
   /// Resets the fetch state; a failure is logged and never rethrown.
   Future<void> _resetLogged() async {
     try {
+      _setMinimumTimelineCapacity(null);
       await _cancelAndReset();
     } on Object catch (error, stackTrace) {
       appDebugLog(
@@ -227,6 +237,8 @@ class TimeshiftFetchStarter {
 
     _fetchingLv = lv;
     try {
+      // Before the fetch: its first comments must not be dropped.
+      _setMinimumTimelineCapacity(timeshiftTimelineCapacity);
       await _fetchInitial(uri);
     } on Object catch (error, stackTrace) {
       // Only the type: HTTP errors can carry signed URLs.

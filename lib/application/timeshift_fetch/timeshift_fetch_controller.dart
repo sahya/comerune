@@ -117,18 +117,16 @@ class TimeshiftFetchController extends ChangeNotifier {
   TimeshiftFetchController({
     required NdgrTimeshiftClient client,
     required void Function(List<AppMessage> messages) onMessages,
-    bool Function()? isTimelineFull,
+    required bool Function() isTimelineFull,
     int fetchAllBatchSize = 500,
     Duration fetchAllBatchDelay = const Duration(milliseconds: 100),
   }) : _client = client,
        _onMessages = onMessages,
-       _isTimelineFull = isTimelineFull ?? _never,
+       _isTimelineFull = isTimelineFull,
        _fetchAllBatchSize = fetchAllBatchSize,
        _fetchAllBatchDelay = fetchAllBatchDelay {
     _subscription = _client.events.listen(_handleTimeshiftEvent);
   }
-
-  static bool _never() => false;
 
   final NdgrTimeshiftClient _client;
   final void Function(List<AppMessage> messages) _onMessages;

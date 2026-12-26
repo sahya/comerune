@@ -13,6 +13,7 @@ void main() {
     test('starts in idle status', () {
       final FakeTimeshiftClient client = FakeTimeshiftClient();
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -170,6 +171,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -187,6 +189,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -203,6 +206,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('test error')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -223,6 +227,7 @@ void main() {
         fetchMoreResult: FakeFetchResult(hasMore: true, totalFetched: 5500),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -251,6 +256,7 @@ void main() {
         },
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
         fetchAllBatchSize: 500,
@@ -369,6 +375,7 @@ void main() {
         },
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
         fetchAllBatchSize: 500,
@@ -398,6 +405,7 @@ void main() {
         fetchPastHandler: () => release.future,
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -436,6 +444,7 @@ void main() {
           ),
         );
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
         );
@@ -476,6 +485,7 @@ void main() {
         ],
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: receivedMessages.addAll,
       );
@@ -491,6 +501,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -509,6 +520,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('no session')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -532,6 +544,7 @@ void main() {
       );
       client.setHasMore(true);
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -561,6 +574,7 @@ void main() {
         );
         client.setHasMore(true);
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: const Duration(milliseconds: 100),
@@ -600,6 +614,7 @@ void main() {
           },
         );
         controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: Duration.zero,
@@ -779,6 +794,7 @@ void main() {
         );
         client.setHasMore(true);
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: const Duration(milliseconds: 100),
@@ -814,6 +830,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 10),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );

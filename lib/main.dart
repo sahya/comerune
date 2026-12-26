@@ -683,20 +683,12 @@ class _ComeruneAppState extends State<ComeruneApp> {
       hasStreamedLive: () =>
           _connectionSupervisor.hasStreamedSinceConnectionStart,
       status: () => _timeshiftFetchController.status,
-      // Issue #1068: the timeline keeps more comments while a timeshift is
-      // fetched. The select screen sets the live capacity on every connect;
-      // this minimum outlasts a reconnect to the same program and is
-      // cleared when the user opens another program. Stopping the fetch
-      // (`cancel`) keeps what was fetched, so it keeps the minimum too.
-      fetchInitial: (Uri viewApiUri) {
-        _timelineStore.setMinimumCapacity(timeshiftTimelineCapacity);
-        return _timeshiftFetchController.fetchInitial(viewApiUri);
-      },
-      cancelAndReset: () {
-        _timelineStore.setMinimumCapacity(null);
-        return _timeshiftFetchController.cancelAndReset();
-      },
+      fetchInitial: _timeshiftFetchController.fetchInitial,
+      cancelAndReset: _timeshiftFetchController.cancelAndReset,
       cancel: _timeshiftFetchController.cancel,
+      // Issue #1068: a minimum, because the select screen sets the live
+      // capacity again on every connect and reconnect.
+      setMinimumTimelineCapacity: _timelineStore.setMinimumCapacity,
       lookUpViewUri: (String lv) async => _timeshiftViewUriResolver.resolve(
         lv: lv,
         userSession: await widget.userSessionStore.load(),

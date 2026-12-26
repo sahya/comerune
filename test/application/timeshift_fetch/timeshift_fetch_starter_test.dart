@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:comerune/application/timeline/timeline_store.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'package:comerune/data/connection/timeshift_view_uri_resolver.dart';
@@ -16,6 +17,8 @@ class _Harness {
   Future<void> Function(Uri uri)? fetchHook;
   Future<void> Function()? resetHook;
   Future<void> Function()? cancelHook;
+  static const int liveCapacity = 100;
+  final TimelineStore timeline = TimelineStore(capacity: liveCapacity);
   final List<Uri> fetched = <Uri>[];
   final List<String> lookups = <String>[];
   int resets = 0;
@@ -46,6 +49,7 @@ class _Harness {
       cancels += 1;
       await cancelHook?.call();
     },
+    setMinimumTimelineCapacity: timeline.setMinimumCapacity,
     lookUpViewUri: (String lv) {
       lookups.add(lv);
       return lookUp(lv);
@@ -455,6 +459,60 @@ void main() {
       await h.starter.onTimeshiftDetected(_programInfoViewUri);
 
       expect(h.fetched, <Uri>[_programInfoViewUri]);
+    });
+
+    test('raises the timeline capacity before the first fetch, keeps it on a '
+        'stop and a reconnect, and returns to the live capacity on a program '
+        'switch (#1068)', () async {
+      final _Harness h = _Harness();
+      final List<int> capacityAtFetch = <int>[];
+      h.fetchHook = (Uri _) async => capacityAtFetch.add(h.timeline.capacity);
+      await h.starter.onProgramChanged('lv1');
+
+      await h.starter.onTimeshiftDetected(_programInfoViewUri);
+      expect(capacityAtFetch, <int>[timeshiftTimelineCapacity]);
+
+      await h.starter.onUserStopped();
+      // The select screen sets the live capacity on every connect.
+      h.timeline.setCapacity(_Harness.liveCapacity);
+      await h.starter.onProgramChanged('lv1');
+      expect(h.timeline.capacity, timeshiftTimelineCapacity);
+
+      h.lv = 'lv2';
+      // Not awaited: live comments may arrive before the reset finishes.
+      final Future<void> switched = h.starter.onProgramChanged('lv2');
+      expect(h.timeline.capacity, _Harness.liveCapacity);
+      await switched;
+    });
+
+    test('returns to the live capacity even when the reset for a program '
+        'switch fails (#1068)', () async {
+      final _Harness h = _Harness();
+      await h.starter.onProgramChanged('lv1');
+      await h.starter.onTimeshiftDetected(_programInfoViewUri);
+      h.resetHook = () async => throw StateError('reset failed');
+
+      h.lv = 'lv2';
+      await h.starter.onProgramChanged('lv2');
+
+      expect(h.timeline.capacity, _Harness.liveCapacity);
+    });
+
+    test('keeps the live capacity when nothing is fetched (#1068)', () async {
+      final _Harness live = _Harness()..streamedLive = true;
+      await live.starter.onTimeshiftDetected(_programInfoViewUri);
+      final _Harness disabled = _Harness(enabled: false);
+      await disabled.starter.onTimeshiftDetected(_programInfoViewUri);
+      final _Harness unavailable = _Harness()
+        ..lookUp = (String lv) async => const TimeshiftViewUriResult.failed(
+          TimeshiftViewUriFailure.notWatchable,
+        );
+      await unavailable.starter.onTimeshiftDetected(null);
+
+      for (final _Harness h in <_Harness>[live, disabled, unavailable]) {
+        expect(h.fetched, isEmpty);
+        expect(h.timeline.capacity, _Harness.liveCapacity);
+      }
     });
 
     test('ignores detection while no program is open', () async {
