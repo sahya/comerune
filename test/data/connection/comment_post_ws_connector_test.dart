@@ -65,6 +65,12 @@ int _postCount(FakeSessionWsChannel channel) => channel.sentMessages
     )
     .length;
 
+bool _sentReconnectFlag(FakeSessionWsChannel channel) {
+  final Map<String, dynamic> startWatching =
+      jsonDecode(channel.sentMessages.first as String) as Map<String, dynamic>;
+  return (startWatching['data'] as Map<String, dynamic>)['reconnect'] as bool;
+}
+
 void main() {
   group('CommentPostWsConnector (Issue #1029)', () {
     const String lv = 'lv123456789';
@@ -169,6 +175,9 @@ void main() {
         // One send per post: nothing is re-sent on the new connection.
         expect(_postCount(silent), 1);
         expect(_postCount(responding), 1);
+        // The second one replaces a dropped connection (Issue #1033).
+        expect(_sentReconnectFlag(silent), isFalse);
+        expect(_sentReconnectFlag(responding), isTrue);
 
         adopted[1].dispose();
         async.flushMicrotasks();
@@ -206,6 +215,8 @@ void main() {
 
       expect(retried.success, isTrue);
       expect(_postCount(responding), 1);
+      // The first one never opened, so this is still the first connection.
+      expect(_sentReconnectFlag(responding), isFalse);
       await adopted.last.dispose();
     });
 

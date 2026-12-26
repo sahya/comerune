@@ -532,7 +532,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   Future<void> _resolveEndpointsAndConnectAfterStart(int generation) async {
     try {
-      await _resolveEndpointsAndConnect(generation);
+      await _resolveEndpointsAndConnect(generation, isReconnect: false);
     } on _SupersededConnection {
       return;
     } on _ConnectionFailure catch (failure) {
@@ -597,7 +597,10 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
-  Future<void> _resolveEndpointsAndConnect(int generation) async {
+  Future<void> _resolveEndpointsAndConnect(
+    int generation, {
+    required bool isReconnect,
+  }) async {
     if (!_hasReconnectClients) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
     }
@@ -605,7 +608,9 @@ class ConnectionSupervisor extends ChangeNotifier {
     final SessionWsClient sessionWsClient = _sessionWsClient!;
     SessionEndpoints endpoints;
     try {
-      endpoints = await sessionWsClient.connectAndResolveEndpoints();
+      endpoints = await sessionWsClient.connectAndResolveEndpoints(
+        isReconnect: isReconnect,
+      );
     } on SessionWsConnectException catch (error) {
       _throwIfSuperseded(generation);
       throw _ConnectionFailure(
@@ -714,7 +719,7 @@ class ConnectionSupervisor extends ChangeNotifier {
       );
     }
 
-    await _resolveEndpointsAndConnect(generation);
+    await _resolveEndpointsAndConnect(generation, isReconnect: true);
   }
 
   Future<void> _reconnectToNdgrStreamOperation(int generation) async {

@@ -463,6 +463,33 @@ void main() {
       await subscription.cancel();
     });
 
+    for (final SessionWsStartWatchingMode mode in <SessionWsStartWatchingMode>[
+      SessionWsStartWatchingMode.full,
+      SessionWsStartWatchingMode.commentOnly,
+    ]) {
+      test('tells the server whether it reconnects in ${mode.name} mode '
+          '(Issue #1033)', () async {
+        Future<Object?> sentReconnectFlag({required bool isReconnect}) async {
+          final FakeSessionWsChannel channel = FakeSessionWsChannel();
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            channelFactory: (_, _) async => channel,
+            startWatchingMode: mode,
+            isReconnect: isReconnect,
+          );
+          await client.connect();
+          await client.dispose();
+          final Map<String, dynamic> startWatching =
+              jsonDecode(channel.sentMessages.single as String)
+                  as Map<String, dynamic>;
+          return (startWatching['data'] as Map<String, dynamic>)['reconnect'];
+        }
+
+        expect(await sentReconnectFlag(isReconnect: false), isFalse);
+        expect(await sentReconnectFlag(isReconnect: true), isTrue);
+      });
+    }
+
     test('sends minimal startWatching payload when configured', () async {
       final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel();
       final SessionWsClient client = SessionWsClient(

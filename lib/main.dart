@@ -1117,7 +1117,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   Stream<reconnect.SessionWsEvent> get events => _eventsController.stream;
 
   @override
-  Future<reconnect.SessionEndpoints> connectAndResolveEndpoints() async {
+  Future<reconnect.SessionEndpoints> connectAndResolveEndpoints({
+    required bool isReconnect,
+  }) async {
     // Read before waiting: another attempt or a stop that comes in during
     // the wait must make this attempt the replaced one.
     final Future<void> disconnected = disconnect();
@@ -1274,6 +1276,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // Fallback: traditional WebSocket handshake flow
     final session_impl.SessionWsClient client = session_impl.SessionWsClient(
       lv: lv,
+      isReconnect: isReconnect,
     );
     final Completer<reconnect.SessionEndpoints> completer =
         Completer<reconnect.SessionEndpoints>();

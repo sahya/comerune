@@ -155,6 +155,7 @@ class CommentPostWsConnector {
       // and reconnect on the next post. The fallback (full-mode) client is
       // shared with endpoint resolution and must not opt in.
       disconnectOnPostTimeout: true,
+      isReconnect: previous?.hasBeenConnected ?? false,
     );
     await adoptClient(client);
     await client.connect();

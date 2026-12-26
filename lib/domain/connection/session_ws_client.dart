@@ -154,11 +154,13 @@ class SessionWsClient {
     Duration connectTimeout = defaultConnectTimeout,
     Duration postCommentTimeout = defaultPostCommentTimeout,
     bool disconnectOnPostTimeout = false,
+    bool isReconnect = false,
   }) : _webSocketUriOverride = webSocketUri,
        _channelFactory =
            channelFactory ?? channelFactoryWithConnectTimeout(connectTimeout),
        _postCommentTimeout = postCommentTimeout,
        _disconnectOnPostTimeout = disconnectOnPostTimeout,
+       _isReconnect = isReconnect,
        _endpointFallbackDelay = endpointFallbackDelay,
        _endpointResolveTimeout = endpointResolveTimeout,
        _startWatchingMode = startWatchingMode,
@@ -198,6 +200,10 @@ class SessionWsClient {
   /// (full-mode) connection is shared with endpoint resolution and seat
   /// keeping, so a single slow post must not tear it down (Issue #1029).
   final bool _disconnectOnPostTimeout;
+
+  /// Sent as `reconnect` in `startWatching`: true when this client replaces an
+  /// earlier connection to the same program (Issue #1033).
+  final bool _isReconnect;
   final Duration _endpointFallbackDelay;
   final Duration _endpointResolveTimeout;
   final SessionWsStartWatchingMode _startWatchingMode;
@@ -218,6 +224,7 @@ class SessionWsClient {
   bool _hasEmittedNdgrEndpoint = false;
   bool _hasEmittedLegacyEndpoint = false;
   bool _isConnected = false;
+  bool _hasBeenConnected = false;
   bool _isClosing = false;
   bool _isDisposed = false;
 
@@ -229,6 +236,9 @@ class SessionWsClient {
 
   Stream<SessionWsEvent> get events => _eventsController.stream;
   bool get isConnected => _isConnected;
+
+  /// Whether the WebSocket has ever opened, even if it is closed now.
+  bool get hasBeenConnected => _hasBeenConnected;
   bool get isDisposed => _isDisposed;
   SessionWsStartWatchingMode get startWatchingMode => _startWatchingMode;
   Map<String, String> get connectHeaders =>
@@ -291,6 +301,7 @@ class SessionWsClient {
       );
 
       _isConnected = true;
+      _hasBeenConnected = true;
       debugPrint('[SessionWsClient] connect: sending startWatching...');
       try {
         _sendStartWatching();
@@ -766,20 +777,20 @@ class SessionWsClient {
   Map<String, Object> _startWatchingPayload(SessionWsStartWatchingMode mode) {
     switch (mode) {
       case SessionWsStartWatchingMode.full:
-        return const <String, Object>{
+        return <String, Object>{
           'type': 'startWatching',
           'data': <String, Object>{
-            'stream': <String, Object>{
+            'stream': const <String, Object>{
               'quality': 'abr',
               'protocol': 'hls',
               'latency': 'low',
               'chasePlay': false,
             },
-            'room': <String, Object>{
+            'room': const <String, Object>{
               'protocol': 'webSocket',
               'commentable': true,
             },
-            'reconnect': false,
+            'reconnect': _isReconnect,
           },
         };
       case SessionWsStartWatchingMode.minimal:
@@ -788,14 +799,14 @@ class SessionWsClient {
           'data': <String, Object>{},
         };
       case SessionWsStartWatchingMode.commentOnly:
-        return const <String, Object>{
+        return <String, Object>{
           'type': 'startWatching',
           'data': <String, Object>{
-            'room': <String, Object>{
+            'room': const <String, Object>{
               'protocol': 'webSocket',
               'commentable': true,
             },
-            'reconnect': false,
+            'reconnect': _isReconnect,
           },
         };
     }

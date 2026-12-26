@@ -27,7 +27,11 @@ class SessionWsConnectException implements Exception {
 abstract class SessionWsClient {
   Stream<SessionWsEvent> get events;
 
-  Future<SessionEndpoints> connectAndResolveEndpoints();
+  /// [isReconnect] is true when this replaces an earlier connection to the same
+  /// program, so the server can be told so (Issue #1033).
+  Future<SessionEndpoints> connectAndResolveEndpoints({
+    required bool isReconnect,
+  });
 
   Future<CommentPostResult> postComment({
     required String text,

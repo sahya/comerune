@@ -708,6 +708,8 @@ void main() {
       expect(supervisor.status, ConnectionStatus.streamingNdgr);
       expect(supervisor.reconnectCount, 0);
       expect(sessionWsClient.connectCalls, 2);
+      // Only the second one tells the server it is a reconnect (Issue #1033).
+      expect(sessionWsClient.isReconnectArguments, <bool>[false, true]);
       expect(ndgrClient.connectedUris.last, secondNdgrUri);
     });
 
@@ -1452,6 +1454,7 @@ void main() {
       expect(supervisor.stopByUser(), isTrue);
       expect(await _startAndDrain(supervisor), isTrue);
       expect(sessionWsClient.connectCalls, 3);
+      expect(sessionWsClient.isReconnectArguments, <bool>[false, true, false]);
 
       oldReconnect.completeError(
         const SessionWsConnectException(
@@ -1614,6 +1617,9 @@ class FakeSessionWsClient implements SessionWsClient {
   int connectCalls = 0;
   int disconnectCalls = 0;
 
+  /// The `isReconnect` of every [connectAndResolveEndpoints] call.
+  final List<bool> isReconnectArguments = <bool>[];
+
   /// Invoked at the start of every [connectAndResolveEndpoints] call so a
   /// test can observe supervisor state at the moment endpoint resolution
   /// runs (the app reads supervisor state from the same point).
@@ -1627,8 +1633,11 @@ class FakeSessionWsClient implements SessionWsClient {
   Stream<SessionWsEvent> get events => _eventsController.stream;
 
   @override
-  Future<SessionEndpoints> connectAndResolveEndpoints() async {
+  Future<SessionEndpoints> connectAndResolveEndpoints({
+    required bool isReconnect,
+  }) async {
     connectCalls += 1;
+    isReconnectArguments.add(isReconnect);
     onConnectAndResolveEndpoints?.call();
     final Future<SessionEndpoints> Function(int call)? override =
         resolveOverride;
