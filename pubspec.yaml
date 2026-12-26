@@ -20,7 +20,7 @@ dependencies:
   # HTTP streaming（NDGR: /api/view/v4/, /data/segment/v4/, /data/backward/v4/）
   # および VOICEVOX HTTP API（/audio_query, /synthesis）
   # StreamedResponse でチャンク単位の読み取りが必要
-  http: 1.6.0
+  http: 1.7.0
 
   # 音声再生（VOICEVOX合成音声の再生）
   audioplayers: 6.8.1
@@ -37,7 +37,7 @@ dependencies:
   webview_flutter: 4.14.1
 
   # 認証情報の暗号化保存（Android Keystore / iOS Keychain）
-  flutter_secure_storage: 10.3.4
+  flutter_secure_storage: 11.2.0
 
   # コメントログのファイル保存先ディレクトリ取得
   path_provider: 2.1.6
@@ -46,10 +46,10 @@ dependencies:
   share_plus: 13.3.1
 
   # コメントログ自動保存先のディレクトリ選択
-  file_picker: 13.4.1
+  file_picker: 13.6.3
 
   # Android Foreground Service（バックグラウンド接続維持・通知バー常駐表示）
-  flutter_foreground_task: 9.2.2
+  flutter_foreground_task: 11.0.3
   wakelock_plus: 1.8.2
 
   # コメント内URLを既定ブラウザで開く（WebView 経由ではなく OS ハンドラに委ねる）

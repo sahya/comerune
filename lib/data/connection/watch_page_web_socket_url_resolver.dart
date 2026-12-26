@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,31 +18,48 @@ enum WatchPageWebSocketUrlStatus {
   notWatchable,
 
   /// The page could not be fetched or did not contain the expected data
-  /// (network error, non-200 response, redirect to the mobile site,
-  /// missing or malformed embedded data).
+  /// (network error, non-200 response other than 404, redirect to the
+  /// mobile site, missing or malformed embedded data).
   unavailable,
+
+  /// The watch page answered HTTP 404: no program has this ID.
+  notFound,
 }
 
 /// Result of [WatchPageWebSocketUrlResolver.resolve] and
 /// [parseWatchPageWebSocketUrl].
 @immutable
 class WatchPageWebSocketUrlResult {
-  const WatchPageWebSocketUrlResult.resolved(Uri this.url)
-    : status = WatchPageWebSocketUrlStatus.resolved;
+  const WatchPageWebSocketUrlResult.resolved(
+    Uri this.url, {
+    this.programEnded = false,
+  }) : status = WatchPageWebSocketUrlStatus.resolved;
 
-  const WatchPageWebSocketUrlResult.notWatchable()
+  const WatchPageWebSocketUrlResult.notWatchable({this.programEnded = false})
     : status = WatchPageWebSocketUrlStatus.notWatchable,
       url = null;
 
   const WatchPageWebSocketUrlResult.unavailable()
     : status = WatchPageWebSocketUrlStatus.unavailable,
-      url = null;
+      url = null,
+      programEnded = false;
+
+  const WatchPageWebSocketUrlResult.notFound()
+    : status = WatchPageWebSocketUrlStatus.notFound,
+      url = null,
+      programEnded = false;
 
   final WatchPageWebSocketUrlStatus status;
 
   /// The watch WebSocket URL; non-null only when [status] is
   /// [WatchPageWebSocketUrlStatus.resolved].
   final Uri? url;
+
+  /// Whether the page's embedded data says the program has ended
+  /// (`program.status` is `ENDED`). Only read when the page itself could be
+  /// read ([WatchPageWebSocketUrlStatus.resolved] or
+  /// [WatchPageWebSocketUrlStatus.notWatchable]); `false` otherwise.
+  final bool programEnded;
 }
 
 final RegExp _embeddedDataPattern = RegExp(
@@ -49,7 +67,8 @@ final RegExp _embeddedDataPattern = RegExp(
   caseSensitive: false,
 );
 
-/// Extracts `site.relive.webSocketUrl` from the HTML of a watch page.
+/// Extracts `site.relive.webSocketUrl` from the HTML of a watch page, and
+/// whether its `program.status` says the program has ended.
 ///
 /// A missing `frontend_id` query parameter is filled with `9`, which the
 /// watch WebSocket expects from web clients. Only `wss://` URLs on a
@@ -71,6 +90,7 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
   if (decoded is! Map<String, dynamic>) {
     return const WatchPageWebSocketUrlResult.unavailable();
   }
+  final bool programEnded = _isEndedProgram(decoded['program']);
   final Object? site = decoded['site'];
   if (site is! Map<String, dynamic>) {
     return const WatchPageWebSocketUrlResult.unavailable();
@@ -85,7 +105,7 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
     return const WatchPageWebSocketUrlResult.unavailable();
   }
   if (rawUrl == null || (rawUrl as String).isEmpty) {
-    return const WatchPageWebSocketUrlResult.notWatchable();
+    return WatchPageWebSocketUrlResult.notWatchable(programEnded: programEnded);
   }
 
   final Uri? parsed = Uri.tryParse(rawUrl);
@@ -100,7 +120,15 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
   queryParams.putIfAbsent('frontend_id', () => '9');
   return WatchPageWebSocketUrlResult.resolved(
     parsed.replace(queryParameters: queryParams),
+    programEnded: programEnded,
   );
+}
+
+/// Whether the embedded `program` object says the program has ended.
+/// Anything but the exact `ENDED` status counts as not ended, so an
+/// unexpected page keeps the caller's previous behaviour.
+bool _isEndedProgram(Object? program) {
+  return program is Map<String, dynamic> && program['status'] == 'ENDED';
 }
 
 bool _isNicovideoHost(String host) {
@@ -129,8 +157,10 @@ String _unescapeHtmlAttribute(String input) {
 /// Fetches a niconico live watch page with the user's session cookie and
 /// reads the watch WebSocket URL from its embedded data.
 ///
-/// Used by the comment-post path and by the timeshift path. Never throws:
-/// every failure is reported as [WatchPageWebSocketUrlStatus.unavailable].
+/// Used by the comment-post path, the timeshift path, and the program info
+/// path when programinfo answers 404 (Issue #1069). Never throws: an HTTP
+/// 404 is reported as [WatchPageWebSocketUrlStatus.notFound], and every
+/// other failure as [WatchPageWebSocketUrlStatus.unavailable].
 ///
 /// Redirects are followed only within the watch page's own scheme and
 /// host, so the session cookie is never sent to another host.
@@ -140,11 +170,13 @@ class WatchPageWebSocketUrlResolver {
     Uri? watchPageBaseUri,
     Duration connectionTimeout = const Duration(seconds: 5),
     Duration responseTimeout = const Duration(seconds: 8),
+    Duration? fetchTimeout,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _watchPageBaseUri =
            watchPageBaseUri ?? Uri.parse('https://live.nicovideo.jp/watch/'),
        _connectionTimeout = connectionTimeout,
-       _responseTimeout = responseTimeout;
+       _responseTimeout = responseTimeout,
+       _fetchTimeout = fetchTimeout;
 
   /// Desktop User-Agent for the watch page fetch.
   ///
@@ -163,14 +195,30 @@ class WatchPageWebSocketUrlResolver {
   final Duration _connectionTimeout;
   final Duration _responseTimeout;
 
+  /// Optional upper bound for the whole fetch (every redirect, headers and
+  /// body). `null` keeps only the per-step limits above.
+  ///
+  /// The per-step limits alone add up across redirects, so the comment-post
+  /// path sets this to keep the post within its time budget (Issue #1029).
+  final Duration? _fetchTimeout;
+
   Future<WatchPageWebSocketUrlResult> resolve({
     required String lv,
     required String userSession,
   }) async {
     HttpClient? httpClient;
+    Timer? deadline;
     try {
       httpClient = _httpClientFactory();
       httpClient.connectionTimeout = _connectionTimeout;
+      final Duration? fetchTimeout = _fetchTimeout;
+      if (fetchTimeout != null) {
+        // Force-closing the client fails whatever step is pending (connect,
+        // headers or body read), so the fetch stops at the deadline and the
+        // error is reported as `unavailable` below.
+        final HttpClient client = httpClient;
+        deadline = Timer(fetchTimeout, () => client.close(force: true));
+      }
 
       Uri currentUri = _watchPageBaseUri.resolve(lv);
       HttpClientResponse? response;
@@ -211,6 +259,9 @@ class WatchPageWebSocketUrlResolver {
       if (response == null || response.statusCode != 200) {
         if (response != null) {
           await response.drain<void>().timeout(_responseTimeout);
+          if (response.statusCode == HttpStatus.notFound) {
+            return const WatchPageWebSocketUrlResult.notFound();
+          }
         }
         return const WatchPageWebSocketUrlResult.unavailable();
       }
@@ -228,6 +279,7 @@ class WatchPageWebSocketUrlResolver {
       );
       return const WatchPageWebSocketUrlResult.unavailable();
     } finally {
+      deadline?.cancel();
       httpClient?.close(force: true);
     }
   }
