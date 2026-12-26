@@ -73,7 +73,7 @@ class NdgrClient {
     HttpClient Function()? httpClientFactory,
     NdgrProtobufDecoder? protobufDecoder,
     NdgrMessageNormalizer? normalizer,
-    Duration stallThreshold = const Duration(seconds: 15),
+    Duration stallThreshold = NdgrStallDetector.defaultThreshold,
     Duration stallCheckInterval = const Duration(seconds: 1),
     Duration backwardSegmentInterval = const Duration(milliseconds: 7),
     Duration connectionTimeout = const Duration(seconds: 15),
@@ -357,6 +357,10 @@ class NdgrClient {
 
   Stream<NdgrChunkedEntry> _streamChunkedEntries(Uri uri) async* {
     final HttpClientResponse response = await _fetch(uri, phase: 'head');
+    // Start watching here, not at the first frame: `connected` already tells
+    // the supervisor the stream is up, so a body that never arrives must
+    // still be reported as a stall (Issue #1031).
+    _markReceivedAndEnsureTimer(_now());
     _emitConnectedIfNeeded();
     final NdgrLengthDelimitedDecoder decoder = NdgrLengthDelimitedDecoder();
 

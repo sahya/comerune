@@ -147,6 +147,7 @@ class SelectScreen extends StatefulWidget {
     this.broadcastHistoryStore,
     this.commentPostController,
     this.timeshiftFetchController,
+    this.onUserStopped,
     this.androidTtsAvailability,
     this.broadcasterEmbedResolver,
     this.playRemainingAfterEndedSink,
@@ -207,6 +208,12 @@ class SelectScreen extends StatefulWidget {
   final BroadcastHistoryStore? broadcastHistoryStore;
   final CommentPostController? commentPostController;
   final TimeshiftFetchController? timeshiftFetchController;
+
+  /// Called when the user stops watching (leaves the comment screen), so
+  /// work that runs apart from the connection, such as the timeshift
+  /// comment fetch, stops too (Issue #645). Not awaited: leaving the screen
+  /// does not wait for it. Must not throw.
+  final Future<void> Function()? onUserStopped;
 
   /// Issue #694: optional cross-screen Android TTS availability notifier.
   /// When provided, the comment screen's AppBar status icon and the TTS
@@ -998,6 +1005,10 @@ class _SelectScreenState extends State<SelectScreen>
 
   Future<void> _stopAllConnections() async {
     widget.connectionSupervisor.stopByUser();
+    final Future<void> Function()? onUserStopped = widget.onUserStopped;
+    if (onUserStopped != null) {
+      unawaited(onUserStopped());
+    }
   }
 
   Future<void> _reconnectSameLv() async {

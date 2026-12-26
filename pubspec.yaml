@@ -40,7 +40,7 @@ dependencies:
   flutter_secure_storage: 11.2.0
 
   # コメントログのファイル保存先ディレクトリ取得
-  path_provider: 2.1.6
+  path_provider: 2.1.7
 
   # コメントログの共有（Google Drive等の外部ストレージへの保存）
   share_plus: 13.3.1
