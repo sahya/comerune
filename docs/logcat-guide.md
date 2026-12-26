@@ -1,0 +1,237 @@
+# 実機調査の logcat 手順
+
+接続・フォロー・お気に入りからの遷移で不具合が出たときに、logcat で何を探すかをまとめた手順書です。
+ログを**書く**ときの規約は [.ai/log_optimization_guidelines.md](../.ai/log_optimization_guidelines.md) にあります。
+
+## 1. 先に知っておくこと
+
+**調査にはデバッグビルドを使います。** リリースビルドでは、ほとんどのログが出ません。
+
+| コードでの書き方 | デバッグビルドの logcat | リリースビルドの logcat |
+|---|---|---|
+| `appDebugLog` / `appDebugLogLazy` | 出る | 出ない |
+| `appErrorLog` | 出る。ただし `name` は付かず、文言だけが出る | 出ない |
+| `developer.log` / `log`（`dart:developer`） | **出ない**（DevTools で見る） | 出ない |
+| `kDebugMode` や `assert` で囲んでいない `debugPrint` | 出る | 出る |
+
+- Dart のログは、すべて `flutter` タグに出ます。クラスは、本文の先頭にある `[SelectScreen]` のような `[クラス名]` で見分けます。
+- `appErrorLog` の行には `[クラス名]` が付かないものがあります。クラス名で絞ると見落とすので、[3 章](#3-目的別キーワード)の文言で探してください。
+- Kotlin の `Log.*` を使っているのは読み上げ機能だけです。接続・フォロー・お気に入りのログには含まれません。
+
+## 2. 基本の手順
+
+### 2.1 ログをファイルに残す
+
+最初から絞り込まず、`flutter` タグを丸ごと保存してから検索します。絞り込みながら取ると、`[クラス名]` の付かないエラー行や、2 行目以降のスタックトレースが消えるためです。
+
+```bash
+# 端末が 1 台だけ見えていることを確認する
+adb devices
+
+# 古いログを消してから、記録を始める（Ctrl+C で終了）
+mkdir -p .local
+adb logcat -c
+adb logcat -v time -s flutter > .local/logcat.txt
+```
+
+`.local/` は git の対象外です。Windows では Git Bash で実行してください。PowerShell は、バージョンによってはリダイレクトで日本語が文字化けします。
+
+### 2.2 保存したログを検索する
+
+まず、[3 章](#3-目的別キーワード)の必須ログをまとめて拾います。
+
+```bash
+grep -nE 'startConnection\(|connect skipped\(|program tapped|favorite status refresh|SessionWsClient|FlutterError|PlatformDispatcher' .local/logcat.txt
+```
+
+次に、気になった行の前後を見ます。
+
+```bash
+grep -n -A 20 'falling back to WebSocket' .local/logcat.txt
+```
+
+### 2.3 画面で直接見る
+
+再現しながら流れを見たいときは、`-e`（正規表現）で絞ります。保存用のコマンドとは別のターミナルで実行します。
+
+```bash
+# 接続の開始から失敗まで
+adb logcat -v time -e 'startConnection|connect skipped|SessionWsClient|ProgramInfoResolver' -s flutter
+
+# お気に入りからの遷移
+adb logcat -v time -e 'favorite|FavoriteUserLiveChecker|startConnection|connect skipped' -s flutter
+```
+
+アプリが落ちたときは、クラッシュ用のバッファも取ります。
+
+```bash
+adb logcat -d -v time -b crash
+```
+
+## 3. 目的別キーワード
+
+- **必須**: 不具合の報告に必ず含めるログです。
+- **任意**: 必須ログで原因を絞れないときに見るログです。
+- 「リリース」が ○ のものだけが、リリースビルドでも出ます。
+
+### 接続開始
+
+| 区分 | キーワード | リリース | わかること |
+|---|---|---|---|
+| 必須 | `[SelectScreen] startConnection(source=` | × | 接続を始めた。`source` は操作元（`submit` は入力欄の確定、`manual-button` は接続ボタン、`follow-program` はフォロー、`favorite-user` はお気に入り）。末尾が `=> false` なら開始できていない |
+| 必須 | `[SelectScreen] connect skipped(source=` | × | 接続せずに戻った。`empty` は未入力、`status=` は別の接続が動作中、`lv parse failed` は番組 ID を読み取れなかった |
+| 必須 | `[SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API` | × | 番組情報を取得できた。`status` が `onAir` なら放送中、`ended` なら終了した番組 |
+| 任意 | `[ProgramInfoResolver] response data keys:` | ○ | 番組情報の応答を受け取った（項目名だけが出る） |
+| 任意 | `[ProgramInfoResolver] rooms[0] keys:` | ○ | 応答にコメントサーバーの情報が含まれていた |
+| 任意 | `[ProgramInfoResolver] Resolved program info for` | × | 接続先の有無（`viewUri: present` / `absent`）と開始時刻 |
+
+### 接続失敗とフォールバック
+
+番組情報から接続先を得られないと、視聴 WebSocket に切り替えます。
+
+| 区分 | キーワード | リリース | わかること |
+|---|---|---|---|
+| 必須 | `falling back to WebSocket` | × | 番組情報での接続をあきらめて、視聴 WebSocket に切り替えた。続く文言が理由（`HTTP 404` や例外の型名） |
+| 必須 | `[SessionWsClient] connect:` | ○ | 視聴 WebSocket の進み具合。下の「視聴 WebSocket の読み方」を参照 |
+| 必須 | `[FlutterError]` / `[PlatformDispatcher.onError]` | ○ | 捕捉されなかった例外 |
+| 任意 | `[WatchPageWebSocketUrlResolver] fetch failed:` | × | 視聴ページの取得に失敗した |
+| 任意 | `[TimeshiftFetchStarter] Timeshift view URI unavailable:` | × | 終了した番組のコメントを取得できない理由（`notLoggedIn`、`notWatchable`、`timedOut` など） |
+| 任意 | `[TimeshiftViewUriResolver] session failed:` | × | 終了した番組用の視聴 WebSocket で例外が起きた |
+| 任意 | `[CommentPostWsConnector]` | × | コメント投稿用の接続に失敗した、または認証方法を切り替えた |
+
+#### 視聴 WebSocket の読み方
+
+`[SessionWsClient] connect:` の行は、次の順に出ます。
+
+1. `（ホスト名とパス） (mode=…, override=…)` — 接続を始めた
+2. `channel ready` — つながった
+3. `sending startWatching...` → `startWatching sent` — 視聴の開始を伝えた
+
+`channel open failed:` は 2 に、`startWatching failed:` は 3 に失敗したことを表します。`cancelled, closing channel` は、つながる前に停止や切断をしたときに出ます。
+
+`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。
+
+### 受信と再接続
+
+**NDGR・旧方式・再接続の処理には、logcat に出るログがありません。** 次の手がかりと、[4 章](#4-logcat-に出ないものの調べ方)の方法で補います。
+
+| 区分 | キーワード | リリース | わかること |
+|---|---|---|---|
+| 必須 | `[CommentScreen] newComment:` | × | コメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
+| 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した |
+
+同じ接続先に NDGR でつなぎ直したときは、どちらの行も手がかりになりません。コメントの少ない番組では `newComment:` の間隔も空くので、画面の再接続回数と合わせて判断してください。
+
+### フォロー
+
+| 区分 | キーワード | リリース | わかること |
+|---|---|---|---|
+| 必須 | `[SelectScreen] follow program tapped:` | × | フォロー中の番組をタップした。直後に `startConnection(source=follow-program` か `connect skipped(` が続く |
+| 必須 | `Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた |
+| 任意 | `[MyProgramRepository]` | × | 自分の放送をどの経路で取得したか。`cache=Hit` / `cache=Miss` / `cache=Expire` は予備の経路のキャッシュの状態 |
+| 任意 | `Error fetching own program from` | × | 自分の放送の取得で例外が起きた（`[クラス名]` なし） |
+
+フォロー中の番組一覧の取得に失敗しても、logcat には出ません。DevTools で `FollowProgramRepository` を探してください。
+
+### お気に入りからの遷移
+
+| 区分 | キーワード | リリース | わかること |
+|---|---|---|---|
+| 必須 | `[SelectScreen] favorite status refresh` | × | 放送状態の確認の `start`（登録人数）と `done`（放送中の人数）。`done` がなければ途中で止まっている |
+| 必須 | `[SelectScreen] favorite program tapped:` | × | お気に入りの番組をタップした。直後に `startConnection(source=favorite-user` か `connect skipped(` が続く |
+| 任意 | `[FavoriteUserLiveChecker]` | × | ユーザーごとの確認結果。`http=`、`rate-limited`、`on-air program=`、`(not on-air)` を見る |
+| 任意 | `Error checking broadcast status for favorite user` | × | 通信などの例外（`[クラス名]` なし） |
+| 任意 | `Error parsing broadcast history for user` | × | 応答を解析できなかった（`[クラス名]` なし） |
+
+正常なときは、次のように並びます。番組 ID などは伏せています。
+
+```text
+I/flutter (12345): [SelectScreen] favorite program tapped: programId=lv*********
+I/flutter (12345): [SelectScreen] startConnection(source=favorite-user, lv=lv*********) => true
+I/flutter (12345): [ProgramInfoResolver] response data keys: [...]
+I/flutter (12345): [ProgramInfoResolver] rooms[0] keys: [...]
+I/flutter (12345): [ProgramInfoResolver] Resolved program info for lv********* (viewUri: present, ...)
+I/flutter (12345): [SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API (status: onAir)
+I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
+```
+
+## 4. logcat に出ないものの調べ方
+
+### DevTools の Logging 画面（デバッグビルド）
+
+`developer.log` の内容は、DevTools の Logging 画面に `name` ごとに出ます。`flutter run` で起動し、ターミナルに表示された DevTools の URL を開いてください。
+
+| 調べたいこと | `name` | 主な文言 |
+|---|---|---|
+| NDGR の接続と受信 | `NdgrClient` | `NDGR client connect failed`、`Failed to decode NDGR` |
+| 旧方式の接続 | `LegacyCommentClient` | `Failed to connect to legacy websocket.`、`Legacy websocket stream error.` |
+| 状態遷移と切断の異常 | `ConnectionSupervisor` | `Ignoring invalid transition:`、`Failed to disconnect` |
+| 視聴 WebSocket の受信内容 | `SessionWsClient` | 受信した JSON（トークンなどは伏せて出る） |
+| 番組情報が 404 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended` |
+| 終了した番組のコメント取得 | `NdgrTimeshiftClient` / `TimeshiftFetchController` | `Timeshift fetch failed`、`Timeshift event error:` |
+| フォロー中の番組一覧 | `FollowProgramRepository` | `Failed to fetch follow programs: HTTP`、`Error fetching follow programs:` |
+
+### アプリの「デバッグモード」（リリースビルドでも使える）
+
+設定画面の「デバッグ」にある「デバッグモード」をオンにすると、コメント画面に次の情報が出ます。
+
+- ステータスバーを開いたとき: `最終受信: ` の時刻と、`再接続: ` の回数（再接続に成功すると 0 に戻る）
+- 接続に失敗したときのメッセージ: `[code: …]` のエラーコードと `原因:`
+
+エラーコードの意味は次のとおりです。
+
+| コード | 失敗した場所 |
+|---|---|
+| `SESSION_WS_CONNECT_FAILED` | 視聴 WebSocket への接続 |
+| `SESSION_WS_TIMEOUT` | 視聴 WebSocket で接続先を待つ間の時間切れ |
+| `ENDPOINT_RESOLVE_FAILED` | コメントサーバーの接続先の取得 |
+| `NDGR_STREAM_FAILED` | NDGR の接続または受信 |
+| `LEGACY_WS_FAILED` | 旧方式の接続または受信 |
+
+## 5. 再現時のチェックリスト
+
+再現する前:
+
+- [ ] デバッグビルドを使っている。リリースビルドでしか起きないなら、そのことを記録し、「デバッグモード」をオンにした
+- [ ] アプリのバージョンまたはコミット、端末の機種、Android のバージョンを控えた
+- [ ] ログインしているかどうかと、回線の種類（Wi-Fi / モバイル）を控えた
+- [ ] `adb logcat -c` でログを消してから、保存を始めた
+
+再現している間:
+
+- [ ] 操作した時刻と、画面に出たメッセージを控えた
+- [ ] 操作元（入力欄 / 接続ボタン / フォロー / お気に入り）を控えた
+- [ ] 放送中の番組か、終了した番組かを控えた
+
+ログを見るとき:
+
+- [ ] `startConnection(` が出て、`=> true` になっているか。出ていなければ `connect skipped(` の理由は何か
+- [ ] `Resolved NDGR endpoint via programinfo API` と `falling back to WebSocket` のどちらに進んだか
+- [ ] フォールバックしたなら、`[SessionWsClient] connect:` はどの段階で止まったか
+- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続: ` の回数はどうか
+- [ ] `[FlutterError]` か `[PlatformDispatcher.onError]` が出ていないか
+
+## 6. 共有する前に伏せるもの
+
+デバッグビルドのログには、個人や番組を特定できる値が残ります。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
+
+| 伏せるもの | 出る場所の例 |
+|---|---|
+| 番組 ID | `programId=`、`lv=`、`on-air program=`、`[SessionWsClient] connect:` のパス、`Resolved program info for` |
+| ユーザー ID、放送者 ID | `newComment:` の `user=`、`_currentBroadcasterId=`、`supplierUserId=` |
+| コメントの本文 | `[CommentScreen] submitComment:`、`[CommentScreen] submitGiftOrNicoad:` |
+| セッションの一部 | `[NiconicoAuthedHttpClient]` の `session=`（前後の数文字が残る） |
+| サーバーの応答 | `response body (` の行 |
+| URL の `?` 以降、Cookie、トークン | 例外の文言やスタックトレース |
+
+DevTools の Logging 画面から写した内容も同じです。ログファイルを丸ごと添付しないでください。
+
+## 7. この文書を直すとき
+
+ログの文言を変えた PR では、この文書のキーワードも一緒に直します。キーワードが残っているかどうかは、次のように確かめます。
+
+```bash
+grep -rnF 'falling back to WebSocket' lib
+```
+
+変数を含むログは、`$` より前の固定部分で検索してください。

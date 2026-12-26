@@ -191,6 +191,8 @@ flutter build apk --debug
 flutter build apk --release
 ```
 
+実機で不具合を調べるときのログの取り方は [logcat-guide.md](logcat-guide.md) を参照してください。
+
 ## Makefile
 
 Makefileも用意しています。
