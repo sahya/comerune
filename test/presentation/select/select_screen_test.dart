@@ -98,6 +98,40 @@ void main() {
     expect(find.text('lv345678901'), findsOneWidget);
   });
 
+  testWidgets('leaving the comment screen calls onUserStopped even after the '
+      'broadcast ended, when the stop itself does nothing (#645)', (
+    WidgetTester tester,
+  ) async {
+    final ConnectionSupervisor supervisor = ConnectionSupervisor();
+    int userStops = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: supervisor,
+          onUserStopped: () async => userStops += 1,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(inputField(), 'lv345678901');
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+    expect(supervisor.onSessionWsConnected(), isTrue);
+    expect(supervisor.onNdgrEndpointResolved(), isTrue);
+    expect(supervisor.endBroadcast(), isTrue);
+    await tester.pump();
+
+    await tester
+        .widget<CommentScreen>(find.byType(CommentScreen))
+        .callbacks
+        .onStopAllConnections();
+    await tester.pump();
+
+    expect(supervisor.status, ConnectionStatus.ended);
+    expect(userStops, 1);
+  });
+
   testWidgets('connect button extracts lv from URL and navigates', (
     WidgetTester tester,
   ) async {

@@ -15,9 +15,11 @@ class _Harness {
   TimeshiftFetchStatus status = TimeshiftFetchStatus.idle;
   Future<void> Function(Uri uri)? fetchHook;
   Future<void> Function()? resetHook;
+  Future<void> Function()? cancelHook;
   final List<Uri> fetched = <Uri>[];
   final List<String> lookups = <String>[];
   int resets = 0;
+  int cancels = 0;
   int unsupportedDialogs = 0;
   final List<TimeshiftViewUriFailure?> unavailableDialogs =
       <TimeshiftViewUriFailure?>[];
@@ -39,6 +41,10 @@ class _Harness {
       resets += 1;
       await resetHook?.call();
       status = TimeshiftFetchStatus.idle;
+    },
+    cancel: () async {
+      cancels += 1;
+      await cancelHook?.call();
     },
     lookUpViewUri: (String lv) {
       lookups.add(lv);
@@ -167,6 +173,54 @@ void main() {
       expect(h.fetched, isEmpty);
       await h.starter.onTimeshiftDetected(_programInfoViewUri);
       expect(h.fetched, isEmpty);
+    });
+
+    test('stops the fetch when the user stops watching, keeping what was '
+        'fetched (#645)', () async {
+      final _Harness h = _Harness();
+      await h.starter.onProgramChanged('lv1');
+      await h.starter.onTimeshiftDetected(_programInfoViewUri);
+      final int resetsBefore = h.resets;
+
+      await h.starter.onUserStopped();
+
+      expect(h.cancels, 1);
+      expect(h.resets, resetsBefore);
+      expect(h.starter.acceptsMessages, isTrue);
+    });
+
+    test('drops a lookup result after the user stopped watching, and looks '
+        'up again when the program is opened again (#645)', () async {
+      final Completer<TimeshiftViewUriResult> first =
+          Completer<TimeshiftViewUriResult>();
+      final _Harness h = _Harness()..lookUp = (String lv) => first.future;
+      await h.starter.onProgramChanged('lv1');
+      final Future<void> detecting = h.starter.onTimeshiftDetected(null);
+
+      await h.starter.onUserStopped();
+      first.complete(
+        TimeshiftViewUriResult.resolved(Uri.parse('https://example.com/old')),
+      );
+      await detecting;
+
+      expect(h.fetched, isEmpty);
+      expect(h.unavailableDialogs, isEmpty);
+
+      h.lookUp = (String lv) async =>
+          TimeshiftViewUriResult.resolved(Uri.parse('https://example.com/new'));
+      await h.starter.onProgramChanged('lv1');
+      await h.starter.onTimeshiftDetected(null);
+
+      expect(h.lookups, <String>['lv1', 'lv1']);
+      expect(h.fetched, <Uri>[Uri.parse('https://example.com/new')]);
+    });
+
+    test('a failing stop is logged, not thrown (#645)', () async {
+      final _Harness h = _Harness()
+        ..cancelHook = () async => throw StateError('reset refused');
+
+      await expectLater(h.starter.onUserStopped(), completes);
+      expect(h.cancels, 1);
     });
 
     test(
@@ -299,6 +353,27 @@ void main() {
       );
       resetDone.complete();
       await switching;
+      await detecting;
+
+      expect(h.fetched, <Uri>[_programInfoViewUri]);
+    });
+
+    test('waits for a pending stop before deciding when the program is '
+        'opened again at once (#645)', () async {
+      final Completer<void> stopDone = Completer<void>();
+      final _Harness h = _Harness()..status = TimeshiftFetchStatus.fetching;
+      h.cancelHook = () async {
+        await stopDone.future;
+        h.status = TimeshiftFetchStatus.idle;
+      };
+      final Future<void> stopping = h.starter.onUserStopped();
+
+      // Opened again while the stopped fetch is still winding down.
+      final Future<void> detecting = h.starter.onTimeshiftDetected(
+        _programInfoViewUri,
+      );
+      stopDone.complete();
+      await stopping;
       await detecting;
 
       expect(h.fetched, <Uri>[_programInfoViewUri]);
