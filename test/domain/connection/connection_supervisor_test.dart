@@ -769,6 +769,57 @@ void main() {
       });
     });
 
+    test('reconnects the session WebSocket after the comment stream when both '
+        'drop (Issue #1036)', () async {
+      final Uri firstUri = Uri.parse(
+        'https://example.com/api/view/v4/stream/1',
+      );
+      final Uri secondUri = Uri.parse(
+        'https://example.com/api/view/v4/stream/2',
+      );
+      final Completer<void> backoff = Completer<void>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[
+          SessionEndpoints(ndgrViewApiUri: firstUri),
+          SessionEndpoints(ndgrViewApiUri: secondUri),
+        ],
+      );
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) => backoff.future,
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+      await _startAndDrain(supervisor);
+
+      // A dead network stalls the comment stream first. The session WebSocket
+      // is found dead while that reconnect is still waiting.
+      ndgrClient.emitStalled();
+      await _drainEventLoop();
+      sessionWsClient.emitDisconnected();
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.reconnecting);
+      expect(sessionWsClient.connectCalls, 1);
+      final CommentPostResult refused = await supervisor.postComment(
+        text: 'a',
+        vpos: 0,
+        isAnonymous: false,
+      );
+      expect(refused.errorCode, CommentPostErrorCode.networkError);
+      expect(sessionWsClient.postCalls, 0);
+
+      backoff.complete();
+      await _drainEventLoop();
+      await _drainEventLoop();
+
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(sessionWsClient.connectCalls, 2);
+      expect(ndgrClient.connectedUris, <Uri>[firstUri, firstUri, secondUri]);
+    });
+
     test('refuses a post while the session WebSocket is being connected, and '
         'allows it again afterwards (Issue #1036)', () async {
       final Uri uri = Uri.parse('https://example.com/api/view/v4/stream/1');
