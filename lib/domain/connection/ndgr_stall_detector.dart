@@ -1,6 +1,12 @@
 class NdgrStallDetector {
+  /// While a program is quiet, `NdgrClient` receives nothing until it opens
+  /// the next 16-second segment. Healthy connections were silent for up to
+  /// 17.6 s (measured on a PC in December 2026), so this must stay well above
+  /// that (Issue #1092).
+  static const Duration defaultThreshold = Duration(seconds: 25);
+
   NdgrStallDetector({
-    this.threshold = const Duration(seconds: 15),
+    this.threshold = defaultThreshold,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
