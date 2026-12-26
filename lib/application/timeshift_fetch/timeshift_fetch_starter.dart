@@ -113,8 +113,13 @@ class TimeshiftFetchStarter {
     _generation += 1;
     _resolvingLv = null;
     // Kept as the pending reset, so reopening the program at once waits
-    // for the stop before deciding whether to fetch.
-    final Future<void> stop = _cancelLogged();
+    // for the stop before deciding whether to fetch. A program switch's
+    // reset that is still running is waited for too: until it finishes,
+    // the previous program's status makes this one look already fetched.
+    final Future<void> stop = Future.wait(<Future<void>>[
+      ?_pendingReset,
+      _cancelLogged(),
+    ]);
     _pendingReset = stop;
     try {
       await stop;

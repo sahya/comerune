@@ -401,6 +401,29 @@ void main() {
       expect(h.fetched, <Uri>[_programInfoViewUri]);
     });
 
+    test('still waits for a program switch\'s reset when the user leaves '
+        'and opens the program again before it finishes (#645)', () async {
+      final Completer<void> resetDone = Completer<void>();
+      final _Harness h = _Harness()..status = TimeshiftFetchStatus.paused;
+      h.resetHook = () => resetDone.future;
+      h.lv = 'lvB';
+      final Future<void> switching = h.starter.onProgramChanged('lvB');
+
+      // The stop of the fetch finishes at once; the reset is still running.
+      final Future<void> stopping = h.starter.onUserStopped();
+      await Future<void>.delayed(Duration.zero);
+      await h.starter.onProgramChanged('lvB');
+      final Future<void> detecting = h.starter.onTimeshiftDetected(
+        _programInfoViewUri,
+      );
+      resetDone.complete();
+      await switching;
+      await stopping;
+      await detecting;
+
+      expect(h.fetched, <Uri>[_programInfoViewUri]);
+    });
+
     test('does not start the previous program\'s fetch when the program '
         'switches again during a pending reset', () async {
       final Completer<void> resetDone = Completer<void>();
