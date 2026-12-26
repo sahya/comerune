@@ -1484,6 +1484,83 @@ void main() {
         });
       }
 
+      final Map<String, (Future<WatchPageWebSocketUrlResult> Function(), bool)>
+      rememberedAfter401 =
+          <String, (Future<WatchPageWebSocketUrlResult> Function(), bool)>{
+            'does not say it ended': (
+              () async => WatchPageWebSocketUrlResult.resolved(wsUrl),
+              true,
+            ),
+            'cannot be watched and does not say it ended': (
+              () async => const WatchPageWebSocketUrlResult.notWatchable(),
+              true,
+            ),
+            'is 404': (
+              () async => const WatchPageWebSocketUrlResult.notFound(),
+              true,
+            ),
+            'could not be read': (
+              () async => const WatchPageWebSocketUrlResult.unavailable(),
+              false,
+            ),
+            'says it ended': (
+              () async => WatchPageWebSocketUrlResult.resolved(
+                wsUrl,
+                programEnded: true,
+              ),
+              false,
+            ),
+          };
+      for (final MapEntry<
+            String,
+            (Future<WatchPageWebSocketUrlResult> Function(), bool)
+          >
+          entry
+          in rememberedAfter401.entries) {
+        final bool remembered = entry.value.$2;
+        test('${remembered ? 'skips' : 'reads'} the watch page on the next '
+            '401 for the same program when it ${entry.key}', () async {
+          final _ResolverWithLookups built = build(
+            status: 401,
+            page: entry.value.$1,
+          );
+
+          await expectLater(
+            built.resolve(),
+            throwsA(isA<ProgramInfoResolveException>()),
+          );
+          await expectLater(
+            built.resolve(),
+            throwsA(isA<ProgramInfoResolveException>()),
+          );
+
+          expect(built.lookups, hasLength(remembered ? 1 : 2));
+          built.resolver.dispose();
+        });
+      }
+
+      test('reads the watch page again after forgetWatchPageChecks, so a '
+          'program that ended meanwhile asks for login', () async {
+        bool ended = false;
+        final _ResolverWithLookups built = build(
+          status: 401,
+          page: () async =>
+              WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: ended),
+        );
+
+        await expectLater(built.resolve(), failure(statusCode: 401));
+        ended = true;
+        await expectLater(built.resolve(), failure(statusCode: 401));
+        built.resolver.forgetWatchPageChecks();
+        await expectLater(
+          built.resolve(),
+          failure(statusCode: 401, loginRequired: true),
+        );
+
+        expect(built.lookups, hasLength(2));
+        built.resolver.dispose();
+      });
+
       test('keeps the plain 401 failure without a watch page lookup', () async {
         final _ResolverWithLookups built = build(
           status: 401,

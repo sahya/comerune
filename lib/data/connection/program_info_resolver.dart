@@ -93,6 +93,10 @@ class ProgramInfoResolver {
   /// exception has [ProgramInfoResolveException.loginRequiredForEndedProgram]
   /// set: the comments of an ended program are fetched only after logging
   /// in. Otherwise a 401 is a plain failure, as before.
+  ///
+  /// A program that the watch page showed as not ended is remembered, so
+  /// reconnects to it after another 401 skip the watch page; call
+  /// [forgetWatchPageChecks] when the user opens a program.
   Future<ProgramInfo> resolve({
     required String lv,
     String userSession = '',
@@ -459,13 +463,23 @@ class ProgramInfoResolver {
     String userSession,
     ProgramInfoWatchPageLookup? lookup,
   ) async {
+    if (_lvNotEndedAfterUnauthorized == lv) {
+      return;
+    }
     final WatchPageWebSocketUrlResult? page = await _readWatchPage(
       lv,
       userSession,
       lookup,
       programInfoStatus: HttpStatus.unauthorized,
     );
-    if (page == null || !page.programEnded) {
+    if (page == null) {
+      return;
+    }
+    if (!page.programEnded) {
+      // A page that could not be read is tried again next time.
+      if (page.status != WatchPageWebSocketUrlStatus.unavailable) {
+        _lvNotEndedAfterUnauthorized = lv;
+      }
       return;
     }
     throw ProgramInfoResolveException(
@@ -497,6 +511,19 @@ class ProgramInfoResolver {
       );
       return null;
     }
+  }
+
+  /// The program whose watch page, read after a programinfo 401, did not
+  /// say it has ended. While it stays set, another 401 for it skips the
+  /// watch page, so a logged-out user watching a live program does not
+  /// download the page on every reconnect (Issue #1064).
+  String? _lvNotEndedAfterUnauthorized;
+
+  /// Forgets which program the watch page showed as not ended. Call when
+  /// the user opens a program (also the same one again), because a program
+  /// can end in the meantime.
+  void forgetWatchPageChecks() {
+    _lvNotEndedAfterUnauthorized = null;
   }
 
   void dispose() {
