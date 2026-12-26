@@ -308,6 +308,89 @@ void main() {
       expect(connectedCount, 1);
     });
 
+    test('by default notifies stall at 25 s, not during a quiet program gap '
+        '(Issue #1092)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final Completer<void> releaseSegment = Completer<void>();
+      addTearDown(() async {
+        if (!releaseSegment.isCompleted) {
+          releaseSegment.complete();
+        }
+        await server.close(force: true);
+      });
+
+      final Uri base = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+      );
+      final Uri viewUri = base.replace(path: '/view');
+      final Uri segmentUri = base.replace(path: '/segment');
+
+      server.listen((HttpRequest request) async {
+        if (request.uri.path == '/view') {
+          request.response.add(
+            _delimit(
+              _encodeChunkedEntrySegment(segmentUri: segmentUri.toString()),
+            ),
+          );
+          await request.response.close();
+          return;
+        }
+
+        // Otherwise `HttpServer` holds this small frame back.
+        request.response.bufferOutput = false;
+        request.response.add(
+          _delimit(_encodeChunkedMessage(id: 'segment-1', content: 'hello')),
+        );
+        await request.response.flush();
+        await releaseSegment.future;
+        await request.response.close();
+      });
+
+      DateTime now = DateTime.parse('2026-03-22T00:00:00Z');
+      // Completes when the stall timer reads the clock.
+      Completer<void>? checked;
+      final NdgrClient client = NdgrClient(
+        now: () {
+          if (checked != null && !checked.isCompleted) {
+            checked.complete();
+          }
+          return now;
+        },
+        stallCheckInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(client.dispose);
+
+      final Future<NdgrClientEvent> message = client.events.firstWhere(
+        (NdgrClientEvent event) => event.type == NdgrClientEventType.message,
+      );
+      final Future<NdgrClientEvent> firstStall = client.events.firstWhere(
+        (NdgrClientEvent event) => event.type == NdgrClientEventType.stalled,
+      );
+
+      final Future<void> connectFuture = client.connect(viewUri);
+      await message.timeout(const Duration(seconds: 1));
+
+      // Healthy quiet programs were silent for up to 17.6 s.
+      now = now.add(const Duration(seconds: 24));
+      checked = Completer<void>();
+      await checked.future.timeout(const Duration(seconds: 1));
+
+      now = now.add(const Duration(seconds: 1));
+      final NdgrClientEvent event = await firstStall.timeout(
+        const Duration(seconds: 1),
+      );
+      // 24 s here would mean that the stall was reported too early.
+      expect(event.stallDuration, const Duration(seconds: 25));
+
+      await client.stop();
+      await connectFuture.timeout(const Duration(seconds: 1));
+    });
+
     test('reports connect failure only via Future exception', () async {
       final HttpServer server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
