@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -140,11 +141,13 @@ class WatchPageWebSocketUrlResolver {
     Uri? watchPageBaseUri,
     Duration connectionTimeout = const Duration(seconds: 5),
     Duration responseTimeout = const Duration(seconds: 8),
+    Duration? fetchTimeout,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _watchPageBaseUri =
            watchPageBaseUri ?? Uri.parse('https://live.nicovideo.jp/watch/'),
        _connectionTimeout = connectionTimeout,
-       _responseTimeout = responseTimeout;
+       _responseTimeout = responseTimeout,
+       _fetchTimeout = fetchTimeout;
 
   /// Desktop User-Agent for the watch page fetch.
   ///
@@ -163,14 +166,30 @@ class WatchPageWebSocketUrlResolver {
   final Duration _connectionTimeout;
   final Duration _responseTimeout;
 
+  /// Optional upper bound for the whole fetch (every redirect, headers and
+  /// body). `null` keeps only the per-step limits above.
+  ///
+  /// The per-step limits alone add up across redirects, so the comment-post
+  /// path sets this to keep the post within its time budget (Issue #1029).
+  final Duration? _fetchTimeout;
+
   Future<WatchPageWebSocketUrlResult> resolve({
     required String lv,
     required String userSession,
   }) async {
     HttpClient? httpClient;
+    Timer? deadline;
     try {
       httpClient = _httpClientFactory();
       httpClient.connectionTimeout = _connectionTimeout;
+      final Duration? fetchTimeout = _fetchTimeout;
+      if (fetchTimeout != null) {
+        // Force-closing the client fails whatever step is pending (connect,
+        // headers or body read), so the fetch stops at the deadline and the
+        // error is reported as `unavailable` below.
+        final HttpClient client = httpClient;
+        deadline = Timer(fetchTimeout, () => client.close(force: true));
+      }
 
       Uri currentUri = _watchPageBaseUri.resolve(lv);
       HttpClientResponse? response;
@@ -228,6 +247,7 @@ class WatchPageWebSocketUrlResolver {
       );
       return const WatchPageWebSocketUrlResult.unavailable();
     } finally {
+      deadline?.cancel();
       httpClient?.close(force: true);
     }
   }
