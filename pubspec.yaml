@@ -20,7 +20,7 @@ dependencies:
   # HTTP streaming（NDGR: /api/view/v4/, /data/segment/v4/, /data/backward/v4/）
   # および VOICEVOX HTTP API（/audio_query, /synthesis）
   # StreamedResponse でチャンク単位の読み取りが必要
-  http: 1.6.0
+  http: 1.7.0
 
   # 音声再生（VOICEVOX合成音声の再生）
   audioplayers: 6.8.1
