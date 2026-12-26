@@ -2,7 +2,9 @@
 
 ## 前提条件
 
-- Flutter SDK 3.22.0 以上（Dart SDK 3.4.0 以上）
+- Flutter SDK 3.47 系（3.47.0 以上、Dart SDK 3.13.0 以上）。CI と同じ 3.47.9 を推奨
+  - 3.44 系と 3.50 系では、固定している依存関係と版が合わず `flutter pub get` が失敗する
+  - CI が使う版は `.github/workflows/test.yml` の `flutter-version` を参照
 - Android SDK
 
 ## Application ID の設定
