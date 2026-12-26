@@ -242,7 +242,17 @@ class ConnectionSupervisor extends ChangeNotifier {
   ConnectionStatus _status = ConnectionStatus.idle;
   int _reconnectCount = 0;
   int _legacyConsecutiveFailures = 0;
-  bool _isReconnectLoopRunning = false;
+
+  /// Advances on every [startConnection], so that the async work of an
+  /// earlier connection (endpoint resolution, a reconnect loop) can tell it
+  /// has been replaced and stop without changing the new connection's
+  /// state (Issue #1048).
+  int _connectionGeneration = 0;
+
+  /// The [_connectionGeneration] whose reconnect loop is running, or `null`.
+  /// A loop left over from an earlier connection does not block the loop of
+  /// the current one.
+  int? _reconnectLoopGeneration;
   DateTime? _lastReceivedAt;
   ConnectionErrorCode? _lastError;
   String? _lastErrorDetail;
@@ -353,8 +363,9 @@ class ConnectionSupervisor extends ChangeNotifier {
       return false;
     }
 
+    _connectionGeneration += 1;
     if (_hasReconnectClients) {
-      unawaited(_resolveEndpointsAndConnectAfterStart());
+      unawaited(_resolveEndpointsAndConnectAfterStart(_connectionGeneration));
     }
 
     return true;
@@ -519,16 +530,24 @@ class ConnectionSupervisor extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _resolveEndpointsAndConnectAfterStart() async {
+  Future<void> _resolveEndpointsAndConnectAfterStart(int generation) async {
     try {
-      await _resolveEndpointsAndConnect();
+      await _resolveEndpointsAndConnect(generation);
+    } on _SupersededConnection {
+      return;
     } on _ConnectionFailure catch (failure) {
+      if (!_isCurrentConnection(generation)) {
+        return;
+      }
       if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
         endBroadcast(errorDetail: failure.errorDetail);
         return;
       }
       fail(failure.errorCode, errorDetail: failure.errorDetail);
     } catch (_) {
+      if (!_isCurrentConnection(generation)) {
+        return;
+      }
       fail(ConnectionErrorCode.sessionWsConnectFailed);
     }
   }
@@ -578,7 +597,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
-  Future<void> _resolveEndpointsAndConnect() async {
+  Future<void> _resolveEndpointsAndConnect(int generation) async {
     if (!_hasReconnectClients) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
     }
@@ -588,15 +607,20 @@ class ConnectionSupervisor extends ChangeNotifier {
     try {
       endpoints = await sessionWsClient.connectAndResolveEndpoints();
     } on SessionWsConnectException catch (error) {
+      _throwIfSuperseded(generation);
       throw _ConnectionFailure(
         _mapSessionWsConnectFailure(error.kind),
         errorDetail: error.cause?.toString(),
       );
     } catch (_) {
+      _throwIfSuperseded(generation);
       throw const _ConnectionFailure(
         ConnectionErrorCode.sessionWsConnectFailed,
       );
     }
+    // The endpoints belong to the program of [generation]; a newer
+    // connection may be for another program (Issue #1048).
+    _throwIfSuperseded(generation);
 
     final bool toResolving = _transitionTo(ConnectionStatus.resolvingEndpoints);
     if (!toResolving) {
@@ -607,7 +631,7 @@ class ConnectionSupervisor extends ChangeNotifier {
       _currentNdgrViewApiUri = endpoints.ndgrViewApiUri;
       _lastNdgrResumeCursor = null;
       _currentLegacyWsUrl = null;
-      await _connectNdgr(endpoints.ndgrViewApiUri!);
+      await _connectNdgr(endpoints.ndgrViewApiUri!, generation: generation);
       return;
     }
 
@@ -615,7 +639,7 @@ class ConnectionSupervisor extends ChangeNotifier {
       _currentLegacyWsUrl = endpoints.legacyWsUrl;
       _currentNdgrViewApiUri = null;
       _lastNdgrResumeCursor = null;
-      await _connectLegacy(endpoints.legacyWsUrl!);
+      await _connectLegacy(endpoints.legacyWsUrl!, generation: generation);
       return;
     }
 
@@ -639,6 +663,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   Future<void> _connectNdgr(
     Uri viewApiUri, {
+    required int generation,
     NdgrResumeCursor? resumeCursor,
   }) async {
     final NdgrClient ndgrClient = _ndgrClient!;
@@ -646,8 +671,10 @@ class ConnectionSupervisor extends ChangeNotifier {
     try {
       await ndgrClient.connect(viewApiUri, resumeCursor: resumeCursor);
     } catch (_) {
+      _throwIfSuperseded(generation);
       throw const _ConnectionFailure(ConnectionErrorCode.ndgrStreamFailed);
     }
+    _throwIfSuperseded(generation);
 
     final bool transitioned = _transitionTo(ConnectionStatus.streamingNdgr);
     if (!transitioned) {
@@ -656,14 +683,16 @@ class ConnectionSupervisor extends ChangeNotifier {
     _legacyConsecutiveFailures = 0;
   }
 
-  Future<void> _connectLegacy(Uri wsUrl) async {
+  Future<void> _connectLegacy(Uri wsUrl, {required int generation}) async {
     final LegacyCommentClient legacyCommentClient = _legacyCommentClient!;
 
     try {
       await legacyCommentClient.connect(wsUrl);
     } catch (_) {
+      _throwIfSuperseded(generation);
       throw const _ConnectionFailure(ConnectionErrorCode.legacyWsFailed);
     }
+    _throwIfSuperseded(generation);
 
     final bool transitioned = _transitionTo(ConnectionStatus.streamingLegacy);
     if (!transitioned) {
@@ -672,8 +701,9 @@ class ConnectionSupervisor extends ChangeNotifier {
     _legacyConsecutiveFailures = 0;
   }
 
-  Future<void> _reconnectViaSessionWsOperation(int _) async {
+  Future<void> _reconnectViaSessionWsOperation(int generation) async {
     await _disconnectAllClients();
+    _throwIfSuperseded(generation);
 
     final bool toConnecting = _transitionTo(
       ConnectionStatus.connectingSessionWs,
@@ -684,23 +714,28 @@ class ConnectionSupervisor extends ChangeNotifier {
       );
     }
 
-    await _resolveEndpointsAndConnect();
+    await _resolveEndpointsAndConnect(generation);
   }
 
-  Future<void> _reconnectToNdgrStreamOperation(int _) async {
+  Future<void> _reconnectToNdgrStreamOperation(int generation) async {
     final NdgrClient ndgrClient = _ndgrClient!;
 
     await _safeDisconnect(ndgrClient.disconnect, 'ndgr stream');
+    _throwIfSuperseded(generation);
 
     final Uri? viewApiUri = _currentNdgrViewApiUri;
     if (viewApiUri == null) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
     }
 
-    await _connectNdgr(viewApiUri, resumeCursor: _lastNdgrResumeCursor);
+    await _connectNdgr(
+      viewApiUri,
+      generation: generation,
+      resumeCursor: _lastNdgrResumeCursor,
+    );
   }
 
-  Future<void> _reconnectLegacyWithFallbackOperation(int _) async {
+  Future<void> _reconnectLegacyWithFallbackOperation(int generation) async {
     final Uri? legacyWsUrl = _currentLegacyWsUrl;
     if (legacyWsUrl == null) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
@@ -708,15 +743,16 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (_legacyConsecutiveFailures >= _legacySameUrlFailureThreshold) {
       _legacyConsecutiveFailures = 0;
-      await _reconnectViaSessionWsOperation(0);
+      await _reconnectViaSessionWsOperation(generation);
       return;
     }
 
     final LegacyCommentClient legacyCommentClient = _legacyCommentClient!;
     await _safeDisconnect(legacyCommentClient.disconnect, 'legacy stream');
+    _throwIfSuperseded(generation);
 
     try {
-      await _connectLegacy(legacyWsUrl);
+      await _connectLegacy(legacyWsUrl, generation: generation);
     } on _ConnectionFailure {
       _legacyConsecutiveFailures += 1;
       rethrow;
@@ -725,13 +761,14 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   Future<bool> _attemptReconnect({
     required ConnectionErrorCode errorCode,
-    required Future<void> Function(int attempt) reconnectOperation,
+    required Future<void> Function(int generation) reconnectOperation,
   }) async {
+    final int generation = _connectionGeneration;
     if (_shouldSuppressReconnect()) {
       return false;
     }
 
-    if (_isReconnectLoopRunning) {
+    if (_reconnectLoopGeneration == generation) {
       return false;
     }
 
@@ -746,10 +783,10 @@ class ConnectionSupervisor extends ChangeNotifier {
       return false;
     }
 
-    _isReconnectLoopRunning = true;
+    _reconnectLoopGeneration = generation;
 
     try {
-      while (!_shouldSuppressReconnect()) {
+      while (_isCurrentConnection(generation) && !_shouldSuppressReconnect()) {
         if (_reconnectCount >= _maxReconnectAttempts) {
           fail(errorCode);
           return false;
@@ -761,14 +798,16 @@ class ConnectionSupervisor extends ChangeNotifier {
         notifyListeners();
 
         await _delayExecutor(backoffDelayForAttempt(_reconnectCount));
-        if (_shouldSuppressReconnect()) {
+        if (!_isCurrentConnection(generation) || _shouldSuppressReconnect()) {
           return false;
         }
 
         try {
-          await reconnectOperation(_reconnectCount);
+          await reconnectOperation(generation);
           _reconnectCount = 0;
           return true;
+        } on _SupersededConnection {
+          return false;
         } on _ConnectionFailure catch (failure) {
           if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
             endBroadcast(errorDetail: failure.errorDetail);
@@ -785,6 +824,9 @@ class ConnectionSupervisor extends ChangeNotifier {
           }
           notifyListeners();
         } catch (_) {
+          if (!_isCurrentConnection(generation)) {
+            return false;
+          }
           _lastError = errorCode;
           _lastErrorDetail = null;
           if (_status != ConnectionStatus.reconnecting) {
@@ -800,7 +842,9 @@ class ConnectionSupervisor extends ChangeNotifier {
 
       return false;
     } finally {
-      _isReconnectLoopRunning = false;
+      if (_reconnectLoopGeneration == generation) {
+        _reconnectLoopGeneration = null;
+      }
     }
   }
 
@@ -828,6 +872,16 @@ class ConnectionSupervisor extends ChangeNotifier {
         name: 'ConnectionSupervisor',
         stackTrace: stackTrace,
       );
+    }
+  }
+
+  bool _isCurrentConnection(int generation) =>
+      generation == _connectionGeneration;
+
+  /// Stops the work of a connection that [startConnection] has replaced.
+  void _throwIfSuperseded(int generation) {
+    if (!_isCurrentConnection(generation)) {
+      throw const _SupersededConnection();
     }
   }
 
@@ -903,4 +957,11 @@ class _ConnectionFailure implements Exception {
 
   final ConnectionErrorCode errorCode;
   final String? errorDetail;
+}
+
+/// Thrown inside the supervisor when the connection that started the work
+/// has been replaced by a newer [ConnectionSupervisor.startConnection]; the
+/// work then ends without changing state.
+class _SupersededConnection implements Exception {
+  const _SupersededConnection();
 }
