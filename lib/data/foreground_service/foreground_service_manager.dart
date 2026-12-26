@@ -65,10 +65,10 @@ class ForegroundServiceManager {
       // AndroidManifest.xml — that lets Android stop the service natively
       // when the task is swiped away. The Dart-level
       // ForegroundTaskOptions.stopWithTask is intentionally omitted: in
-      // flutter_foreground_task 9.x it installs a TrackVisibilityUtils
-      // ActivityLifecycleCallback that stops the service on EVERY activity
-      // pause (e.g. pressing home), which would break legitimate background
-      // comment streaming.
+      // flutter_foreground_task (verified in 9.2.2 and 11.0.3) it installs a
+      // TrackVisibilityUtils ActivityLifecycleCallback that stops the service
+      // on EVERY activity pause (e.g. pressing home), which would break
+      // legitimate background comment streaming.
       foregroundTaskOptions: ForegroundTaskOptions(
         eventAction: ForegroundTaskEventAction.nothing(),
         autoRunOnBoot: false,
