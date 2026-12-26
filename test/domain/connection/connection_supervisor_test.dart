@@ -1242,14 +1242,30 @@ void main() {
       });
     });
 
-    test('neither a message nor the time of an earlier stream resets the '
-        'count of the next one (#1030)', () {
+    test('a late first live message does not postpone the reset (#1030)', () {
       fakeAsync((FakeAsync async) {
         final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
         h.dropAndReconnect(h.ndgr.emitDisconnected);
         async.elapse(const Duration(seconds: 58));
         h.ndgr.emitLiveMessage();
-        async.elapse(const Duration(seconds: 4));
+        async.elapse(const Duration(seconds: 1));
+        expect(h.supervisor.reconnectCount, 1);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(h.supervisor.reconnectCount, 0);
+        expect(async.nonPeriodicTimerCount, 0);
+        h.disposeAndExpectNoTimers();
+      });
+    });
+
+    test('neither a message nor the time of an earlier stream resets the '
+        'count of the next one (#1030)', () {
+      fakeAsync((FakeAsync async) {
+        final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+        h.dropAndReconnect(h.ndgr.emitDisconnected);
+        async.elapse(const Duration(seconds: 56));
+        h.ndgr.emitLiveMessage();
+        async.elapse(const Duration(seconds: 3));
 
         // Both waits of the first stream would now end within seconds.
         h.ndgr.emitDisconnected();
@@ -1274,7 +1290,7 @@ void main() {
         h.dropAndReconnect(h.ndgr.emitDisconnected);
         h.ndgr.emitLiveMessage();
         async.flushMicrotasks();
-        expect(async.nonPeriodicTimerCount, 1);
+        expect(async.nonPeriodicTimerCount, 2);
 
         expect(h.supervisor.stopByUser(), isTrue);
         expect(async.nonPeriodicTimerCount, 0);

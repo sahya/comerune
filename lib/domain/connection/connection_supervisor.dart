@@ -185,8 +185,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// were sent before it was opened, and the session WebSocket may drop while
   /// comments still arrive. In an active program either one would clear the
   /// count on every retry.
-  @visibleForTesting
-  static const Duration liveStreamStableDuration = Duration(seconds: 5);
+  static const Duration _liveStreamStableDuration = Duration(seconds: 5);
 
   static const Map<ConnectionStatus, Set<ConnectionStatus>>
   _allowedTransitions = <ConnectionStatus, Set<ConnectionStatus>>{
@@ -281,11 +280,12 @@ class ConnectionSupervisor extends ChangeNotifier {
   Uri? _currentLegacyWsUrl;
   bool _hasStreamedSinceConnectionStart = false;
 
-  /// Runs while a reconnected stream has yet to prove stable; resets
-  /// [_reconnectCount] when it fires. Every status change cancels it, so it
-  /// never outlives the stream it was started for.
-  Timer? _stabilityTimer;
-  bool _hasLiveMessageOnCurrentStream = false;
+  /// Run while a reconnected stream has yet to prove stable; whichever fires
+  /// first resets [_reconnectCount]. The live one starts at the first live
+  /// message. Every status change cancels both, so they never outlive the
+  /// stream they were started for.
+  Timer? _quietStabilityTimer;
+  Timer? _liveStabilityTimer;
 
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
@@ -296,7 +296,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   /// Reconnect attempts since the connection was last stable. A successful
   /// reconnect alone does not clear it; see [quietStreamStableDuration] and
-  /// [liveStreamStableDuration].
+  /// [_liveStreamStableDuration].
   int get reconnectCount => _reconnectCount;
   DateTime? get lastReceivedAt => _lastReceivedAt;
   ConnectionErrorCode? get lastError => _lastError;
@@ -554,7 +554,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   @override
   void dispose() {
-    _stabilityTimer?.cancel();
+    _cancelStabilityTimers();
     unawaited(_sessionEventSubscription?.cancel());
     unawaited(_ndgrEventSubscription?.cancel());
     unawaited(_legacyEventSubscription?.cancel());
@@ -635,34 +635,39 @@ class ConnectionSupervisor extends ChangeNotifier {
   }
 
   void _onLiveMessageReceived() {
-    if (_stabilityTimer == null || _hasLiveMessageOnCurrentStream) {
+    final bool isWaitingForStability = _quietStabilityTimer != null;
+    if (!isWaitingForStability || _liveStabilityTimer != null) {
       return;
     }
-    _hasLiveMessageOnCurrentStream = true;
-    _startStabilityTimer(liveStreamStableDuration);
+    _liveStabilityTimer = Timer(_liveStreamStableDuration, _onStreamStable);
   }
 
-  void _startStabilityTimer(Duration duration) {
-    _stabilityTimer?.cancel();
-    _stabilityTimer = Timer(duration, () {
-      _stabilityTimer = null;
-      _reconnectCount = 0;
-      notifyListeners();
-    });
+  void _onStreamStable() {
+    _cancelStabilityTimers();
+    _reconnectCount = 0;
+    notifyListeners();
+  }
+
+  void _cancelStabilityTimers() {
+    _quietStabilityTimer?.cancel();
+    _quietStabilityTimer = null;
+    _liveStabilityTimer?.cancel();
+    _liveStabilityTimer = null;
   }
 
   /// Starts watching a stream that a reconnect has just opened, and stops
   /// watching the one that [_status] has moved away from.
-  void _updateStabilityTimerForStatus() {
-    _stabilityTimer?.cancel();
-    _stabilityTimer = null;
-    _hasLiveMessageOnCurrentStream = false;
+  ///
+  /// Without clients the caller drives the status by hand, and there is no
+  /// stream to watch.
+  void _updateStabilityTimersForStatus() {
+    _cancelStabilityTimers();
 
     final bool isStreaming =
         _status == ConnectionStatus.streamingNdgr ||
         _status == ConnectionStatus.streamingLegacy;
     if (isStreaming && _hasReconnectClients && _reconnectCount > 0) {
-      _startStabilityTimer(quietStreamStableDuration);
+      _quietStabilityTimer = Timer(quietStreamStableDuration, _onStreamStable);
     }
   }
 
@@ -1004,7 +1009,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     _status = next;
-    _updateStabilityTimerForStatus();
+    _updateStabilityTimersForStatus();
     if (notify) {
       notifyListeners();
     }
