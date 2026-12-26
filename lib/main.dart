@@ -38,6 +38,7 @@ import 'data/auth/user_session_store.dart';
 import 'data/comment/live_comment_repository.dart';
 import 'data/comment_log/broadcast_history_store.dart';
 import 'data/comment_log/comment_log_writer.dart';
+import 'data/connection/comment_post_ws_connector.dart';
 import 'data/connection/program_info_resolver.dart';
 import 'data/connection/timeshift_view_uri_resolver.dart';
 import 'data/connection/watch_page_web_socket_url_resolver.dart';
@@ -74,28 +75,23 @@ import 'extension/extension_loader.dart';
 import 'extension/extension_registry.dart';
 import 'extension/extension_scope.dart';
 
-/// Feature flag: タイムシフト（過去放送）コメント取得の有効化。
+/// 終わった放送（タイムシフト）のコメントを取得するかどうか。
 ///
-/// Issue #654: 終了放送では programinfo が `rooms=[]` を返して viewUri が
-/// 取れないため、[TimeshiftViewUriResolver]（視聴ページ → 視聴 WebSocket の
-/// `messageServer`）で viewUri を取得してから `fetchInitial` を呼ぶ。
-/// 取得できないときは理由別の案内ダイアログを出す。
+/// 終わった放送では、programinfo から viewUri が取れないことがある。そのときは
+/// [TimeshiftViewUriResolver] で取得してから `fetchInitial` を呼ぶ。
+/// 取得できないときは、理由に応じた案内ダイアログを出す。
 ///
-/// 緊急停止用のスイッチとして残している。`false` に戻すと取得を行わず、
-/// 検出時に「未対応」ダイアログ（`AppStrings.timeshift.unsupported*`）を
-/// lv ごとに 1 度だけ提示する従来の挙動に戻る。
+/// 緊急停止用。`false` にすると取得せず、「未対応」ダイアログを lv ごとに
+/// 1 度だけ出す。
 ///
-/// フラグや取得の流れを変えるときの確認事項（Issue #1049）:
-/// - ライブで視聴していた放送が再接続の途中で終わった場合は、フラグの値に
-///   かかわらず、取得もダイアログも行わない。ライブで受け取ったコメントが
-///   すでにタイムラインにあるので、取り直すと同じ放送のコメントを二重に
-///   取得することになる。
-/// - この判定は [TimeshiftFetchStarter.onTimeshiftDetected] の先頭にある。
-///   [ConnectionSupervisor.hasStreamedSinceConnectionStart]（今回の接続で
-///   一度でもライブとして受信したか）が `true` なら、何もせずに戻る。
-///   viewUri の取得中にライブの受信が始まった場合も、取得結果を捨てる。
-/// - 終わった放送を最初から開いた場合（今回の接続で一度もライブとして
-///   受信していない）は、従来どおり取得を始める。
+/// ライブで見ていた放送が再接続中に終わったときは、フラグに関係なく、
+/// 取得もダイアログもしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
+/// が [ConnectionSupervisor.hasStreamedSinceConnectionStart] を見て行う。
+/// この判定の理由と代償:
+/// - 取り直すと、受信済みのコメントをもう一度受信する。
+/// - NDGR のコメントは、通常はライブとタイムシフトで ID が揃うので、画面には
+///   二重に出ない。旧方式（legacy）のコメントは ID が揃わないので、二重に出る。
+/// - 取り直さないので、再接続中に取りこぼしたコメントは埋まらない。
 const bool kTimeshiftFetchEnabled = true;
 
 Future<void> main() async {
@@ -409,6 +405,11 @@ class _ComeruneAppState extends State<ComeruneApp> {
   // 「未対応」ダイアログと Issue #654 の「取得できません」ダイアログの
   // 両方で共有する。
   String? _lastTimeshiftDialogLv;
+  // Issue #1064: 前回の接続準備のときの user_session のハッシュ（値そのものは
+  // 持たない）。ログインやログアウトで変わったら、上の提示済みの記録を消す。
+  // 「ログインしてください」の案内のあとにログインして同じ番組を開き直したとき、
+  // 次の案内（視聴権がない、など）を出せるようにするため。
+  int? _userSessionKeyAtLastPrepare;
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
   // 整合を取るため 500 を初期値としている。
@@ -453,10 +454,15 @@ class _ComeruneAppState extends State<ComeruneApp> {
   late final TimeshiftFetchController _timeshiftFetchController;
   final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver =
       WatchPageWebSocketUrlResolver();
+  // Closed by _SessionWsClientAdapter.dispose.
+  final ProgramInfoResolver _programInfoResolver = ProgramInfoResolver();
   late final TimeshiftViewUriResolver _timeshiftViewUriResolver =
       TimeshiftViewUriResolver(
         watchPageResolver: _watchPageWebSocketUrlResolver,
       );
+  // The comment-post path also bounds the whole watch-page fetch, so a
+  // stalled page cannot keep a post "sending" (Issue #1029). The timeshift
+  // path above keeps only the per-step limits.
   late final TimeshiftFetchStarter _timeshiftFetchStarter;
   ForegroundServiceController? _foregroundServiceController;
 
@@ -577,8 +583,10 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _sessionWsClient = _SessionWsClientAdapter(
       lvProvider: () => _currentLv,
       userSessionProvider: () => widget.userSessionStore.load(),
-      programInfoResolver: ProgramInfoResolver(),
-      watchPageWebSocketUrlResolver: _watchPageWebSocketUrlResolver,
+      programInfoResolver: _programInfoResolver,
+      commentPostConnector: CommentPostWsConnector(
+        userSessionProvider: () => widget.userSessionStore.load(),
+      ),
       onProgramTitleResolved: (String title) {
         _programTitleNotifier.value = title;
       },
@@ -614,6 +622,30 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // TimeshiftFetchStarter が行う。
       onTimeshiftDetected: (Uri? viewApiUri) {
         unawaited(_timeshiftFetchStarter.onTimeshiftDetected(viewApiUri));
+      },
+      // Issue #1069: 番組情報が 404 でも視聴ページが使える終了番組があるため、
+      // 404 のときは視聴ページを読む。番組情報と視聴ページがどちらも 404
+      // なら、理由を案内する。
+      programInfoWatchPageLookup: _watchPageWebSocketUrlResolver.resolve,
+      onProgramNotFound: () {
+        if (mounted) {
+          _showProgramNotFoundDialogIfNeeded();
+        }
+      },
+      // Issue #1064: 未ログイン（またはセッション切れ）で終了番組を開くと、
+      // 番組情報が 401 になり、タイムシフトの取得を始められない。視聴ページで
+      // 終了番組と分かったときは、ログインが必要だと案内する。
+      onLoginRequiredForEndedProgram: () {
+        if (!mounted) {
+          return;
+        }
+        if (kTimeshiftFetchEnabled) {
+          _showTimeshiftUnavailableDialogIfNeeded(
+            TimeshiftViewUriFailure.notLoggedIn,
+          );
+        } else {
+          _showTimeshiftUnsupportedDialogIfNeeded();
+        }
       },
     );
     _ndgrClient = _NdgrClientAdapter(
@@ -654,7 +686,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // Issue #1068: the timeline keeps more comments while a timeshift is
       // fetched. The select screen sets the live capacity on every connect;
       // this minimum outlasts a reconnect to the same program and is
-      // cleared when the user opens another program.
+      // cleared when the user opens another program. Stopping the fetch
+      // (`cancel`) keeps what was fetched, so it keeps the minimum too.
       fetchInitial: (Uri viewApiUri) {
         _timelineStore.setMinimumCapacity(timeshiftTimelineCapacity);
         return _timeshiftFetchController.fetchInitial(viewApiUri);
@@ -663,6 +696,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
         _timelineStore.setMinimumCapacity(null);
         return _timeshiftFetchController.cancelAndReset();
       },
+      cancel: _timeshiftFetchController.cancel,
       lookUpViewUri: (String lv) async => _timeshiftViewUriResolver.resolve(
         lv: lv,
         userSession: await widget.userSessionStore.load(),
@@ -689,22 +723,22 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _ndgrMessageSubscription = _ndgrClient.messages.listen((
       AppMessage message,
     ) {
-      // Silent timestamp update — `_timelineStore.add` /
-      // `_statisticsStore.recordComment` below already trigger a rebuild
-      // of CommentScreen via the ListenableBuilder in select_screen, so
-      // the StatusBar's `最終受信` text picks up the fresh value without
-      // an extra supervisor-level notify (which would re-run wakelock /
-      // auto-save plumbing per comment).
+      // Silent timestamp update — for a new comment, `_ingestLiveMessage`
+      // below already triggers a rebuild of CommentScreen (via
+      // `_timelineStore.add` / `_statisticsStore.recordComment` and the
+      // ListenableBuilder in select_screen), so the StatusBar's `最終受信`
+      // text picks up the fresh value without an extra supervisor-level
+      // notify (which would re-run wakelock / auto-save plumbing per
+      // comment). Duplicates re-delivered on reconnect trigger no rebuild;
+      // the value is shown on the next new comment or status change.
       _connectionSupervisor.recordReceivedAt(notify: false);
-      _timelineStore.add(message);
-      _statisticsStore.recordComment(message);
+      _ingestLiveMessage(message);
     });
     _legacyMessageSubscription = _legacyCommentClient.messages.listen((
       AppMessage message,
     ) {
       _connectionSupervisor.recordReceivedAt(notify: false);
-      _timelineStore.add(message);
-      _statisticsStore.recordComment(message);
+      _ingestLiveMessage(message);
     });
     _ndgrViewerCountSubscription = _ndgrClient.viewerCounts.listen(
       _statisticsStore.updateViewerCount,
@@ -716,6 +750,19 @@ class _ComeruneAppState extends State<ComeruneApp> {
     // if the OAuth login entry point is hidden (the flow simply never
     // gets triggered, and no callback arrives).
     unawaited(widget.oauthAuthController.attach());
+  }
+
+  /// Adds a live (NDGR / legacy) comment to the timeline and counts it in
+  /// the statistics only when the timeline accepted it as new.
+  ///
+  /// The NDGR stream re-delivers recent history comments after every
+  /// reconnect; [TimelineStore.add] drops those by id, and gating
+  /// [StatisticsStore.recordComment] on its result keeps the
+  /// "総コメント数" display from being inflated (Issue #1034).
+  void _ingestLiveMessage(AppMessage message) {
+    if (_timelineStore.add(message)) {
+      _statisticsStore.recordComment(message);
+    }
   }
 
   /// 「タイムシフト未対応」ダイアログを出す。
@@ -756,9 +803,26 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 
+  /// Issue #1069: 番組情報と視聴ページがどちらも 404（その ID の番組が
+  /// 無い）のときに、理由を案内する。
+  ///
+  /// 同じ lv では 1 度だけ、などの条件は [_showTimeshiftDialogIfNeeded] と
+  /// 共通にする（番組が無ければタイムシフトの案内は出ないため、提示済みの
+  /// 記録を共有しても重ならない）。
+  void _showProgramNotFoundDialogIfNeeded() {
+    _showTimeshiftDialogIfNeeded(
+      dialogKey: const Key('program-not-found-dialog'),
+      confirmKey: const Key('program-not-found-dialog-confirm'),
+      title: AppStrings.connection.programNotFoundDialogTitle,
+      body: AppStrings.connection.programNotFoundDialogBody,
+      confirmLabel: AppStrings.connection.programNotFoundDialogConfirm,
+    );
+  }
+
   /// タイムシフトの案内ダイアログを出す共通の本体。
-  /// [_showTimeshiftUnsupportedDialogIfNeeded] と
-  /// [_showTimeshiftUnavailableDialogIfNeeded] から呼ばれる。
+  /// [_showTimeshiftUnsupportedDialogIfNeeded]、
+  /// [_showTimeshiftUnavailableDialogIfNeeded]、
+  /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
   /// 次の場合は出さない:
   /// - 番組を開いていない（`_currentLv` が空）。
@@ -895,6 +959,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
     if (_lastTimeshiftDialogLv != null && _lastTimeshiftDialogLv != lv) {
       _lastTimeshiftDialogLv = null;
     }
+    // Issue #1064: 開き直すあいだに番組が終わっていることがあるため、
+    // 「終了番組ではない」と分かった記録は、番組を開くたびに忘れる。
+    _programInfoResolver.forgetWatchPageChecks();
     _programTitleNotifier.value = null;
     _broadcasterNameNotifier.value = null;
     _supplierUserIdNotifier.value = null;
@@ -903,8 +970,30 @@ class _ComeruneAppState extends State<ComeruneApp> {
     _ndgrHistoryCount = settings.pastCommentFetchCount.historyCount;
     // TimelineStore の capacity は _SelectScreen 側が接続開始 / 再接続の直前に
     // pastCommentFetchCount.displayCapacity で更新する。ここで二重に呼ぶと
-    // 責務が分散するため、本メソッドでは NDGR 取得数と統計のリセットに専念する。
-    _statisticsStore.reset();
+    // 責務が分散するため、本メソッドでは NDGR 取得数の更新に専念する。
+    // 統計のリセットは、TimelineStore.clear() と必ず同時に行う必要がある
+    // （ライブコメントは TimelineStore が新規と判定したときだけ数えるため。
+    // Issue #1034）。そのため _SelectScreen 側の lv 切り替え時の clear と
+    // 一緒に行う。同じ lv への手動再接続では、どちらも行わない。
+    await _forgetTimeshiftDialogIfLoginChanged();
+  }
+
+  /// Issue #1064: ログイン状態（user_session）が前回の接続準備から変わって
+  /// いたら、タイムシフトの案内を出した lv の記録を消す。読み込みに失敗した
+  /// ときは何もしない（記録が残るだけで、接続は続けられる）。
+  Future<void> _forgetTimeshiftDialogIfLoginChanged() async {
+    final int sessionKey;
+    try {
+      sessionKey = (await widget.userSessionStore.load()).hashCode;
+    } on Object catch (error) {
+      log('Failed to read the login state: ${error.runtimeType}', name: 'App');
+      return;
+    }
+    final int? previous = _userSessionKeyAtLastPrepare;
+    _userSessionKeyAtLastPrepare = sessionKey;
+    if (previous != null && previous != sessionKey) {
+      _lastTimeshiftDialogLv = null;
+    }
   }
 
   @override
@@ -956,6 +1045,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
               broadcastHistoryStore: widget.broadcastHistoryStore,
               commentPostController: _commentPostController,
               timeshiftFetchController: _timeshiftFetchController,
+              onUserStopped: _timeshiftFetchStarter.onUserStopped,
               androidTtsAvailability: _androidTtsAvailability,
               broadcasterEmbedResolver: _broadcasterEmbedResolver,
               playRemainingAfterEndedSink: _playRemainingAfterEndedNotifier,
@@ -980,34 +1070,47 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required String Function() lvProvider,
     required Future<String> Function() userSessionProvider,
     required ProgramInfoResolver programInfoResolver,
-    required WatchPageWebSocketUrlResolver watchPageWebSocketUrlResolver,
+    required CommentPostWsConnector commentPostConnector,
     void Function(String title)? onProgramTitleResolved,
     void Function(String userId)? onSupplierUserIdResolved,
     void Function(String? userId, String name)? onBroadcasterNameResolved,
     void Function(DateTime beginAt)? onBeginAtResolved,
     void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
     void Function(Uri? viewApiUri)? onTimeshiftDetected,
+    ProgramInfoWatchPageLookup? programInfoWatchPageLookup,
+    void Function()? onProgramNotFound,
+    void Function()? onLoginRequiredForEndedProgram,
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
-       _watchPageWebSocketUrlResolver = watchPageWebSocketUrlResolver,
+       _commentPostConnector = commentPostConnector,
        _onProgramTitleResolved = onProgramTitleResolved,
        _onSupplierUserIdResolved = onSupplierUserIdResolved,
        _onBroadcasterNameResolved = onBroadcasterNameResolved,
        _onBeginAtResolved = onBeginAtResolved,
        _onVposBaseAtResolved = onVposBaseAtResolved,
-       _onTimeshiftDetected = onTimeshiftDetected;
+       _onTimeshiftDetected = onTimeshiftDetected,
+       _programInfoWatchPageLookup = programInfoWatchPageLookup,
+       _onProgramNotFound = onProgramNotFound,
+       _onLoginRequiredForEndedProgram = onLoginRequiredForEndedProgram;
 
   final String Function() _lvProvider;
   final Future<String> Function() _userSessionProvider;
   final ProgramInfoResolver _programInfoResolver;
-  final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver;
+  final CommentPostWsConnector _commentPostConnector;
   final void Function(String title)? _onProgramTitleResolved;
   final void Function(String userId)? _onSupplierUserIdResolved;
   final void Function(String? userId, String name)? _onBroadcasterNameResolved;
   final void Function(DateTime beginAt)? _onBeginAtResolved;
   final void Function(DateTime vposBaseAt)? _onVposBaseAtResolved;
   final void Function(Uri? viewApiUri)? _onTimeshiftDetected;
+
+  /// Reads the watch page when programinfo answers 404 (Issue #1069).
+  final ProgramInfoWatchPageLookup? _programInfoWatchPageLookup;
+  final void Function()? _onProgramNotFound;
+
+  /// Called when programinfo answers 401 for an ended program (Issue #1064).
+  final void Function()? _onLoginRequiredForEndedProgram;
   final StreamController<reconnect.SessionWsEvent> _eventsController =
       StreamController<reconnect.SessionWsEvent>.broadcast();
 
@@ -1016,16 +1119,38 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   Completer<reconnect.SessionEndpoints>? _pendingEndpointsCompleter;
   reconnect.SessionWsConnectException? _lastSessionFailure;
 
+  /// Advances on every [disconnect]: when the connection stops or ends, and
+  /// at the start of every [connectAndResolveEndpoints]. A program info
+  /// lookup that finishes after that belongs to an attempt nobody waits for
+  /// any more, maybe for another program, so its results are dropped
+  /// (Issue #1048).
+  int _attemptGeneration = 0;
+
   @override
   Stream<reconnect.SessionWsEvent> get events => _eventsController.stream;
 
   @override
   Future<reconnect.SessionEndpoints> connectAndResolveEndpoints() async {
-    await disconnect();
+    // Read before waiting: another attempt or a stop that comes in during
+    // the wait must make this attempt the replaced one.
+    final Future<void> disconnected = disconnect();
+    final int attempt = _attemptGeneration;
+    await disconnected;
 
     final String lv = _lvProvider();
     if (lv.isEmpty) {
       throw StateError('lv is empty');
+    }
+    // Throws when this attempt was replaced or the user opened another
+    // program, before any result reaches the screen (Issue #1048). The
+    // supervisor ignores the failure of a replaced connection.
+    void throwIfSuperseded() {
+      if (attempt != _attemptGeneration || _lvProvider() != lv) {
+        throw const reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.connectFailed,
+          cause: 'Connection attempt was superseded',
+        );
+      }
     }
 
     // Try N Air approach: programinfo API → viewUri directly.
@@ -1034,11 +1159,14 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // We attempt this even without user_session — the API may return the
     // title (and possibly viewUri) for public broadcasts without auth.
     final String userSession = await _userSessionProvider();
+    throwIfSuperseded();
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
+        watchPageLookup: _programInfoWatchPageLookup,
       );
+      throwIfSuperseded();
       // Notify callbacks in dependency order:
       //   1. title — no dependencies, shown first in the UI header.
       //   2. beginAt — no dependencies, enables elapsed-time display
@@ -1118,18 +1246,42 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       // `broadcastEnded` into `endBroadcast()` directly.
       rethrow;
     } on ProgramInfoResolveException catch (error) {
+      throwIfSuperseded();
       if (error.title != null) {
         _onProgramTitleResolved?.call(error.title!);
+      }
+      // Issue #1069: tell the user why nothing arrives. The WebSocket
+      // fallback below still runs, as it did before.
+      if (error.programNotFound) {
+        _onProgramNotFound?.call();
+      }
+      // Issue #1064: the program has ended and its comments need a login.
+      // Ask the user to log in, and end the connection as for any ended
+      // program instead of trying the live WebSocket.
+      if (error.loginRequiredForEndedProgram) {
+        if (_lvProvider() == lv) {
+          _onLoginRequiredForEndedProgram?.call();
+        }
+        appDebugLog(
+          '[SessionWsClientAdapter] programinfo needs a login for an ended '
+          'program',
+        );
+        throw const reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.broadcastEnded,
+        );
       }
       appDebugLog(
         '[SessionWsClientAdapter] programinfo resolution failed, '
         'falling back to WebSocket: $error',
       );
     } on Object catch (error) {
+      // Log only the type: the message can contain the response body
+      // (FormatException) or the URL (HttpException).
       appDebugLog(
         '[SessionWsClientAdapter] Unexpected error during programinfo '
-        'resolution, falling back to WebSocket: $error',
+        'resolution, falling back to WebSocket: ${error.runtimeType}',
       );
+      throwIfSuperseded();
     }
 
     // Fallback: traditional WebSocket handshake flow
@@ -1163,6 +1315,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
 
   @override
   Future<void> disconnect() async {
+    _attemptGeneration += 1;
     final StreamSubscription<session_impl.SessionWsEvent>? subscription =
         _activeSubscription;
     _activeSubscription = null;
@@ -1197,73 +1350,23 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required String text,
     required int vpos,
     required bool isAnonymous,
-  }) async {
-    final String lv = _lvProvider();
-    if (lv.isEmpty) {
-      return const reconnect.CommentPostResult(
-        success: false,
-        errorCode: reconnect.CommentPostErrorCode.networkError,
-        errorMessage: 'lv is empty',
-      );
-    }
-
-    session_impl.SessionWsClient? client = _activeClient;
-    if (client == null || client.isDisposed || !client.isConnected) {
-      try {
-        await _ensureCommentPostWs(lv);
-        client = _activeClient;
-      } on Object catch (error) {
-        appDebugLog(
-          '[SessionWsClientAdapter] postComment: WS connect failed: '
-          '${session_impl.SessionWsLogSanitizer.sanitizeText('$error')}',
-        );
-      }
-      if (client == null || client.isDisposed || !client.isConnected) {
-        return const reconnect.CommentPostResult(
-          success: false,
-          errorCode: reconnect.CommentPostErrorCode.networkError,
-          errorMessage: 'WebSocket not connected',
-        );
-      }
-    }
-    return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
+  }) {
+    return _commentPostConnector.post(
+      lv: _lvProvider(),
+      text: text,
+      vpos: vpos,
+      isAnonymous: isAnonymous,
+      current: _activeClient,
+      adoptClient: _adoptCommentPostClient,
+    );
   }
 
-  Future<void> _ensureCommentPostWs(String lv) async {
-    final session_impl.SessionWsClient? existing = _activeClient;
-    if (existing != null) {
-      await existing.dispose();
-    }
+  /// Makes the comment-only client opened by [_commentPostConnector] the
+  /// active client, so [disconnect] disposes it, and logs its errors.
+  Future<void> _adoptCommentPostClient(
+    session_impl.SessionWsClient client,
+  ) async {
     await _activeSubscription?.cancel();
-
-    final String userSession = await _userSessionProvider();
-
-    Uri? resolvedWsUri;
-    if (userSession.isNotEmpty) {
-      resolvedWsUri = await _resolveWebSocketUrl(lv, userSession);
-
-      if (resolvedWsUri != null && _isAnonymousWsUri(resolvedWsUri)) {
-        appDebugLog(
-          '[SessionWsClientAdapter] _ensureCommentPostWs: '
-          'anonymous token despite user_session; falling back to cookie auth',
-        );
-        resolvedWsUri = null;
-      }
-    }
-
-    final Map<String, String>? connectHeaders = userSession.isNotEmpty
-        ? <String, String>{
-            'Cookie': 'user_session=$userSession',
-            'X-Niconico-Session': userSession,
-          }
-        : null;
-
-    final session_impl.SessionWsClient client = session_impl.SessionWsClient(
-      lv: lv,
-      webSocketUri: resolvedWsUri,
-      startWatchingMode: session_impl.SessionWsStartWatchingMode.commentOnly,
-      connectHeaders: connectHeaders,
-    );
     _activeClient = client;
     _activeSubscription = client.events.listen((
       session_impl.SessionWsEvent event,
@@ -1283,24 +1386,6 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         );
       }
     });
-    await client.connect();
-  }
-
-  static bool _isAnonymousWsUri(Uri uri) {
-    final String? token = uri.queryParameters['audience_token'];
-    return token != null && token.contains('anonymous');
-  }
-
-  /// Reads the watch WebSocket URL (with `audience_token`) from the watch
-  /// page. Returns `null` on any failure, including when the user cannot
-  /// watch the program; the caller then falls back to cookie auth.
-  Future<Uri?> _resolveWebSocketUrl(String lv, String userSession) async {
-    final WatchPageWebSocketUrlResult result =
-        await _watchPageWebSocketUrlResolver.resolve(
-          lv: lv,
-          userSession: userSession,
-        );
-    return result.url;
   }
 
   Future<void> dispose() async {

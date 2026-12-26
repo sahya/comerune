@@ -147,6 +147,7 @@ class SelectScreen extends StatefulWidget {
     this.broadcastHistoryStore,
     this.commentPostController,
     this.timeshiftFetchController,
+    this.onUserStopped,
     this.androidTtsAvailability,
     this.broadcasterEmbedResolver,
     this.playRemainingAfterEndedSink,
@@ -207,6 +208,12 @@ class SelectScreen extends StatefulWidget {
   final BroadcastHistoryStore? broadcastHistoryStore;
   final CommentPostController? commentPostController;
   final TimeshiftFetchController? timeshiftFetchController;
+
+  /// Called when the user stops watching (leaves the comment screen), so
+  /// work that runs apart from the connection, such as the timeshift
+  /// comment fetch, stops too (Issue #645). Not awaited: leaving the screen
+  /// does not wait for it. Must not throw.
+  final Future<void> Function()? onUserStopped;
 
   /// Issue #694: optional cross-screen Android TTS availability notifier.
   /// When provided, the comment screen's AppBar status icon and the TTS
@@ -601,7 +608,7 @@ class _SelectScreenState extends State<SelectScreen>
 
     final AppSettings settings = _settingsNotifier.value;
     if (_lastConnectedLv != null && _lastConnectedLv != lv) {
-      widget.timelineStore?.clear();
+      _clearTimelineAndStatistics();
       _broadcastEndedNotificationLv = null;
       _clearInMemoryUserAttributes();
     }
@@ -998,6 +1005,10 @@ class _SelectScreenState extends State<SelectScreen>
 
   Future<void> _stopAllConnections() async {
     widget.connectionSupervisor.stopByUser();
+    final Future<void> Function()? onUserStopped = widget.onUserStopped;
+    if (onUserStopped != null) {
+      unawaited(onUserStopped());
+    }
   }
 
   Future<void> _reconnectSameLv() async {
@@ -1029,9 +1040,21 @@ class _SelectScreenState extends State<SelectScreen>
     }
   }
 
+  /// Clears the timeline and resets the comment statistics together.
+  ///
+  /// Live comments are counted in [StatisticsStore] only when
+  /// [TimelineStore.add] accepts them as new (Issue #1034), so the two
+  /// stores must always be emptied at the same moment. Resetting only the
+  /// statistics would leave re-fetched history uncounted; clearing only the
+  /// timeline would count it twice.
+  void _clearTimelineAndStatistics() {
+    widget.timelineStore?.clear();
+    widget.statisticsStore?.reset();
+  }
+
   Future<void> _onDifferentLvConnected(String previousLv, String nextLv) {
     if (previousLv != nextLv) {
-      widget.timelineStore?.clear();
+      _clearTimelineAndStatistics();
       _broadcastEndedNotificationLv = null;
       _currentBroadcasterId = null;
       _clearInMemoryUserAttributes();

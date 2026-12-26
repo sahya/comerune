@@ -456,6 +456,20 @@ final class ConnectionStrings {
 
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
   String get nonRetryableNotice => '再接続しても解消しません。';
+
+  /// 番組が見つからないときのダイアログのタイトル。
+  ///
+  /// Issue #1069: 番組情報と視聴ページがどちらも 404 のとき、lv ごとに
+  /// 1 回だけ表示する。
+  String get programNotFoundDialogTitle => '番組が見つかりません';
+
+  /// 番組が見つからないときのダイアログの本文。
+  String get programNotFoundDialogBody =>
+      'この番組は存在しないか、削除された可能性があります。\n'
+      '番組 ID や URL が正しいか確認してください。';
+
+  /// 番組が見つからないときのダイアログの確認ボタン。
+  String get programNotFoundDialogConfirm => 'OK';
 }
 
 /// `CommentDisplaySettingsScreen`（コメント表示設定画面）で使用する文字列の集約。
@@ -532,7 +546,7 @@ final class TimeshiftStrings {
   ///
   /// 視聴ページに WebSocket URL が無いケース。アプリは予約や視聴権の使用を
   /// 代行しない（視聴権を消費するため）ので、考えられる理由を示し、予約や
-  /// 視聴開始で解消する場合に限って、ブラウザなどで済ませてから再接続する
+  /// 視聴開始で解消する場合に限って、ブラウザなどで済ませてから番組を開き直す
   /// よう案内する。
   String get unavailableNotWatchableBody =>
       'このタイムシフトは現在視聴できません。\n'
@@ -540,12 +554,15 @@ final class TimeshiftStrings {
       '視聴期限が切れている、プレミアム会員限定またはチケットが必要、'
       'などの理由が考えられます。\n'
       'まだ予約や視聴開始をしていない場合は、ブラウザなどで行ってから'
-      '再接続してください。';
+      '番組を開き直してください。';
 
   /// 通信・解析・タイムアウトで取得できないときの本文。
+  ///
+  /// このダイアログが出る終了番組では再接続ボタンを出さない（Issue #646）
+  /// ため、次の操作は「番組を開き直す」で案内する。
   String get unavailableFailedBody =>
       'タイムシフトのコメントの取得を開始できませんでした。\n'
-      '通信状況を確認してから、再接続してください。';
+      '通信状況を確認してから、番組を開き直してください。';
 
   /// 取得できないときのダイアログの確認ボタン。
   String get unavailableDialogConfirm => 'OK';

@@ -19,12 +19,17 @@ String _watchPage(Map<String, Object?> props) {
       '</body></html>';
 }
 
-Map<String, Object?> _props({Object? webSocketUrl = _absent}) {
+Map<String, Object?> _props({
+  Object? webSocketUrl = _absent,
+  Object? programStatus = _absent,
+}) {
   final Map<String, Object?> relive = <String, Object?>{};
   if (!identical(webSocketUrl, _absent)) {
     relive['webSocketUrl'] = webSocketUrl;
   }
   return <String, Object?>{
+    if (!identical(programStatus, _absent))
+      'program': <String, Object?>{'status': programStatus},
     'site': <String, Object?>{'relive': relive},
   };
 }
@@ -94,6 +99,52 @@ void main() {
       );
     });
 
+    test('reports an ended program from program.status (#1069)', () {
+      final WatchPageWebSocketUrlResult resolved = parseWatchPageWebSocketUrl(
+        _watchPage(
+          _props(
+            webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+            programStatus: 'ENDED',
+          ),
+        ),
+      );
+      final WatchPageWebSocketUrlResult notWatchable =
+          parseWatchPageWebSocketUrl(
+            _watchPage(_props(webSocketUrl: '', programStatus: 'ENDED')),
+          );
+
+      expect(resolved.status, WatchPageWebSocketUrlStatus.resolved);
+      expect(resolved.programEnded, isTrue);
+      expect(notWatchable.status, WatchPageWebSocketUrlStatus.notWatchable);
+      expect(notWatchable.programEnded, isTrue);
+    });
+
+    test('does not report an ended program for any other program.status '
+        '(#1069)', () {
+      for (final Object? status in <Object?>[
+        'ON_AIR',
+        'RELEASED',
+        'ended',
+        '',
+        null,
+        42,
+        _absent,
+      ]) {
+        expect(
+          parseWatchPageWebSocketUrl(
+            _watchPage(
+              _props(
+                webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+                programStatus: status,
+              ),
+            ),
+          ).programEnded,
+          isFalse,
+          reason: 'program.status: $status',
+        );
+      }
+    });
+
     final Map<String, String> unavailablePages = <String, String>{
       'no embedded-data tag': '<html><body>no data</body></html>',
       'empty data-props': '<script id="embedded-data" data-props=""></script>',
@@ -149,8 +200,15 @@ void main() {
       await server.close(force: true);
     });
 
-    WatchPageWebSocketUrlResolver buildResolver() {
-      return WatchPageWebSocketUrlResolver(watchPageBaseUri: baseUri);
+    WatchPageWebSocketUrlResolver buildResolver({
+      Duration responseTimeout = const Duration(seconds: 8),
+      Duration? fetchTimeout,
+    }) {
+      return WatchPageWebSocketUrlResolver(
+        watchPageBaseUri: baseUri,
+        responseTimeout: responseTimeout,
+        fetchTimeout: fetchTimeout,
+      );
     }
 
     test('fetches the watch page with the session cookie and a desktop UA '
@@ -295,6 +353,22 @@ void main() {
       expect(result.status, WatchPageWebSocketUrlStatus.unavailable);
     });
 
+    test('reports notFound for a 404 response (#1069)', () async {
+      handler = (HttpRequest request) async {
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      };
+
+      final WatchPageWebSocketUrlResult result = await buildResolver().resolve(
+        lv: 'lv1',
+        userSession: 's',
+      );
+
+      expect(result.status, WatchPageWebSocketUrlStatus.notFound);
+      expect(result.url, isNull);
+      expect(result.programEnded, isFalse);
+    });
+
     test('reports unavailable for a non-200 response', () async {
       handler = (HttpRequest request) async {
         request.response.statusCode = HttpStatus.forbidden;
@@ -322,6 +396,59 @@ void main() {
 
       expect(result.status, WatchPageWebSocketUrlStatus.notWatchable);
     });
+
+    test('resolves within the fetch deadline when one is set', () async {
+      handler = (HttpRequest request) async {
+        request.response.write(
+          _watchPage(
+            _props(webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x'),
+          ),
+        );
+        await request.response.close();
+      };
+
+      final WatchPageWebSocketUrlResult result = await buildResolver(
+        fetchTimeout: const Duration(seconds: 5),
+      ).resolve(lv: 'lv1', userSession: 's');
+
+      expect(result.status, WatchPageWebSocketUrlStatus.resolved);
+    });
+
+    test('stops at the fetch deadline when the body stalls, before the '
+        'per-step limit (Issue #1029)', () async {
+      handler = (HttpRequest request) async {
+        request.response
+          ..bufferOutput = false
+          ..write('<html>');
+        await request.response.flush();
+        // Never close: the body read would wait for the per-step limit.
+      };
+
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final WatchPageWebSocketUrlResult result = await buildResolver(
+        responseTimeout: const Duration(seconds: 30),
+        fetchTimeout: const Duration(milliseconds: 300),
+      ).resolve(lv: 'lv1', userSession: 's');
+
+      expect(result.status, WatchPageWebSocketUrlStatus.unavailable);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('stops at the fetch deadline when the response headers never arrive '
+        '(Issue #1029)', () async {
+      // Never respond: the request waits for headers until the per-step
+      // limit.
+      handler = (HttpRequest request) {};
+
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final WatchPageWebSocketUrlResult result = await buildResolver(
+        responseTimeout: const Duration(seconds: 30),
+        fetchTimeout: const Duration(milliseconds: 300),
+      ).resolve(lv: 'lv1', userSession: 's');
+
+      expect(result.status, WatchPageWebSocketUrlStatus.unavailable);
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
+    }, timeout: const Timeout(Duration(seconds: 5)));
 
     test('reports unavailable instead of throwing when the connection '
         'fails', () async {

@@ -6,6 +6,15 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/models/follow_program.dart';
 import '../utils/begin_at_parser.dart';
+import 'watch_page_web_socket_url_resolver.dart';
+
+/// Reads the watch page of [lv]; matches
+/// [WatchPageWebSocketUrlResolver.resolve].
+typedef ProgramInfoWatchPageLookup =
+    Future<WatchPageWebSocketUrlResult> Function({
+      required String lv,
+      required String userSession,
+    });
 
 /// Resolves the NDGR view URI from the niconico programinfo API.
 ///
@@ -70,9 +79,28 @@ class ProgramInfoResolver {
   /// check [ProgramInfo.viewUri] before using it.
   /// Throws [ProgramInfoResolveException] on failure, including when a
   /// non-ended program has no usable view URI.
+  ///
+  /// When programinfo answers 404 and [watchPageLookup] is given, the watch
+  /// page is read instead (Issue #1069; seen on ended official programs).
+  /// If it says the program has ended, an ended [ProgramInfo] without a view
+  /// URI is returned, so the caller looks the view URI up as in Issue #654.
+  /// If the watch page is also 404, the exception has
+  /// [ProgramInfoResolveException.programNotFound] set. Without
+  /// [watchPageLookup], a 404 is a plain failure.
+  ///
+  /// When programinfo answers 401 and [watchPageLookup] is given, the watch
+  /// page is read too (Issue #1064). If it says the program has ended, the
+  /// exception has [ProgramInfoResolveException.loginRequiredForEndedProgram]
+  /// set: the comments of an ended program are fetched only after logging
+  /// in. Otherwise a 401 is a plain failure, as before.
+  ///
+  /// A program that the watch page showed as not ended is remembered, so
+  /// reconnects to it after another 401 skip the watch page; call
+  /// [forgetWatchPageChecks] when the user opens a program.
   Future<ProgramInfo> resolve({
     required String lv,
     String userSession = '',
+    ProgramInfoWatchPageLookup? watchPageLookup,
   }) async {
     final Uri uri = Uri.parse('$_live2BaseUrl/watch/$lv/programinfo');
     final HttpClientRequest request = await _activeHttpClient.getUrl(uri);
@@ -85,10 +113,27 @@ class ProgramInfoResolver {
     request.headers.set('User-Agent', _userAgent);
 
     final HttpClientResponse response = await request.close();
-    if (response.statusCode != 200) {
-      final String body = await _readLimitedBody(response);
+    final int statusCode = response.statusCode;
+    if (statusCode != 200) {
+      // The body is dropped unread: the message reaches the logs, and only
+      // the status is needed (Issue #1069).
+      await response.drain<void>();
+      if (statusCode == HttpStatus.notFound) {
+        final ProgramInfo? ended = await _resolveAfterNotFound(
+          lv,
+          userSession,
+          watchPageLookup,
+        );
+        if (ended != null) {
+          return ended;
+        }
+      }
+      if (statusCode == HttpStatus.unauthorized) {
+        await _throwIfEndedAfterUnauthorized(lv, userSession, watchPageLookup);
+      }
       throw ProgramInfoResolveException(
-        'Failed to fetch program info: HTTP ${response.statusCode}: $body',
+        'Failed to fetch program info: HTTP $statusCode',
+        statusCode: statusCode,
       );
     }
 
@@ -247,7 +292,8 @@ class ProgramInfoResolver {
 
     final Uri? parsed = Uri.tryParse(rawViewUri);
     if (parsed == null) {
-      return (uri: null, error: 'Invalid viewUri: $rawViewUri');
+      // The URL itself is left out: this message reaches the logs.
+      return (uri: null, error: 'Program info room has an invalid "viewUri"');
     }
     return (uri: parsed, error: null);
   }
@@ -366,34 +412,118 @@ class ProgramInfoResolver {
     return null;
   }
 
-  /// Reads at most [_maxErrorBodyBytes] bytes from the response to avoid
-  /// consuming excessive memory on large error responses.
-  static const int _maxErrorBodyBytes = 512;
-
-  Future<String> _readLimitedBody(HttpClientResponse response) async {
-    final List<int> bytes = <int>[];
-    bool truncated = false;
-    try {
-      await for (final List<int> chunk in response) {
-        bytes.addAll(chunk);
-        if (bytes.length >= _maxErrorBodyBytes) {
-          truncated = true;
-          break;
-        }
-      }
-    } finally {
-      // Drain any remaining bytes to release the underlying TCP connection
-      // back to the pool. Without this, a partial read leaves the socket
-      // open until the server or OS times it out.
-      if (truncated) {
-        await response.drain<void>();
-      }
-    }
-    final String result = utf8.decode(
-      truncated ? bytes.sublist(0, _maxErrorBodyBytes) : bytes,
-      allowMalformed: true,
+  /// Handles a programinfo 404 by reading the watch page (Issue #1069).
+  ///
+  /// - The page says the program has ended: returns an ended [ProgramInfo]
+  ///   without a view URI or other metadata.
+  /// - The page is 404 too: throws with
+  ///   [ProgramInfoResolveException.programNotFound] set.
+  /// - Anything else (no lookup, a live or unknown program, a page that
+  ///   could not be read): returns `null`, and the caller throws the plain
+  ///   404 failure as before.
+  Future<ProgramInfo?> _resolveAfterNotFound(
+    String lv,
+    String userSession,
+    ProgramInfoWatchPageLookup? lookup,
+  ) async {
+    final WatchPageWebSocketUrlResult? page = await _readWatchPage(
+      lv,
+      userSession,
+      lookup,
+      programInfoStatus: HttpStatus.notFound,
     );
-    return truncated ? '$result...' : result;
+    if (page == null) {
+      return null;
+    }
+    if (page.status == WatchPageWebSocketUrlStatus.notFound) {
+      throw ProgramInfoResolveException(
+        'Program not found: programinfo and watch page are HTTP 404',
+        statusCode: HttpStatus.notFound,
+        programNotFound: true,
+      );
+    }
+    if (!page.programEnded) {
+      return null;
+    }
+    log(
+      'Program info is HTTP 404, but the watch page says the program ended',
+      name: 'ProgramInfoResolver',
+    );
+    return const ProgramInfo(programStatus: ProgramStatus.ended);
+  }
+
+  /// Handles a programinfo 401 by reading the watch page (Issue #1064).
+  ///
+  /// Throws with [ProgramInfoResolveException.loginRequiredForEndedProgram]
+  /// set when the page says the program has ended. Returns normally for
+  /// anything else (no lookup, a live or unknown program, a page that could
+  /// not be read), and the caller throws the plain 401 failure as before.
+  Future<void> _throwIfEndedAfterUnauthorized(
+    String lv,
+    String userSession,
+    ProgramInfoWatchPageLookup? lookup,
+  ) async {
+    if (_lvNotEndedAfterUnauthorized == lv) {
+      return;
+    }
+    final WatchPageWebSocketUrlResult? page = await _readWatchPage(
+      lv,
+      userSession,
+      lookup,
+      programInfoStatus: HttpStatus.unauthorized,
+    );
+    if (page == null) {
+      return;
+    }
+    if (!page.programEnded) {
+      // A page that could not be read is tried again next time.
+      if (page.status != WatchPageWebSocketUrlStatus.unavailable) {
+        _lvNotEndedAfterUnauthorized = lv;
+      }
+      return;
+    }
+    throw ProgramInfoResolveException(
+      'Program info is HTTP 401 for an ended program: login is required',
+      statusCode: HttpStatus.unauthorized,
+      loginRequiredForEndedProgram: true,
+    );
+  }
+
+  /// Reads the watch page after programinfo answered [programInfoStatus].
+  /// Returns `null` without [lookup] or when the lookup throws.
+  Future<WatchPageWebSocketUrlResult?> _readWatchPage(
+    String lv,
+    String userSession,
+    ProgramInfoWatchPageLookup? lookup, {
+    required int programInfoStatus,
+  }) async {
+    if (lookup == null) {
+      return null;
+    }
+    try {
+      return await lookup(lv: lv, userSession: userSession);
+    } on Object catch (error) {
+      // The lookup is documented never to throw; only the type is logged.
+      log(
+        'Watch page lookup after programinfo $programInfoStatus failed: '
+        '${error.runtimeType}',
+        name: 'ProgramInfoResolver',
+      );
+      return null;
+    }
+  }
+
+  /// The program whose watch page, read after a programinfo 401, did not
+  /// say it has ended. While it stays set, another 401 for it skips the
+  /// watch page, so a logged-out user watching a live program does not
+  /// download the page on every reconnect (Issue #1064).
+  String? _lvNotEndedAfterUnauthorized;
+
+  /// Forgets which program the watch page showed as not ended. Call when
+  /// the user opens a program (also the same one again), because a program
+  /// can end in the meantime.
+  void forgetWatchPageChecks() {
+    _lvNotEndedAfterUnauthorized = null;
   }
 
   void dispose() {
@@ -475,12 +605,34 @@ class ProgramInfo {
 }
 
 class ProgramInfoResolveException implements Exception {
-  ProgramInfoResolveException(this.message, {this.title});
+  ProgramInfoResolveException(
+    this.message, {
+    this.title,
+    this.statusCode,
+    this.programNotFound = false,
+    this.loginRequiredForEndedProgram = false,
+  });
 
+  /// What went wrong. Never contains the response body or URLs, because
+  /// callers log it.
   final String message;
 
   /// The program title, if it was successfully extracted before the error.
   final String? title;
+
+  /// The programinfo HTTP status when it was not 200; `null` for other
+  /// failures.
+  final int? statusCode;
+
+  /// Whether no program has this ID: programinfo and the watch page both
+  /// answered 404 (Issue #1069).
+  final bool programNotFound;
+
+  /// Whether programinfo answered 401 (not logged in, or the session has
+  /// expired) for a program that the watch page says has ended
+  /// (Issue #1064). The comments of an ended program are fetched only
+  /// after logging in.
+  final bool loginRequiredForEndedProgram;
 
   @override
   String toString() => 'ProgramInfoResolveException: $message';

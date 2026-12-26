@@ -40,10 +40,10 @@ void main() {
       // android:stopWithTask="true" attribute on the service element in
       // AndroidManifest.xml (see android_manifest_foreground_service_test.dart).
       // The Dart-level option is intentionally left null because in
-      // flutter_foreground_task 9.x setting it true installs a
-      // TrackVisibilityUtils ActivityLifecycleCallback that stops the
-      // service on EVERY activity pause, breaking legitimate background
-      // comment streaming.
+      // flutter_foreground_task (verified in 9.2.2 and 11.0.3) setting it
+      // true installs a TrackVisibilityUtils ActivityLifecycleCallback that
+      // stops the service on EVERY activity pause, breaking legitimate
+      // background comment streaming.
       manager.init();
 
       expect(fakeOps.lastForegroundTaskOptions?.stopWithTask, isNull);
