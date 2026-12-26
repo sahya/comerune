@@ -38,7 +38,7 @@ import 'data/auth/user_session_store.dart';
 import 'data/comment/live_comment_repository.dart';
 import 'data/comment_log/broadcast_history_store.dart';
 import 'data/comment_log/comment_log_writer.dart';
-import 'data/connection/comment_post_time_budget.dart';
+import 'data/connection/comment_post_ws_connector.dart';
 import 'data/connection/program_info_resolver.dart';
 import 'data/connection/timeshift_view_uri_resolver.dart';
 import 'data/connection/watch_page_web_socket_url_resolver.dart';
@@ -461,10 +461,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
   // The comment-post path also bounds the whole watch-page fetch, so a
   // stalled page cannot keep a post "sending" (Issue #1029). The timeshift
   // path above keeps only the per-step limits.
-  final WatchPageWebSocketUrlResolver _commentPostWatchPageResolver =
-      WatchPageWebSocketUrlResolver(
-        fetchTimeout: CommentPostTimeBudget.watchPageFetch,
-      );
   late final TimeshiftFetchStarter _timeshiftFetchStarter;
   ForegroundServiceController? _foregroundServiceController;
 
@@ -586,7 +582,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
       lvProvider: () => _currentLv,
       userSessionProvider: () => widget.userSessionStore.load(),
       programInfoResolver: ProgramInfoResolver(),
-      watchPageWebSocketUrlResolver: _commentPostWatchPageResolver,
+      commentPostConnector: CommentPostWsConnector(
+        userSessionProvider: () => widget.userSessionStore.load(),
+      ),
       onProgramTitleResolved: (String title) {
         _programTitleNotifier.value = title;
       },
@@ -976,7 +974,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required String Function() lvProvider,
     required Future<String> Function() userSessionProvider,
     required ProgramInfoResolver programInfoResolver,
-    required WatchPageWebSocketUrlResolver watchPageWebSocketUrlResolver,
+    required CommentPostWsConnector commentPostConnector,
     void Function(String title)? onProgramTitleResolved,
     void Function(String userId)? onSupplierUserIdResolved,
     void Function(String? userId, String name)? onBroadcasterNameResolved,
@@ -986,7 +984,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
-       _watchPageWebSocketUrlResolver = watchPageWebSocketUrlResolver,
+       _commentPostConnector = commentPostConnector,
        _onProgramTitleResolved = onProgramTitleResolved,
        _onSupplierUserIdResolved = onSupplierUserIdResolved,
        _onBroadcasterNameResolved = onBroadcasterNameResolved,
@@ -997,7 +995,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final String Function() _lvProvider;
   final Future<String> Function() _userSessionProvider;
   final ProgramInfoResolver _programInfoResolver;
-  final WatchPageWebSocketUrlResolver _watchPageWebSocketUrlResolver;
+  final CommentPostWsConnector _commentPostConnector;
   final void Function(String title)? _onProgramTitleResolved;
   final void Function(String userId)? _onSupplierUserIdResolved;
   final void Function(String? userId, String name)? _onBroadcasterNameResolved;
@@ -1193,82 +1191,23 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required String text,
     required int vpos,
     required bool isAnonymous,
-  }) async {
-    final String lv = _lvProvider();
-    if (lv.isEmpty) {
-      return const reconnect.CommentPostResult(
-        success: false,
-        errorCode: reconnect.CommentPostErrorCode.networkError,
-        errorMessage: 'lv is empty',
-      );
-    }
-
-    session_impl.SessionWsClient? client = _activeClient;
-    if (client == null || client.isDisposed || !client.isConnected) {
-      try {
-        await _ensureCommentPostWs(lv);
-        client = _activeClient;
-      } on Object catch (error) {
-        appDebugLog(
-          '[SessionWsClientAdapter] postComment: WS connect failed: '
-          '${session_impl.SessionWsLogSanitizer.sanitizeText('$error')}',
-        );
-      }
-      if (client == null || client.isDisposed || !client.isConnected) {
-        return const reconnect.CommentPostResult(
-          success: false,
-          errorCode: reconnect.CommentPostErrorCode.networkError,
-          errorMessage: 'WebSocket not connected',
-        );
-      }
-    }
-    return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
+  }) {
+    return _commentPostConnector.post(
+      lv: _lvProvider(),
+      text: text,
+      vpos: vpos,
+      isAnonymous: isAnonymous,
+      current: _activeClient,
+      adoptClient: _adoptCommentPostClient,
+    );
   }
 
-  Future<void> _ensureCommentPostWs(String lv) async {
-    final session_impl.SessionWsClient? existing = _activeClient;
-    if (existing != null) {
-      // A half-open socket can make close() slow; never let it stall the
-      // post (Issue #1029). A late close has no user-visible effect.
-      await existing.dispose().timeout(
-        CommentPostTimeBudget.disposePrevious,
-        onTimeout: () {},
-      );
-    }
+  /// Makes the comment-only client opened by [_commentPostConnector] the
+  /// active client, so [disconnect] disposes it, and logs its errors.
+  Future<void> _adoptCommentPostClient(
+    session_impl.SessionWsClient client,
+  ) async {
     await _activeSubscription?.cancel();
-
-    final String userSession = await _userSessionProvider();
-
-    Uri? resolvedWsUri;
-    if (userSession.isNotEmpty) {
-      resolvedWsUri = await _resolveWebSocketUrl(lv, userSession);
-
-      if (resolvedWsUri != null && _isAnonymousWsUri(resolvedWsUri)) {
-        appDebugLog(
-          '[SessionWsClientAdapter] _ensureCommentPostWs: '
-          'anonymous token despite user_session; falling back to cookie auth',
-        );
-        resolvedWsUri = null;
-      }
-    }
-
-    final Map<String, String>? connectHeaders = userSession.isNotEmpty
-        ? <String, String>{
-            'Cookie': 'user_session=$userSession',
-            'X-Niconico-Session': userSession,
-          }
-        : null;
-
-    final session_impl.SessionWsClient client = session_impl.SessionWsClient(
-      lv: lv,
-      webSocketUri: resolvedWsUri,
-      startWatchingMode: session_impl.SessionWsStartWatchingMode.commentOnly,
-      connectHeaders: connectHeaders,
-      // Comment-only: a post timeout means the socket is dead, so drop it
-      // and reconnect on the next post. The fallback (full-mode) client is
-      // shared with endpoint resolution and must not opt in (Issue #1029).
-      disconnectOnPostTimeout: true,
-    );
     _activeClient = client;
     _activeSubscription = client.events.listen((
       session_impl.SessionWsEvent event,
@@ -1288,24 +1227,6 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         );
       }
     });
-    await client.connect();
-  }
-
-  static bool _isAnonymousWsUri(Uri uri) {
-    final String? token = uri.queryParameters['audience_token'];
-    return token != null && token.contains('anonymous');
-  }
-
-  /// Reads the watch WebSocket URL (with `audience_token`) from the watch
-  /// page. Returns `null` on any failure, including when the user cannot
-  /// watch the program; the caller then falls back to cookie auth.
-  Future<Uri?> _resolveWebSocketUrl(String lv, String userSession) async {
-    final WatchPageWebSocketUrlResult result =
-        await _watchPageWebSocketUrlResolver.resolve(
-          lv: lv,
-          userSession: userSession,
-        );
-    return result.url;
   }
 
   Future<void> dispose() async {
