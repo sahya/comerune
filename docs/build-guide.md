@@ -6,6 +6,8 @@
   - 3.44 系と 3.50 系では、固定している依存関係と版が合わず `flutter pub get` が失敗する
   - CI が使う版は `.github/workflows/test.yml` の `flutter-version` を参照
 - Android SDK
+- JDK 17（CI と同じ版）
+- GitHub CLI（`gh`）と `unzip`。VOICEVOX のネイティブライブラリの取得に使う。`gh` は事前に `gh auth login` でログインしておく
 
 ## Application ID の設定
 
@@ -183,6 +185,9 @@ cd comerune
 # 依存パッケージの取得
 flutter pub get
 
+# VOICEVOX のネイティブライブラリを取得（取得済みならスキップ）
+make setup-libs
+
 # デバッグビルド（実機/エミュレータ接続時）
 flutter run
 
@@ -192,6 +197,9 @@ flutter build apk --debug
 # リリースAPKの生成
 flutter build apk --release
 ```
+
+VOICEVOX のネイティブライブラリがないと、ビルドは `unable to find library -lvoicevox_core` で失敗します。
+`make build` と `make build-release` は、この取得も自動で行います。
 
 ## Makefile
 
