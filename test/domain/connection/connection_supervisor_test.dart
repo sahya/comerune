@@ -948,7 +948,9 @@ void main() {
           h.ndgr.emitDisconnected();
           async.elapse(const Duration(seconds: 6 + 59));
           expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
+          final int disconnects = h.session.disconnectCalls;
           async.elapse(const Duration(seconds: 1));
+          expect(h.session.disconnectCalls, disconnects + 1);
           expect(h.supervisor.status, ConnectionStatus.reconnecting);
           expect(h.supervisor.lastError, ConnectionErrorCode.ndgrStreamFailed);
           hanging.complete(SessionEndpoints(ndgrViewApiUri: url));
@@ -958,6 +960,32 @@ void main() {
           expect(h.supervisor.reconnectCount, 5);
           expect(h.ndgr.connectedUris, isNot(contains(url)));
           expect(h.ndgr.connectedUris.last, newUrl);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a lookup that never answers leaves the next program alone', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+          for (int i = 0; i < 3; i += 1) {
+            h.dropAndReconnect(h.ndgr.emitDisconnected);
+          }
+          h.session.resolveOverride = (int call) => call == 2
+              ? Completer<SessionEndpoints>().future
+              : Future<SessionEndpoints>.value(_ndgrEndpoints);
+          h.ndgr.emitDisconnected();
+          async.elapse(const Duration(seconds: 10));
+          expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
+
+          h.supervisor.stopByUser();
+          h.supervisor.startConnection();
+          async.flushMicrotasks();
+          final int disconnects = h.session.disconnectCalls;
+          async.elapse(const Duration(minutes: 2));
+
+          expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(h.session.disconnectCalls, disconnects);
+          expect(h.supervisor.lastError, isNull);
           h.disposeAndExpectNoTimers();
         });
       });

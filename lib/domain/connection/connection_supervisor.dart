@@ -715,9 +715,18 @@ class ConnectionSupervisor extends ChangeNotifier {
       endpoints = await (afterNdgrFailures
           ? lookup.timeout(
               _ndgrUrlLookupTimeout,
-              onTimeout: () => throw const SessionWsConnectException(
-                SessionWsConnectFailureKind.endpointResolveTimeout,
-              ),
+              onTimeout: () {
+                // The session client may already serve the next program.
+                _throwIfSuperseded(generation);
+                // Or the lookup could still open the session WebSocket later,
+                // even after FAILED.
+                unawaited(
+                  _safeDisconnect(sessionWsClient.disconnect, 'session ws'),
+                );
+                throw const SessionWsConnectException(
+                  SessionWsConnectFailureKind.endpointResolveTimeout,
+                );
+              },
             )
           : lookup);
     } on SessionWsConnectException catch (error) {
