@@ -154,14 +154,19 @@ void main() {
     await tester.pumpAndSettle();
     final Finder notice = find.byKey(const Key('timeshift-unavailable-notice'));
     expect(notice, findsNothing);
+    // The list must not be rebuilt from scratch, or it loses its position.
+    final Finder list = find.byKey(const Key('comment-list'));
+    final Element listElement = tester.element(list);
 
     reason.value = TimeshiftUnavailableReason.notWatchable;
     await tester.pump();
     expect(notice, findsOneWidget);
+    expect(tester.element(list), same(listElement));
 
     reason.value = null;
     await tester.pump();
     expect(notice, findsNothing);
+    expect(tester.element(list), same(listElement));
   });
 
   testWidgets('connect button extracts lv from URL and navigates', (

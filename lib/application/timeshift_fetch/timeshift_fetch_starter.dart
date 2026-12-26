@@ -100,9 +100,10 @@ class TimeshiftFetchStarter {
   bool get acceptsMessages =>
       _fetchingLv != null && _fetchingLv == _currentLv();
 
-  /// Call when a connection is prepared for [lv]. Resets the fetch state
-  /// when [lv] differs from the previous program; a reconnect to the same
-  /// program keeps what was already fetched.
+  /// Call when a connection is prepared for [lv]. Clears [unavailableReason],
+  /// also on a reconnect to the same program. Resets the fetch state when [lv]
+  /// differs from the previous program; a reconnect to the same program keeps
+  /// what was already fetched.
   Future<void> onProgramChanged(String lv) async {
     _unavailableReason.value = null;
     if (_programLv == lv) {
