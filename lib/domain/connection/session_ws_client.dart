@@ -201,8 +201,9 @@ class SessionWsClient {
   /// keeping, so a single slow post must not tear it down (Issue #1029).
   final bool _disconnectOnPostTimeout;
 
-  /// Sent as `reconnect` in `startWatching`: true when this client replaces an
-  /// earlier connection to the same program (Issue #1033).
+  /// Whether this client replaces an earlier connection to the same program.
+  /// Only the comment-only mode tells the server so, see
+  /// [_startWatchingPayload] (Issue #1033).
   final bool _isReconnect;
   final Duration _endpointFallbackDelay;
   final Duration _endpointResolveTimeout;
@@ -777,20 +778,22 @@ class SessionWsClient {
   Map<String, Object> _startWatchingPayload(SessionWsStartWatchingMode mode) {
     switch (mode) {
       case SessionWsStartWatchingMode.full:
-        return <String, Object>{
+        return const <String, Object>{
           'type': 'startWatching',
           'data': <String, Object>{
-            'stream': const <String, Object>{
+            'stream': <String, Object>{
               'quality': 'abr',
               'protocol': 'hls',
               'latency': 'low',
               'chasePlay': false,
             },
-            'room': const <String, Object>{
+            'room': <String, Object>{
               'protocol': 'webSocket',
               'commentable': true,
             },
-            'reconnect': _isReconnect,
+            // Always false, even when reconnecting: the server answers true
+            // without `messageServer`, and this mode needs its endpoint.
+            'reconnect': false,
           },
         };
       case SessionWsStartWatchingMode.minimal:

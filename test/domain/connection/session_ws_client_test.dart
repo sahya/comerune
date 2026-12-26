@@ -463,12 +463,15 @@ void main() {
       await subscription.cancel();
     });
 
-    for (final SessionWsStartWatchingMode mode in <SessionWsStartWatchingMode>[
-      SessionWsStartWatchingMode.full,
-      SessionWsStartWatchingMode.commentOnly,
-    ]) {
-      test('tells the server whether it reconnects in ${mode.name} mode '
-          '(Issue #1033)', () async {
+    // The server answers `reconnect: true` without `messageServer`, so only the
+    // mode that does not need an endpoint may send it.
+    for (final (SessionWsStartWatchingMode mode, bool expected)
+        in <(SessionWsStartWatchingMode, bool)>[
+          (SessionWsStartWatchingMode.commentOnly, true),
+          (SessionWsStartWatchingMode.full, false),
+        ]) {
+      test('sends reconnect: $expected when reconnecting in ${mode.name} mode, '
+          'and false on the first connection (Issue #1033)', () async {
         Future<Object?> sentReconnectFlag({required bool isReconnect}) async {
           final FakeSessionWsChannel channel = FakeSessionWsChannel();
           final SessionWsClient client = SessionWsClient(
@@ -486,7 +489,7 @@ void main() {
         }
 
         expect(await sentReconnectFlag(isReconnect: false), isFalse);
-        expect(await sentReconnectFlag(isReconnect: true), isTrue);
+        expect(await sentReconnectFlag(isReconnect: true), expected);
       });
     }
 
