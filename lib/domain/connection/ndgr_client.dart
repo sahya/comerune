@@ -357,6 +357,10 @@ class NdgrClient {
 
   Stream<NdgrChunkedEntry> _streamChunkedEntries(Uri uri) async* {
     final HttpClientResponse response = await _fetch(uri, phase: 'head');
+    // Start watching here, not at the first frame: `connected` already tells
+    // the supervisor the stream is up, so a body that never arrives must
+    // still be reported as a stall (Issue #1031).
+    _markReceivedAndEnsureTimer(_now());
     _emitConnectedIfNeeded();
     final NdgrLengthDelimitedDecoder decoder = NdgrLengthDelimitedDecoder();
 
