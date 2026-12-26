@@ -834,6 +834,33 @@ void main() {
         of: find.byKey(const Key('timeshift-unavailable-notice')),
         matching: find.byType(SingleChildScrollView),
       );
+      // A line cut in half must not run into the first row of the list, and
+      // the user must see that there is more to read.
+      expect(
+        tester
+            .widget<Scrollbar>(
+              find.ancestor(of: scrollable, matching: find.byType(Scrollbar)),
+            )
+            .thumbVisibility,
+        isTrue,
+      );
+      final BoxDecoration decoration =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(
+                          of: scrollable,
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(
+        decoration.color,
+        isNot(Theme.of(tester.element(scrollable)).scaffoldBackgroundColor),
+      );
+      expect(decoration.border, isNotNull);
       final double noticeTop = tester
           .getRect(find.byKey(const Key('timeshift-unavailable-notice')))
           .top;

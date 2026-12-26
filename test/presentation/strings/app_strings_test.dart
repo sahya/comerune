@@ -135,7 +135,7 @@ void main() {
       expect(AppStrings.timeshift.unavailableNotLoggedInTitle, 'ログインが必要です');
       expect(
         AppStrings.timeshift.unavailableNotLoggedInBody,
-        'タイムシフトのコメントを見るには、ニコニコにログインしてから'
+        'タイムシフトのコメントを見るには、設定からニコニコにログインして、'
         '番組を開き直してください。',
       );
       expect(

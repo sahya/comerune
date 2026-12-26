@@ -536,7 +536,7 @@ final class TimeshiftStrings {
   /// ログインしていないとき。
   String get unavailableNotLoggedInTitle => 'ログインが必要です';
   String get unavailableNotLoggedInBody =>
-      'タイムシフトのコメントを見るには、ニコニコにログインしてから'
+      'タイムシフトのコメントを見るには、設定からニコニコにログインして、'
       '番組を開き直してください。';
 
   /// 視聴権がないとき。

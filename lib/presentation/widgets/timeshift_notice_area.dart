@@ -40,10 +40,7 @@ class TimeshiftNoticeArea extends StatelessWidget {
                   constraints: BoxConstraints(
                     maxHeight: constraints.maxHeight * _maxHeightRatio,
                   ),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    child: _buildNotice(context, reason),
-                  ),
+                  child: _Notice(reason: reason),
                 ),
               Expanded(child: child),
             ],
@@ -52,9 +49,29 @@ class TimeshiftNoticeArea extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildNotice(BuildContext context, TimeshiftUnavailableReason reason) {
-    final (String title, String body) = switch (reason) {
+class _Notice extends StatefulWidget {
+  const _Notice({required this.reason});
+
+  final TimeshiftUnavailableReason reason;
+
+  @override
+  State<_Notice> createState() => _NoticeState();
+}
+
+class _NoticeState extends State<_Notice> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (String title, String body) = switch (widget.reason) {
       TimeshiftUnavailableReason.notLoggedIn => (
         AppStrings.timeshift.unavailableNotLoggedInTitle,
         AppStrings.timeshift.unavailableNotLoggedInBody,
@@ -69,6 +86,28 @@ class TimeshiftNoticeArea extends StatelessWidget {
       ),
     };
     final ThemeData theme = Theme.of(context);
+    // The background and the line keep a half-visible last line apart from the
+    // first row of the list. The scrollbar shows only when there is more to
+    // read.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        border: Border(
+          bottom: BorderSide(color: theme.dividerColor, width: 0.5),
+        ),
+      ),
+      child: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: _scrollController,
+          child: _buildText(theme, title, body),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildText(ThemeData theme, String title, String body) {
     // One live region with the whole text, so a screen reader reads the
     // reason and the next step out when the notice appears.
     return Semantics(
@@ -78,7 +117,7 @@ class TimeshiftNoticeArea extends StatelessWidget {
       label: '$title\n$body',
       excludeSemantics: true,
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
