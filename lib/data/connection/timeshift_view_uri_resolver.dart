@@ -64,8 +64,11 @@ class TimeshiftViewUriResolver {
     Duration endpointTimeout = const Duration(seconds: 15),
   }) : _watchPageResolver =
            watchPageResolver ?? WatchPageWebSocketUrlResolver(),
+       // The real WebSocket keeps this lookup's own limit instead of the
+       // comment-post connect timeout.
        _channelFactory =
-           channelFactory ?? SessionWsClient.defaultChannelFactory,
+           channelFactory ??
+           SessionWsClient.channelFactoryWithConnectTimeout(endpointTimeout),
        _endpointTimeout = endpointTimeout;
 
   final WatchPageWebSocketUrlResolver _watchPageResolver;
