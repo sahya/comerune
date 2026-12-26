@@ -1832,6 +1832,14 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  /// Whether a SnackBar with an action stays until the user dismisses it.
+  ///
+  /// Without an explicit `persist`, Flutter never times out a SnackBar that has
+  /// an action: it stays on the next screens and holds back every later one.
+  /// Only screen reader users keep it, because they need time to reach the
+  /// action.
+  bool get _keepsActionSnackBar => MediaQuery.accessibleNavigationOf(context);
+
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
   /// UX-1). Posted in a post-frame callback so callers from inside a
@@ -1859,6 +1867,7 @@ class _CommentScreenState extends State<CommentScreen>
           key: const Key('speech-error-snackbar'),
           content: const Text('読み上げエンジンでエラーが発生しました'),
           duration: const Duration(seconds: 6),
+          persist: _keepsActionSnackBar,
           action: settingsStore == null
               // When no SettingsStore is wired (rare, e.g. in tests
               // without persistence), drop the action button — there is
@@ -5572,6 +5581,7 @@ class _CommentScreenState extends State<CommentScreen>
           key: const Key('broadcast-ended-stats-snackbar'),
           content: const Text('放送が終了しました'),
           duration: const Duration(seconds: 6),
+          persist: _keepsActionSnackBar,
           action: SnackBarAction(label: '統計を見る', onPressed: _reopenStatsPanel),
         ),
       );
@@ -5763,6 +5773,7 @@ class _CommentScreenState extends State<CommentScreen>
           key: const Key('timeshift-comments-shown-snackbar'),
           content: Text(AppStrings.timeshift.commentsShownSnackbar),
           duration: const Duration(seconds: 6),
+          persist: _keepsActionSnackBar,
           action: SnackBarAction(
             label: AppStrings.timeshift.commentsShownStatsAction,
             onPressed: _openTimeshiftStatsPanel,

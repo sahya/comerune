@@ -4490,6 +4490,18 @@ void main() {
       expect(find.text('設定を開く'), findsOneWidget);
     });
 
+    testWidgets('the error SnackBar goes away by itself', (
+      WidgetTester tester,
+    ) async {
+      await pumpReady(tester);
+      await pumpEvent(tester, engineState('ERROR'));
+      expect(countErrorSnackBars(tester), 1);
+
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(countErrorSnackBars(tester), 0);
+    });
+
     testWidgets(
       'subsequent ERROR while still in ERROR does NOT re-fire (idempotent)',
       (WidgetTester tester) async {

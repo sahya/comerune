@@ -5053,6 +5053,68 @@ void main() {
       expect(find.widgetWithText(SnackBarAction, '統計を見る'), findsOneWidget);
     });
 
+    testWidgets('end-of-broadcast SnackBar goes away by itself and lets the '
+        'next one show', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+        ),
+      );
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(
+        tester.element(find.byType(CommentScreen)),
+      ).showSnackBar(const SnackBar(content: Text('next')));
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(
+        find.byKey(const Key('broadcast-ended-stats-snackbar')),
+        findsOneWidget,
+      );
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('broadcast-ended-stats-snackbar')),
+        findsNothing,
+      );
+      expect(find.text('next'), findsOneWidget);
+    });
+
+    testWidgets('end-of-broadcast SnackBar stays for screen reader users', (
+      WidgetTester tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+        ),
+      );
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('broadcast-ended-stats-snackbar')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('SnackBar "統計を見る" action re-expands a minimized stats panel', (
       WidgetTester tester,
     ) async {
@@ -5209,11 +5271,10 @@ void main() {
           controller,
           result: TimeshiftFetchStatus.completed,
         );
-        // A SnackBar with an action stays until dismissed; a queued second
-        // one would appear once the first has animated out.
-        ScaffoldMessenger.of(
-          tester.element(find.byType(CommentScreen)),
-        ).hideCurrentSnackBar();
+        // The SnackBar times out by itself; a queued second one would appear
+        // once the first has animated out.
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('timeshift-comments-shown-snackbar')),
