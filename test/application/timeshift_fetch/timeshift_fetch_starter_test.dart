@@ -72,6 +72,28 @@ void main() {
       expect(h.fetched, <Uri>[Uri.parse('https://example.com/lv1')]);
     });
 
+    test('starts the fetch for an ended program known only from its watch '
+        'page, and reports why when it cannot be watched (#1069)', () async {
+      // A programinfo 404 whose watch page says the program ended reaches
+      // the starter as a detection without a view URI and without any
+      // other program info.
+      final _Harness watchable = _Harness();
+      await watchable.starter.onTimeshiftDetected(null);
+
+      final _Harness notWatchable = _Harness()
+        ..lookUp = (String lv) async => const TimeshiftViewUriResult.failed(
+          TimeshiftViewUriFailure.notWatchable,
+        );
+      await notWatchable.starter.onTimeshiftDetected(null);
+
+      expect(watchable.fetched, <Uri>[Uri.parse('https://example.com/lv1')]);
+      expect(watchable.unavailableDialogs, isEmpty);
+      expect(notWatchable.fetched, isEmpty);
+      expect(notWatchable.unavailableDialogs, <TimeshiftViewUriFailure?>[
+        TimeshiftViewUriFailure.notWatchable,
+      ]);
+    });
+
     test('reports the failure once through onUnavailable and does not '
         'fetch', () async {
       final _Harness h = _Harness()

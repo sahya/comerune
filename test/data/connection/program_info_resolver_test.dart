@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comerune/data/connection/program_info_resolver.dart';
+import 'package:comerune/data/connection/watch_page_web_socket_url_resolver.dart';
 import 'package:comerune/domain/models/follow_program.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1268,6 +1269,219 @@ void main() {
       resolver.dispose();
     });
 
+    group('programinfo 404 and the watch page (#1069)', () {
+      final Uri wsUrl = Uri.parse('wss://a.live2.nicovideo.jp/wsapi/v2/x');
+
+      _ResolverWithLookups build({
+        required int status,
+        String body = '',
+        Future<WatchPageWebSocketUrlResult> Function()? page,
+        bool withLookup = true,
+      }) {
+        final _FakeHttpClient httpClient = _FakeHttpClient()
+          ..responseStatusCode = status
+          ..responseBody = body;
+        final List<String> lookups = <String>[];
+        final ProgramInfoWatchPageLookup? lookup = withLookup
+            ? ({required String lv, required String userSession}) {
+                lookups.add('$lv/$userSession');
+                return page?.call() ??
+                    Future<WatchPageWebSocketUrlResult>.value(
+                      const WatchPageWebSocketUrlResult.unavailable(),
+                    );
+              }
+            : null;
+        final ProgramInfoResolver resolver = ProgramInfoResolver(
+          httpClient: httpClient,
+        );
+        return (
+          resolver: resolver,
+          resolve: () => resolver.resolve(
+            lv: 'lv123',
+            userSession: 'session',
+            watchPageLookup: lookup,
+          ),
+          lookups: lookups,
+        );
+      }
+
+      Matcher failure({required int? statusCode, bool notFound = false}) {
+        return throwsA(
+          isA<ProgramInfoResolveException>()
+              .having(
+                (ProgramInfoResolveException e) => e.statusCode,
+                'statusCode',
+                statusCode,
+              )
+              .having(
+                (ProgramInfoResolveException e) => e.programNotFound,
+                'programNotFound',
+                notFound,
+              ),
+        );
+      }
+
+      test('returns an ended program without a view URI when the watch page '
+          'says it ended', () async {
+        final _ResolverWithLookups built = build(
+          status: 404,
+          page: () async =>
+              WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: true),
+        );
+
+        final ProgramInfo info = await built.resolve();
+
+        expect(info.isTimeshift, isTrue);
+        expect(info.viewUri, isNull);
+        expect(info.title, isNull);
+        expect(built.lookups, <String>['lv123/session']);
+        built.resolver.dispose();
+      });
+
+      test('returns an ended program when the watch page says it ended but '
+          'the user cannot watch it, so the timeshift notice can say '
+          'why', () async {
+        final _ResolverWithLookups built = build(
+          status: 404,
+          page: () async => const WatchPageWebSocketUrlResult.notWatchable(
+            programEnded: true,
+          ),
+        );
+
+        final ProgramInfo info = await built.resolve();
+
+        expect(info.isTimeshift, isTrue);
+        built.resolver.dispose();
+      });
+
+      test(
+        'reports a missing program when the watch page is 404 too',
+        () async {
+          final _ResolverWithLookups built = build(
+            status: 404,
+            page: () async => const WatchPageWebSocketUrlResult.notFound(),
+          );
+
+          await expectLater(
+            built.resolve(),
+            failure(statusCode: 404, notFound: true),
+          );
+          built.resolver.dispose();
+        },
+      );
+
+      final Map<String, Future<WatchPageWebSocketUrlResult> Function()>
+      keepsPlain404 = <String, Future<WatchPageWebSocketUrlResult> Function()>{
+        'the watch page does not say it ended': () async =>
+            WatchPageWebSocketUrlResult.resolved(wsUrl),
+        'the watch page could not be read': () async =>
+            const WatchPageWebSocketUrlResult.unavailable(),
+        'the lookup throws': () async => throw StateError('lookup failed'),
+      };
+      for (final MapEntry<
+            String,
+            Future<WatchPageWebSocketUrlResult> Function()
+          >
+          entry
+          in keepsPlain404.entries) {
+        test('keeps the plain 404 failure when ${entry.key}', () async {
+          final _ResolverWithLookups built = build(
+            status: 404,
+            page: entry.value,
+          );
+
+          await expectLater(built.resolve(), failure(statusCode: 404));
+          expect(built.lookups, hasLength(1));
+          built.resolver.dispose();
+        });
+      }
+
+      test('keeps the plain 404 failure without a watch page lookup', () async {
+        final _ResolverWithLookups built = build(
+          status: 404,
+          withLookup: false,
+        );
+
+        await expectLater(built.resolve(), failure(statusCode: 404));
+        built.resolver.dispose();
+      });
+
+      for (final int status in <int>[401, 403, 500]) {
+        test('does not read the watch page for HTTP $status, and leaves the '
+            'response body out of the message', () async {
+          final _ResolverWithLookups built = build(
+            status: status,
+            body: 'secret-body',
+          );
+
+          await expectLater(
+            built.resolve(),
+            throwsA(
+              isA<ProgramInfoResolveException>()
+                  .having(
+                    (ProgramInfoResolveException e) => e.statusCode,
+                    'statusCode',
+                    status,
+                  )
+                  .having(
+                    (ProgramInfoResolveException e) => e.toString(),
+                    'toString',
+                    isNot(contains('secret-body')),
+                  ),
+            ),
+          );
+          expect(built.lookups, isEmpty);
+          built.resolver.dispose();
+        });
+      }
+
+      test('does not read the watch page for HTTP 200', () async {
+        final _ResolverWithLookups built = build(
+          status: 200,
+          body: jsonEncode(<String, Object?>{
+            'data': <String, Object?>{
+              'status': 'onAir',
+              'rooms': <Object?>[
+                <String, Object?>{'viewUri': 'https://example.com/view'},
+              ],
+            },
+          }),
+        );
+
+        final ProgramInfo info = await built.resolve();
+
+        expect(info.isTimeshift, isFalse);
+        expect(built.lookups, isEmpty);
+        built.resolver.dispose();
+      });
+
+      test('does not read the watch page when the request fails', () async {
+        final _FakeHttpClient httpClient = _FakeHttpClient()
+          ..getUrlError = const SocketException('offline');
+        int lookups = 0;
+        final ProgramInfoResolver resolver = ProgramInfoResolver(
+          httpClient: httpClient,
+        );
+
+        await expectLater(
+          resolver.resolve(
+            lv: 'lv123',
+            userSession: 'session',
+            watchPageLookup:
+                ({required String lv, required String userSession}) {
+                  lookups += 1;
+                  return Future<WatchPageWebSocketUrlResult>.value(
+                    const WatchPageWebSocketUrlResult.notFound(),
+                  );
+                },
+          ),
+          throwsA(isA<SocketException>()),
+        );
+        expect(lookups, 0);
+        resolver.dispose();
+      });
+    });
+
     test('throws when response has no rooms', () async {
       final _FakeHttpClient httpClient = _FakeHttpClient();
       httpClient.responseBody = jsonEncode(<String, Object?>{
@@ -1348,6 +1562,13 @@ void main() {
   });
 }
 
+/// A resolver with a recording watch page lookup (#1069).
+typedef _ResolverWithLookups = ({
+  ProgramInfoResolver resolver,
+  Future<ProgramInfo> Function() resolve,
+  List<String> lookups,
+});
+
 class _CapturedRequest {
   _CapturedRequest({required this.uri, required this.headers});
 
@@ -1358,10 +1579,15 @@ class _CapturedRequest {
 class _FakeHttpClient implements HttpClient {
   String responseBody = '';
   int responseStatusCode = 200;
+  Object? getUrlError;
   final List<_CapturedRequest> requests = <_CapturedRequest>[];
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
+    final Object? error = getUrlError;
+    if (error != null) {
+      throw error;
+    }
     return _FakeHttpClientRequest(uri: url, client: this);
   }
 
