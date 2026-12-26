@@ -10,6 +10,8 @@ The `app_logging.dart` module provides two functions:
 - `appDebugLogLazy(String Function() messageBuilder)` -- defers string
   construction; the lambda is only called when `kAppDebugLogEnabled` is true.
 
+Keywords used for on-device investigation are listed in [docs/logcat-guide.md](../docs/logcat-guide.md); update that file when you change a listed message.
+
 ## Rules
 
 ### 1. Use `appDebugLogLazy` for interpolated messages
