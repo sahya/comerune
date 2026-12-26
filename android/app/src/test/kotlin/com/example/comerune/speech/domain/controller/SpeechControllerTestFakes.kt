@@ -251,7 +251,17 @@ open class FakeTtsSpeaker : TtsSpeaker {
     var suspendOnSpeak: Boolean = false
     private val speakResumed = CompletableDeferred<Result<Unit>>()
 
-    override suspend fun initialize(): Result<Unit> = Result.success(Unit)
+    val initializeCalls = AtomicInteger(0)
+
+    /** Runs inside [initialize], e.g. to flip [readyOverride] (issue #983). */
+    var onInitialize: suspend () -> Unit = {}
+    var initializeResult: Result<Unit> = Result.success(Unit)
+
+    override suspend fun initialize(): Result<Unit> {
+        initializeCalls.incrementAndGet()
+        onInitialize()
+        return initializeResult
+    }
 
     override suspend fun speak(text: String, utteranceId: String): Result<Unit> {
         speakCalls.incrementAndGet()

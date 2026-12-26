@@ -147,16 +147,17 @@ void main() {
         '視聴期限が切れている、プレミアム会員限定またはチケットが必要、'
         'などの理由が考えられます。\n'
         'まだ予約や視聴開始をしていない場合は、ブラウザなどで行ってから'
-        '再接続してください。',
+        '番組を開き直してください。',
       );
       expect(
         AppStrings.timeshift.unavailableFailedBody,
         'タイムシフトのコメントの取得を開始できませんでした。\n'
-        '通信状況を確認してから、再接続してください。',
+        '通信状況を確認してから、番組を開き直してください。',
       );
       expect(AppStrings.timeshift.unavailableDialogConfirm, 'OK');
-      // 「再試行」ボタンを連想させる語は使わない（Issue #639）。次の操作は
-      // 画面の用語（再接続）で案内する（通信の失敗、予約・視聴開始がまだの
+      // 「再試行」ボタンを連想させる語は使わない（Issue #639）。このダイアログ
+      // が出る終了番組では再接続ボタンも出さない（Issue #646）ため、次の操作は
+      // 「番組を開き直す」で案内する（通信の失敗、予約・視聴開始がまだの
       // 場合）。
       for (final String body in <String>[
         AppStrings.timeshift.unavailableNotLoggedInBody,
@@ -164,6 +165,7 @@ void main() {
         AppStrings.timeshift.unavailableFailedBody,
       ]) {
         expect(body, isNot(contains('再試行')));
+        expect(body, isNot(contains('再接続')));
       }
     });
   });
