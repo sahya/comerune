@@ -38,7 +38,15 @@ abstract class SessionWsClient {
   Future<void> disconnect();
 }
 
-enum NdgrEventType { disconnected, stalled, broadcastEnded }
+enum NdgrEventType {
+  disconnected,
+  stalled,
+  broadcastEnded,
+
+  /// A message arrived from the live part of the stream. Past comments
+  /// fetched at the start of a connection do not count.
+  liveMessageReceived,
+}
 
 class NdgrResumeCursor {
   const NdgrResumeCursor({this.at, this.next});
@@ -62,7 +70,7 @@ abstract class NdgrClient {
   Future<void> disconnect();
 }
 
-enum LegacyCommentEventType { disconnected }
+enum LegacyCommentEventType { disconnected, liveMessageReceived }
 
 class LegacyCommentEvent {
   const LegacyCommentEvent(this.type);

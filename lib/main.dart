@@ -1695,6 +1695,13 @@ class _NdgrClientAdapter implements reconnect.NdgrClient {
           return;
         }
         _messagesController.add(message);
+        if (!event.isHistory && !_eventsController.isClosed) {
+          _eventsController.add(
+            const reconnect.NdgrEvent(
+              reconnect.NdgrEventType.liveMessageReceived,
+            ),
+          );
+        }
         break;
       case ndgr_impl.NdgrClientEventType.stalled:
         _completeStartupIfPending();
@@ -1775,6 +1782,14 @@ class _LegacyCommentClientAdapter implements reconnect.LegacyCommentClient {
         return;
       }
       _messagesController.add(message);
+      if (_isDisconnecting || _eventsController.isClosed) {
+        return;
+      }
+      _eventsController.add(
+        const reconnect.LegacyCommentEvent(
+          reconnect.LegacyCommentEventType.liveMessageReceived,
+        ),
+      );
     });
 
     _errorSubscription = _client.errors.listen((_) {
