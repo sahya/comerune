@@ -8,10 +8,12 @@ import 'package:comerune/domain/connection/legacy_comment_client.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/normalization/message_normalizer.dart';
 
+import '../../helpers/fake_legacy_web_socket.dart';
+
 void main() {
   group('LegacyCommentClient', () {
     test('connects and emits normalized legacy chat message', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
 
       String? connectedUrl;
       final LegacyCommentClient client = LegacyCommentClient(
@@ -40,7 +42,7 @@ void main() {
     });
 
     test('decodes List<int> websocket payload', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
 
       final LegacyCommentClient client = LegacyCommentClient(
         messageNormalizer: MessageNormalizer(
@@ -63,7 +65,7 @@ void main() {
     });
 
     test('skips invalid JSON payload without emitting message', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
       final LegacyCommentClient client = LegacyCommentClient(
         messageNormalizer: MessageNormalizer(
           idGenerator: _sequentialIdGenerator(),
@@ -86,7 +88,7 @@ void main() {
     });
 
     test('emits unsupported-format message when chat key is missing', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
       final LegacyCommentClient client = LegacyCommentClient(
         messageNormalizer: MessageNormalizer(
           idGenerator: _sequentialIdGenerator(),
@@ -107,7 +109,7 @@ void main() {
     });
 
     test('notifies disconnected error when websocket stream ends', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
       final LegacyCommentClient client = LegacyCommentClient(
         webSocketConnector: (_) async => fakeSocket,
       );
@@ -123,7 +125,7 @@ void main() {
     });
 
     test('notifies streamError when websocket stream emits an error', () async {
-      final _FakeLegacyWebSocket fakeSocket = _FakeLegacyWebSocket();
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
       final LegacyCommentClient client = LegacyCommentClient(
         webSocketConnector: (_) async => fakeSocket,
       );
@@ -147,7 +149,10 @@ void main() {
         );
 
         final Future<LegacyCommentClientError> firstError = client.errors.first;
-        await client.connect('wss://legacy.example/ws');
+        await expectLater(
+          client.connect('wss://legacy.example/ws'),
+          throwsA(isA<StateError>()),
+        );
 
         final LegacyCommentClientError error = await firstError;
         expect(error.code, LegacyCommentClientErrorCode.connectionFailed);
@@ -156,6 +161,60 @@ void main() {
         await client.dispose();
       },
     );
+
+    // Issue #1032: the supervisor counts a failed attempt only when connect
+    // throws, so every failure has to throw and the client must stay usable.
+    test('connect throws on every failed attempt and can succeed later, '
+        'reporting each failure once', () async {
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
+      int attempts = 0;
+      final LegacyCommentClient client = LegacyCommentClient(
+        messageNormalizer: MessageNormalizer(
+          idGenerator: _sequentialIdGenerator(),
+        ),
+        webSocketConnector: (_) async {
+          attempts += 1;
+          if (attempts <= 3) {
+            throw StateError('connect failed $attempts');
+          }
+          return fakeSocket;
+        },
+      );
+      final List<LegacyCommentClientErrorCode> errorCodes =
+          <LegacyCommentClientErrorCode>[];
+      final StreamSubscription<LegacyCommentClientError> subscription = client
+          .errors
+          .listen((LegacyCommentClientError error) {
+            errorCodes.add(error.code);
+          });
+
+      for (int attempt = 1; attempt <= 3; attempt += 1) {
+        await expectLater(
+          client.connect('wss://legacy.example/ws'),
+          throwsA(
+            isA<StateError>().having(
+              (StateError error) => error.message,
+              'message',
+              'connect failed $attempt',
+            ),
+          ),
+        );
+      }
+
+      final Future<AppMessage> firstMessage = client.messages.first;
+      await client.connect('wss://legacy.example/ws');
+      fakeSocket.add(_legacyFixture('chat_message.json'));
+
+      expect((await firstMessage).content, 'hello');
+      expect(errorCodes, <LegacyCommentClientErrorCode>[
+        LegacyCommentClientErrorCode.connectionFailed,
+        LegacyCommentClientErrorCode.connectionFailed,
+        LegacyCommentClientErrorCode.connectionFailed,
+      ]);
+
+      await subscription.cancel();
+      await client.dispose();
+    });
   });
 }
 
@@ -177,39 +236,4 @@ String _legacyFixture(String name) {
     'test/fixtures/legacy/$name',
   );
   return File.fromUri(fixtureUri).readAsStringSync();
-}
-
-class _FakeLegacyWebSocket implements LegacyWebSocket {
-  final StreamController<Object?> _controller =
-      StreamController<Object?>.broadcast();
-
-  bool _closed = false;
-
-  @override
-  Stream<Object?> get stream => _controller.stream;
-
-  void add(Object? event) {
-    if (!_closed) {
-      _controller.add(event);
-    }
-  }
-
-  void addError(Object error) {
-    if (!_closed) {
-      _controller.addError(error);
-    }
-  }
-
-  Future<void> finish() async {
-    if (_closed) {
-      return;
-    }
-    _closed = true;
-    await _controller.close();
-  }
-
-  @override
-  Future<void> close([int? code, String? reason]) async {
-    await finish();
-  }
 }
