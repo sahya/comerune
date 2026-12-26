@@ -630,6 +630,21 @@ class _ComeruneAppState extends State<ComeruneApp> {
           _showProgramNotFoundDialogIfNeeded();
         }
       },
+      // Issue #1064: 未ログイン（またはセッション切れ）で終了番組を開くと、
+      // 番組情報が 401 になり、タイムシフトの取得を始められない。視聴ページで
+      // 終了番組と分かったときは、ログインが必要だと案内する。
+      onLoginRequiredForEndedProgram: () {
+        if (!mounted) {
+          return;
+        }
+        if (kTimeshiftFetchEnabled) {
+          _showTimeshiftUnavailableDialogIfNeeded(
+            TimeshiftViewUriFailure.notLoggedIn,
+          );
+        } else {
+          _showTimeshiftUnsupportedDialogIfNeeded();
+        }
+      },
     );
     _ndgrClient = _NdgrClientAdapter(
       client: ndgr_impl.NdgrClient(),
@@ -1025,6 +1040,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     void Function(Uri? viewApiUri)? onTimeshiftDetected,
     ProgramInfoWatchPageLookup? programInfoWatchPageLookup,
     void Function()? onProgramNotFound,
+    void Function()? onLoginRequiredForEndedProgram,
   }) : _lvProvider = lvProvider,
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
@@ -1036,7 +1052,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
        _onVposBaseAtResolved = onVposBaseAtResolved,
        _onTimeshiftDetected = onTimeshiftDetected,
        _programInfoWatchPageLookup = programInfoWatchPageLookup,
-       _onProgramNotFound = onProgramNotFound;
+       _onProgramNotFound = onProgramNotFound,
+       _onLoginRequiredForEndedProgram = onLoginRequiredForEndedProgram;
 
   final String Function() _lvProvider;
   final Future<String> Function() _userSessionProvider;
@@ -1052,6 +1069,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   /// Reads the watch page when programinfo answers 404 (Issue #1069).
   final ProgramInfoWatchPageLookup? _programInfoWatchPageLookup;
   final void Function()? _onProgramNotFound;
+
+  /// Called when programinfo answers 401 for an ended program (Issue #1064).
+  final void Function()? _onLoginRequiredForEndedProgram;
   final StreamController<reconnect.SessionWsEvent> _eventsController =
       StreamController<reconnect.SessionWsEvent>.broadcast();
 
@@ -1171,6 +1191,21 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       // `lv`, so skip it when the user has opened another program meanwhile.
       if (error.programNotFound && _lvProvider() == lv) {
         _onProgramNotFound?.call();
+      }
+      // Issue #1064: the program has ended and its comments need a login.
+      // Ask the user to log in, and end the connection as for any ended
+      // program instead of trying the live WebSocket.
+      if (error.loginRequiredForEndedProgram) {
+        if (_lvProvider() == lv) {
+          _onLoginRequiredForEndedProgram?.call();
+        }
+        appDebugLog(
+          '[SessionWsClientAdapter] programinfo needs a login for an ended '
+          'program',
+        );
+        throw const reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.broadcastEnded,
+        );
       }
       appDebugLog(
         '[SessionWsClientAdapter] programinfo resolution failed, '

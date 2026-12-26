@@ -1269,7 +1269,7 @@ void main() {
       resolver.dispose();
     });
 
-    group('programinfo 404 and the watch page (#1069)', () {
+    group('programinfo 404 or 401 and the watch page (#1069, #1064)', () {
       final Uri wsUrl = Uri.parse('wss://a.live2.nicovideo.jp/wsapi/v2/x');
 
       _ResolverWithLookups build({
@@ -1305,7 +1305,11 @@ void main() {
         );
       }
 
-      Matcher failure({required int? statusCode, bool notFound = false}) {
+      Matcher failure({
+        required int? statusCode,
+        bool notFound = false,
+        bool loginRequired = false,
+      }) {
         return throwsA(
           isA<ProgramInfoResolveException>()
               .having(
@@ -1317,6 +1321,12 @@ void main() {
                 (ProgramInfoResolveException e) => e.programNotFound,
                 'programNotFound',
                 notFound,
+              )
+              .having(
+                (ProgramInfoResolveException e) =>
+                    e.loginRequiredForEndedProgram,
+                'loginRequiredForEndedProgram',
+                loginRequired,
               ),
         );
       }
@@ -1406,7 +1416,85 @@ void main() {
         built.resolver.dispose();
       });
 
-      for (final int status in <int>[401, 403, 500]) {
+      final Map<String, Future<WatchPageWebSocketUrlResult> Function()>
+      endedPages = <String, Future<WatchPageWebSocketUrlResult> Function()>{
+        'can be watched': () async =>
+            WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: true),
+        'cannot be watched': () async =>
+            const WatchPageWebSocketUrlResult.notWatchable(programEnded: true),
+      };
+      for (final MapEntry<
+            String,
+            Future<WatchPageWebSocketUrlResult> Function()
+          >
+          entry
+          in endedPages.entries) {
+        test('asks for login on HTTP 401 when the watch page says the program '
+            'ended and ${entry.key}', () async {
+          final _ResolverWithLookups built = build(
+            status: 401,
+            body: 'secret-body',
+            page: entry.value,
+          );
+
+          await expectLater(
+            built.resolve(),
+            failure(statusCode: 401, loginRequired: true),
+          );
+          await expectLater(
+            built.resolve(),
+            throwsA(
+              isA<ProgramInfoResolveException>().having(
+                (ProgramInfoResolveException e) => e.toString(),
+                'toString',
+                isNot(contains('secret-body')),
+              ),
+            ),
+          );
+          expect(built.lookups.first, 'lv123/session');
+          built.resolver.dispose();
+        });
+      }
+
+      final Map<String, Future<WatchPageWebSocketUrlResult> Function()>
+      keepsPlain401 = <String, Future<WatchPageWebSocketUrlResult> Function()>{
+        'the watch page does not say it ended': () async =>
+            WatchPageWebSocketUrlResult.resolved(wsUrl),
+        'the watch page could not be read': () async =>
+            const WatchPageWebSocketUrlResult.unavailable(),
+        'the watch page is 404': () async =>
+            const WatchPageWebSocketUrlResult.notFound(),
+        'the lookup throws': () async => throw StateError('lookup failed'),
+      };
+      for (final MapEntry<
+            String,
+            Future<WatchPageWebSocketUrlResult> Function()
+          >
+          entry
+          in keepsPlain401.entries) {
+        test('keeps the plain 401 failure when ${entry.key}', () async {
+          final _ResolverWithLookups built = build(
+            status: 401,
+            page: entry.value,
+          );
+
+          await expectLater(built.resolve(), failure(statusCode: 401));
+          expect(built.lookups, hasLength(1));
+          built.resolver.dispose();
+        });
+      }
+
+      test('keeps the plain 401 failure without a watch page lookup', () async {
+        final _ResolverWithLookups built = build(
+          status: 401,
+          withLookup: false,
+        );
+
+        await expectLater(built.resolve(), failure(statusCode: 401));
+        built.resolver.dispose();
+      });
+
+      for (final int status in <int>[403, 500]) {
         test('does not read the watch page for HTTP $status, and leaves the '
             'response body out of the message', () async {
           final _ResolverWithLookups built = build(
