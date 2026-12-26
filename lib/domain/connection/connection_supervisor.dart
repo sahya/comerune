@@ -806,9 +806,9 @@ class ConnectionSupervisor extends ChangeNotifier {
   }
 
   Future<void> _reconnectViaSessionWsOperation(int generation) async {
-    _hasLostSessionWsDuringReconnect = false;
     await _disconnectAllClients();
     _throwIfSuperseded(generation);
+    _hasLostSessionWsDuringReconnect = false;
 
     final bool toConnecting = _transitionTo(
       ConnectionStatus.connectingSessionWs,
