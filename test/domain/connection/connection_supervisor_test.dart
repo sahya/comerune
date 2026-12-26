@@ -802,31 +802,21 @@ void main() {
         FakeSessionWsClient session,
         FakeNdgrClient ndgr, {
         FakeLegacyCommentClient? legacy,
-        int? threshold,
+        int threshold = 3,
         List<int>? delaySeconds,
       }) {
         Future<void> delay(Duration duration) async {
           delaySeconds?.add(duration.inSeconds);
         }
 
-        final FakeLegacyCommentClient legacyClient =
-            legacy ?? FakeLegacyCommentClient();
-        final ConnectionSupervisor supervisor = threshold == null
-            ? ConnectionSupervisor(
-                sessionWsClient: session,
-                ndgrClient: ndgr,
-                legacyCommentClient: legacyClient,
-                delayExecutor: delay,
-                jitterProvider: (_) => Duration.zero,
-              )
-            : ConnectionSupervisor(
-                sessionWsClient: session,
-                ndgrClient: ndgr,
-                legacyCommentClient: legacyClient,
-                ndgrSameUrlFailureThreshold: threshold,
-                delayExecutor: delay,
-                jitterProvider: (_) => Duration.zero,
-              );
+        final ConnectionSupervisor supervisor = ConnectionSupervisor(
+          sessionWsClient: session,
+          ndgrClient: ndgr,
+          legacyCommentClient: legacy ?? FakeLegacyCommentClient(),
+          ndgrSameUrlFailureThreshold: threshold,
+          delayExecutor: delay,
+          jitterProvider: (_) => Duration.zero,
+        );
         addTearDown(supervisor.dispose);
         return supervisor;
       }
@@ -936,6 +926,38 @@ void main() {
           }
 
           expect(h.session.connectCalls, 1);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a lookup that never answers counts as failed after 60 seconds, and '
+          'its late result is dropped', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+          for (int i = 0; i < 3; i += 1) {
+            h.dropAndReconnect(h.ndgr.emitDisconnected);
+          }
+          final Completer<SessionEndpoints> hanging =
+              Completer<SessionEndpoints>();
+          h.session.resolveOverride = (int call) => call == 2
+              ? hanging.future
+              : Future<SessionEndpoints>.value(
+                  SessionEndpoints(ndgrViewApiUri: newUrl),
+                );
+
+          h.ndgr.emitDisconnected();
+          async.elapse(const Duration(seconds: 6 + 59));
+          expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
+          async.elapse(const Duration(seconds: 1));
+          expect(h.supervisor.status, ConnectionStatus.reconnecting);
+          expect(h.supervisor.lastError, ConnectionErrorCode.ndgrStreamFailed);
+          hanging.complete(SessionEndpoints(ndgrViewApiUri: url));
+          async.elapse(const Duration(seconds: 8));
+
+          expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(h.supervisor.reconnectCount, 5);
+          expect(h.ndgr.connectedUris, isNot(contains(url)));
+          expect(h.ndgr.connectedUris.last, newUrl);
           h.disposeAndExpectNoTimers();
         });
       });

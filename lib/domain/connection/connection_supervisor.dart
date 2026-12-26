@@ -189,6 +189,14 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// count on every retry.
   static const Duration _liveStreamStableDuration = Duration(seconds: 5);
 
+  /// How long to wait for the lookup that follows repeated NDGR failures.
+  ///
+  /// The program info request has no response timeout. A server that accepts
+  /// it but never answers would otherwise stop the retries for good, neither
+  /// recovering nor reaching FAILED. Longer than the client's own timeouts add
+  /// up to, so it only ends a lookup that hangs.
+  static const Duration _ndgrUrlLookupTimeout = Duration(seconds: 60);
+
   static const Map<ConnectionStatus, Set<ConnectionStatus>>
   _allowedTransitions = <ConnectionStatus, Set<ConnectionStatus>>{
     ConnectionStatus.idle: <ConnectionStatus>{
@@ -686,13 +694,14 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
-  /// With [keepCursorForSameNdgrUrl], a lookup that returns the NDGR URL in use
-  /// goes on from the last received position, as a plain reconnect would. With
-  /// another URL the position is dropped, and the past comments fetched on
-  /// connect fill the gap.
+  /// [afterNdgrFailures] is for the lookup that takes the place of a plain
+  /// NDGR reconnect. It must end within [_ndgrUrlLookupTimeout], and when it
+  /// returns the URL in use, the stream goes on from the last received
+  /// position. With another URL the position is dropped, and the past comments
+  /// fetched on connect fill the gap.
   Future<void> _resolveEndpointsAndConnect(
     int generation, {
-    bool keepCursorForSameNdgrUrl = false,
+    bool afterNdgrFailures = false,
   }) async {
     if (!_hasReconnectClients) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
@@ -701,7 +710,16 @@ class ConnectionSupervisor extends ChangeNotifier {
     final SessionWsClient sessionWsClient = _sessionWsClient!;
     SessionEndpoints endpoints;
     try {
-      endpoints = await sessionWsClient.connectAndResolveEndpoints();
+      final Future<SessionEndpoints> lookup = sessionWsClient
+          .connectAndResolveEndpoints();
+      endpoints = await (afterNdgrFailures
+          ? lookup.timeout(
+              _ndgrUrlLookupTimeout,
+              onTimeout: () => throw const SessionWsConnectException(
+                SessionWsConnectFailureKind.endpointResolveTimeout,
+              ),
+            )
+          : lookup);
     } on SessionWsConnectException catch (error) {
       _throwIfSuperseded(generation);
       throw _ConnectionFailure(
@@ -725,7 +743,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (endpoints.ndgrViewApiUri != null) {
       final bool keepCursor =
-          keepCursorForSameNdgrUrl &&
+          afterNdgrFailures &&
           endpoints.ndgrViewApiUri == _currentNdgrViewApiUri;
       if (!keepCursor) {
         _lastNdgrResumeCursor = null;
@@ -810,7 +828,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   Future<void> _reconnectViaSessionWsOperation(
     int generation, {
-    bool keepCursorForSameNdgrUrl = false,
+    bool afterNdgrFailures = false,
   }) async {
     await _disconnectAllClients();
     _throwIfSuperseded(generation);
@@ -826,7 +844,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     await _resolveEndpointsAndConnect(
       generation,
-      keepCursorForSameNdgrUrl: keepCursorForSameNdgrUrl,
+      afterNdgrFailures: afterNdgrFailures,
     );
   }
 
@@ -838,7 +856,7 @@ class ConnectionSupervisor extends ChangeNotifier {
         _ndgrConsecutiveFailures >= _ndgrSameUrlFailureThreshold) {
       await _reconnectViaSessionWsOperation(
         generation,
-        keepCursorForSameNdgrUrl: true,
+        afterNdgrFailures: true,
       );
       return;
     }
