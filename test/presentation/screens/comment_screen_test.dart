@@ -16,6 +16,7 @@ import 'package:comerune/domain/models/ng_display_subcategory.dart';
 import 'package:comerune/domain/models/ng_policy.dart';
 import 'package:comerune/domain/models/ng_preset_category.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
+import 'package:comerune/presentation/screens/comment_log_stats_sheet.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
@@ -5227,7 +5228,7 @@ void main() {
       });
 
       testWidgets('the first finished fetch shows the timeshift SnackBar once '
-          'and leaves the stats panel closed', (WidgetTester tester) async {
+          'and the minimized stats panel', (WidgetTester tester) async {
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
         final FakeTimeshiftFetchController controller =
             FakeTimeshiftFetchController();
@@ -5263,7 +5264,7 @@ void main() {
         expect(find.text('タイムシフトのコメントを表示しています'), findsOneWidget);
         expect(find.widgetWithText(SnackBarAction, '統計を見る'), findsOneWidget);
         expect(find.text('放送が終了しました'), findsNothing);
-        expect(find.byKey(const Key('stats-panel')), findsNothing);
+        expect(find.byKey(const Key('stats-panel-minimized')), findsOneWidget);
 
         // A later "500件取得" must not show it again.
         await finishFetch(
@@ -5280,6 +5281,8 @@ void main() {
           find.byKey(const Key('timeshift-comments-shown-snackbar')),
           findsNothing,
         );
+        // The stats stay reachable after the SnackBar is gone.
+        expect(find.byKey(const Key('stats-panel-minimized')), findsOneWidget);
       });
 
       testWidgets('"統計を見る" opens the stats of the comments fetched so far', (
@@ -5310,6 +5313,56 @@ void main() {
         expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
         expect(find.text('コメント統計サマリ'), findsOneWidget);
         expect(find.text('2'), findsOneWidget); // total comments
+      });
+
+      testWidgets('opening the minimized stats counts the comments fetched '
+          'since', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+
+        Widget screenWith(
+          List<AppMessage> messages, {
+          Set<String> ngUserIds = const <String>{},
+        }) => _buildScreen(
+          supervisor: supervisor,
+          messages: messages,
+          ngUserIds: ngUserIds,
+          timeshiftFetchController: controller,
+        );
+        Future<void> tapPanel() async {
+          await tester.tap(find.byKey(const Key('stats-panel-expand-button')));
+          await tester.pump();
+        }
+
+        await tester.pumpWidget(screenWith(fetched));
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpAndSettle();
+
+        final List<AppMessage> fetchedMore = <AppMessage>[
+          _message(id: 'c0', type: AppMessageType.chat, content: 'earlier'),
+          ...fetched,
+        ];
+        await finishFetch(tester, controller);
+        await tester.pumpWidget(screenWith(fetchedMore));
+        await tapPanel();
+        expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+        expect(find.text('3'), findsOneWidget); // total comments
+
+        // With every sender blocked there is nothing to count, but the panel
+        // must still open.
+        await tester.tap(find.byKey(const Key('stats-close-button')));
+        await tester.pump();
+        await tester.pumpWidget(
+          screenWith(fetchedMore, ngUserIds: const <String>{'user-1'}),
+        );
+        await tapPanel();
+        expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
       });
 
       for (final ({String label, List<AppMessage> messages, bool fails}) c
@@ -5347,6 +5400,7 @@ void main() {
             find.byKey(const Key('timeshift-comments-shown-snackbar')),
             findsNothing,
           );
+          expect(find.byKey(const Key('stats-panel')), findsNothing);
         });
       }
 
@@ -5435,10 +5489,34 @@ void main() {
       expect(find.byKey(const Key('stats-panel-minimized')), findsOneWidget);
       expect(find.byKey(const Key('stats-panel-expanded')), findsNothing);
 
+      // The SnackBar covers the minimized panel; wait until it is gone so that
+      // the tap below reaches the panel.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // A comment that arrives late is not counted: the stats of a broadcast
+      // watched live stay as they were when it ended.
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            ...messages,
+            _message(id: 'c2', type: AppMessageType.chat, content: 'late'),
+          ],
+        ),
+      );
+
       // Tap expand icon → expand again.
       await tester.tap(find.byKey(const Key('stats-panel-expand-button')));
       await tester.pump();
       expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+      expect(
+        tester
+            .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
+            .stats
+            .totalComments,
+        1,
+      );
     });
 
     testWidgets('status bar elapsed label freezes after broadcast ends', (
