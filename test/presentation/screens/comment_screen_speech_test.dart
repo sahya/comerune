@@ -4502,6 +4502,22 @@ void main() {
       expect(countErrorSnackBars(tester), 0);
     });
 
+    testWidgets('the error SnackBar stays for screen reader users', (
+      WidgetTester tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await pumpReady(tester);
+      await pumpEvent(tester, engineState('ERROR'));
+
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pumpAndSettle();
+      expect(countErrorSnackBars(tester), 1);
+    });
+
     testWidgets(
       'subsequent ERROR while still in ERROR does NOT re-fire (idempotent)',
       (WidgetTester tester) async {

@@ -16,7 +16,7 @@ void main() {
 
       expect(find.byType(TimeshiftFetchPanel), findsOneWidget);
       expect(find.text('500件取得'), findsNothing);
-      expect(find.text('取得中...'), findsNothing);
+      expect(find.textContaining('取得中'), findsNothing);
     });
 
     testWidgets('shows fetch buttons when paused with hasMore', (
@@ -34,7 +34,7 @@ void main() {
       expect(find.text('500件取得'), findsOneWidget);
       expect(find.text('1000件取得'), findsOneWidget);
       expect(find.text('全件取得'), findsOneWidget);
-      expect(find.text('取得済み: 5000件'), findsOneWidget);
+      expect(find.text('タイムシフト 取得済み 5,000件'), findsOneWidget);
     });
 
     testWidgets('shows progress indicator and cancel when fetching', (
@@ -48,7 +48,7 @@ void main() {
 
       await tester.pumpWidget(_wrap(controller));
 
-      expect(find.text('取得中...'), findsOneWidget);
+      expect(find.text('タイムシフト 取得中... 2,000件'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('キャンセル'), findsOneWidget);
       expect(find.text('500件取得'), findsNothing);
@@ -63,7 +63,7 @@ void main() {
 
       await tester.pumpWidget(_wrap(controller));
 
-      expect(find.text('取得完了'), findsOneWidget);
+      expect(find.text('タイムシフト 取得完了 10,000件'), findsOneWidget);
       expect(find.text('500件取得'), findsNothing);
     });
 
@@ -73,7 +73,7 @@ void main() {
 
       await tester.pumpWidget(_wrap(controller));
 
-      expect(find.text('取得に失敗しました'), findsOneWidget);
+      expect(find.text('タイムシフト 取得に失敗しました'), findsOneWidget);
       expect(find.text('再試行'), findsOneWidget);
     });
 
@@ -93,7 +93,7 @@ void main() {
 
         await tester.pumpWidget(_wrap(controller));
 
-        expect(find.text('取得に失敗しました'), findsOneWidget);
+        expect(find.text('タイムシフト 取得に失敗しました'), findsOneWidget);
         expect(find.byKey(const Key('timeshift-retry')), findsNothing);
         expect(find.text('再試行'), findsNothing);
         expect(find.text('このタイムシフトは再試行しても取得できません。'), findsOneWidget);
@@ -155,6 +155,82 @@ void main() {
       expect(fetchAllCalled, isTrue);
     });
 
+    for (final TimeshiftFetchStatus status in TimeshiftFetchStatus.values) {
+      final bool shows =
+          status == TimeshiftFetchStatus.paused ||
+          status == TimeshiftFetchStatus.completed;
+      testWidgets('${shows ? 'shows' : 'hides'} the stats button when '
+          '${status.name}', (WidgetTester tester) async {
+        int opened = 0;
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController(status: status, totalFetched: 10);
+
+        await tester.pumpWidget(
+          _wrap(controller, onShowStats: () => opened += 1),
+        );
+
+        final Finder button = find.byKey(const Key('timeshift-show-stats'));
+        expect(button, shows ? findsOneWidget : findsNothing);
+        if (shows) {
+          expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
+          await tester.tap(button);
+          expect(opened, 1);
+        }
+      });
+    }
+
+    testWidgets('hides the stats button without anything to count', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          FakeTimeshiftFetchController(
+            status: TimeshiftFetchStatus.completed,
+            totalFetched: 10,
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('timeshift-show-stats')), findsNothing);
+    });
+
+    testWidgets('puts the stats button on the status line, or below it when '
+        'the text is large on a narrow screen', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<({Rect status, Rect button})> layout(
+        double width,
+        double textScale,
+      ) async {
+        tester.view.physicalSize = Size(width, 640);
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+            child: _wrap(
+              FakeTimeshiftFetchController(
+                status: TimeshiftFetchStatus.completed,
+                totalFetched: 4058,
+              ),
+              onShowStats: () {},
+            ),
+          ),
+        );
+        // A RenderFlex overflow would fail the test here.
+        expect(tester.takeException(), isNull);
+        return (
+          status: tester.getRect(find.text('タイムシフト 取得完了 4,058件')),
+          button: tester.getRect(find.byKey(const Key('timeshift-show-stats'))),
+        );
+      }
+
+      final ({Rect status, Rect button}) normal = await layout(500, 1);
+      expect(normal.button.center.dy, closeTo(normal.status.center.dy, 1));
+      expect(normal.button.right, closeTo(500 - 12, 1));
+
+      final ({Rect status, Rect button}) large = await layout(320, 2);
+      expect(large.button.top, greaterThanOrEqualTo(large.status.bottom));
+      expect(large.button.right, lessThanOrEqualTo(320 - 12));
+    });
+
     testWidgets('cancel callback is invoked', (WidgetTester tester) async {
       bool cancelCalled = false;
 
@@ -207,7 +283,10 @@ void main() {
   });
 }
 
-Widget _wrap(FakeTimeshiftFetchController controller) {
+Widget _wrap(
+  FakeTimeshiftFetchController controller, {
+  VoidCallback? onShowStats,
+}) {
   return MaterialApp(
     home: Scaffold(
       body: TimeshiftFetchPanel(
@@ -217,6 +296,7 @@ Widget _wrap(FakeTimeshiftFetchController controller) {
         onFetchAll: () {},
         onCancel: () {},
         onRetry: () {},
+        onShowStats: onShowStats,
       ),
     ),
   );

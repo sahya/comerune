@@ -93,6 +93,8 @@ class CommentLogStatsPanel extends StatelessWidget {
     this.onBarTapped,
     this.onPeakTapped,
     this.onToggleExpanded,
+    this.showsBroadcastEnded = false,
+    this.minimizable = true,
   });
 
   // Visual geometry constants. Kept here (not at library level) so tests
@@ -118,6 +120,14 @@ class CommentLogStatsPanel extends StatelessWidget {
   final void Function(int minuteOffset)? onBarTapped;
   final void Function(int minuteOffset)? onPeakTapped;
   final VoidCallback? onToggleExpanded;
+
+  /// Whether the heading of the expanded panel says that the broadcast has
+  /// ended, instead of naming the panel. Screen readers announce it.
+  final bool showsBroadcastEnded;
+
+  /// Whether closing the expanded panel leaves the header bar behind. Only
+  /// changes the close button; the caller decides what closing does.
+  final bool minimizable;
 
   @override
   Widget build(BuildContext context) {
@@ -205,8 +215,11 @@ class CommentLogStatsPanel extends StatelessWidget {
                 onPeakTapped: onPeakTapped,
                 showDragHandle: false,
                 onClose: onToggleExpanded,
-                closeIcon: Icons.keyboard_arrow_down,
-                closeTooltip: '最小化',
+                closeIcon: minimizable
+                    ? Icons.keyboard_arrow_down
+                    : Icons.close,
+                closeTooltip: minimizable ? '最小化' : '閉じる',
+                showsBroadcastEnded: showsBroadcastEnded,
               ),
             ),
           ),
@@ -230,6 +243,7 @@ class _StatsBody extends StatelessWidget {
     this.scrollController,
     this.closeIcon = Icons.close,
     this.closeTooltip = '閉じる',
+    this.showsBroadcastEnded = false,
   });
 
   final CommentLogStats stats;
@@ -248,6 +262,7 @@ class _StatsBody extends StatelessWidget {
   final VoidCallback? onClose;
   final IconData closeIcon;
   final String closeTooltip;
+  final bool showsBroadcastEnded;
 
   @override
   Widget build(BuildContext context) {
@@ -351,11 +366,19 @@ class _StatsBody extends StatelessWidget {
         children: <Widget>[
           const Icon(Icons.bar_chart, size: 20),
           const SizedBox(width: 8),
-          const Expanded(
-            child: Text(
-              'コメント統計サマリ',
-              key: Key('stats-sheet-title'),
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          Expanded(
+            child: Semantics(
+              container: true,
+              header: true,
+              liveRegion: showsBroadcastEnded,
+              child: Text(
+                showsBroadcastEnded ? '放送が終了しました' : 'コメント統計サマリ',
+                key: const Key('stats-sheet-title'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ),
           if (onClose != null)

@@ -12,6 +12,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
     required this.onFetchAll,
     required this.onCancel,
     required this.onRetry,
+    this.onShowStats,
   });
 
   final TimeshiftFetchController controller;
@@ -20,6 +21,10 @@ class TimeshiftFetchPanel extends StatelessWidget {
   final VoidCallback onFetchAll;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
+
+  /// Opens the stats of the fetched comments. Null when there is nothing to
+  /// count; the button is then hidden.
+  final VoidCallback? onShowStats;
 
   @override
   Widget build(BuildContext context) {
@@ -41,8 +46,22 @@ class TimeshiftFetchPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final bool showsFetchButtons =
+        hasMore && !isFetching && status != TimeshiftFetchStatus.error;
+    final bool showsStatsButton =
+        onShowStats != null &&
+        (status == TimeshiftFetchStatus.paused ||
+            status == TimeshiftFetchStatus.completed);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      // The stats button is tall enough by itself, so the row it is in needs
+      // no padding.
+      padding: EdgeInsets.fromLTRB(
+        12,
+        showsStatsButton ? 0 : 6,
+        12,
+        showsStatsButton && !showsFetchButtons ? 0 : 6,
+      ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         border: Border(
@@ -52,7 +71,12 @@ class TimeshiftFetchPanel extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          _buildStatusRow(context, status, totalFetched),
+          _buildStatusRow(
+            context,
+            status,
+            totalFetched,
+            showsStatsButton: showsStatsButton,
+          ),
           if (isFetching && controller.isFetchingAll)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -66,8 +90,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
               child: LinearProgressIndicator(),
             ),
           if (status == TimeshiftFetchStatus.error) _buildErrorRow(context),
-          if (hasMore && !isFetching && status != TimeshiftFetchStatus.error)
-            _buildFetchButtons(context),
+          if (showsFetchButtons) _buildFetchButtons(context),
           if (isFetching) _buildCancelButton(context),
         ],
       ),
@@ -77,20 +100,21 @@ class TimeshiftFetchPanel extends StatelessWidget {
   Widget _buildStatusRow(
     BuildContext context,
     TimeshiftFetchStatus status,
-    int totalFetched,
-  ) {
+    int totalFetched, {
+    required bool showsStatsButton,
+  }) {
     final String statusText;
     final IconData icon;
 
     switch (status) {
       case TimeshiftFetchStatus.fetching:
-        statusText = AppStrings.timeshift.fetching;
+        statusText = AppStrings.timeshift.fetching(totalFetched);
         icon = Icons.downloading;
       case TimeshiftFetchStatus.paused:
         statusText = AppStrings.timeshift.fetchedCount(totalFetched);
         icon = Icons.pause_circle_outline;
       case TimeshiftFetchStatus.completed:
-        statusText = AppStrings.timeshift.fetchComplete;
+        statusText = AppStrings.timeshift.fetchComplete(totalFetched);
         icon = Icons.check_circle_outline;
       case TimeshiftFetchStatus.error:
         statusText = AppStrings.timeshift.fetchError;
@@ -100,29 +124,49 @@ class TimeshiftFetchPanel extends StatelessWidget {
         icon = Icons.hourglass_empty;
     }
 
-    return Row(
-      children: <Widget>[
-        Icon(
-          icon,
-          size: 16,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 6),
-        Text(
-          statusText,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
+
+    return SizedBox(
+      width: double.infinity,
+      // Moves the button below the text when both do not fit in one line
+      // (large text or a narrow screen).
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Semantics(
+                  container: true,
+                  // Announces the result, but not every step of a fetch.
+                  liveRegion: status != TimeshiftFetchStatus.fetching,
+                  child: Text(
+                    statusText,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: color),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-        const Spacer(),
-        if (totalFetched > 0 && status == TimeshiftFetchStatus.fetching)
-          Text(
-            AppStrings.timeshift.fetchedCount(totalFetched),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+          if (showsStatsButton)
+            TextButton.icon(
+              key: const Key('timeshift-show-stats'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: onShowStats,
+              icon: const Icon(Icons.bar_chart, size: 18),
+              label: Text(AppStrings.timeshift.showStats),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 

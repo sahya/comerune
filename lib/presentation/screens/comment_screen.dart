@@ -709,9 +709,8 @@ class CommentScreen extends StatefulWidget {
   final Future<String> Function()? userSessionLoader;
 
   /// Fetches the comments of an ended program (timeshift). Drives the fetch
-  /// panel, and tells this screen when a fetch finishes so it can show the
-  /// "showing timeshift comments" SnackBar (Issue #1071). When `null`, both
-  /// are skipped.
+  /// panel, and tells this screen when a fetch finishes so it can count the
+  /// open stats again (Issue #1071). When `null`, both are skipped.
   final TimeshiftFetchController? timeshiftFetchController;
 
   /// Optional repository used to end the user's own broadcast from the
@@ -849,11 +848,10 @@ class _CommentScreenState extends State<CommentScreen>
   /// Used to freeze the status-bar elapsed timer display.
   DateTime? _endedAt;
 
-  /// Stats captured when the broadcast ends, or when the first timeshift
-  /// fetch finishes. Non-null implies the stats panel is rendered; null
-  /// means it is not.
-  /// Held so the user can re-open the panel after minimizing or
-  /// dismissing the end-of-broadcast SnackBar.
+  /// Stats captured when the broadcast ends, or when the user opens the stats
+  /// of a timeshift. Non-null implies the stats panel is rendered; null means
+  /// it is not.
+  /// Held after a live broadcast so the user can re-open the minimized panel.
   CommentLogStats? _pendingStats;
   List<AppMessage> _pendingStatsMessages = const <AppMessage>[];
 
@@ -866,11 +864,6 @@ class _CommentScreenState extends State<CommentScreen>
   /// [CommentScreen.timeshiftFetchController], so the end of a fetch can be
   /// told apart from its progress notifications.
   TimeshiftFetchStatus? _lastTimeshiftFetchStatus;
-
-  /// Issue #1071: whether the "showing timeshift comments" SnackBar was
-  /// already shown for the program being fetched. Cleared when the fetch
-  /// is reset for another program.
-  bool _timeshiftNoticeShown = false;
   late CommentSortOrder _sortOrder = widget.commentSortOrder;
   final Set<String> _pinnedMessageIds = <String>{};
   bool _touchActive = false;
@@ -1833,14 +1826,6 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
-  /// Whether a SnackBar with an action stays until the user dismisses it.
-  ///
-  /// Without an explicit `persist`, Flutter never times out a SnackBar that has
-  /// an action: it stays on the next screens and holds back every later one.
-  /// Only screen reader users keep it, because they need time to reach the
-  /// action.
-  bool get _keepsActionSnackBar => MediaQuery.accessibleNavigationOf(context);
-
   bool get _isCommentInputBarShown =>
       kCommentPostFeatureEnabled &&
       _commentInputExpanded &&
@@ -1873,7 +1858,11 @@ class _CommentScreenState extends State<CommentScreen>
           key: const Key('speech-error-snackbar'),
           content: const Text('読み上げエンジンでエラーが発生しました'),
           duration: const Duration(seconds: 6),
-          persist: _keepsActionSnackBar,
+          // Without this, Flutter never times out a SnackBar that has an
+          // action: it stays on the next screens and holds back every later
+          // one. Only screen reader users keep it, because they need time to
+          // reach the action.
+          persist: MediaQuery.accessibleNavigationOf(context),
           action: settingsStore == null
               // When no SettingsStore is wired (rare, e.g. in tests
               // without persistence), drop the action button — there is
@@ -3687,6 +3676,9 @@ class _CommentScreenState extends State<CommentScreen>
                     onCancel: () => widget.timeshiftFetchController!.cancel(),
                     onRetry: () =>
                         widget.timeshiftFetchController!.fetchMore(500),
+                    onShowStats: _hasTimeshiftStats
+                        ? _showTimeshiftStats
+                        : null,
                   ),
                 if (_pinnedMessageIds.isNotEmpty)
                   _PinnedCommentsSection(
@@ -3876,6 +3868,12 @@ class _CommentScreenState extends State<CommentScreen>
                       stats: _pendingStats!,
                       themeMode: widget.themeMode,
                       expanded: _statsPanelExpanded,
+                      // A connection the user stopped is not the end of the
+                      // broadcast.
+                      showsBroadcastEnded:
+                          status == ConnectionStatus.ended &&
+                          !_isOpenedEndedProgram(status),
+                      minimizable: !_isOpenedEndedProgram(status),
                       programTitle: widget.programInfo.programTitle,
                       lv: widget.programInfo.lv,
                       highlightPickupEnabled:
@@ -3883,11 +3881,11 @@ class _CommentScreenState extends State<CommentScreen>
                       messages: _pendingStatsMessages,
                       ngUserIds: widget.contentFilter.ngUserIds,
                       onBarTapped: (int minuteOffset) {
-                        _minimizeStatsPanel();
+                        _closeStatsPanel();
                         _scrollToMinuteOffset(minuteOffset);
                       },
                       onPeakTapped: (int minuteOffset) {
-                        _minimizeStatsPanel();
+                        _closeStatsPanel();
                         _scrollToMinuteOffset(minuteOffset);
                       },
                       onToggleExpanded: _toggleStatsPanelExpanded,
@@ -4411,8 +4409,8 @@ class _CommentScreenState extends State<CommentScreen>
     _updateEndedAtForStatus(currentStatus);
 
     // Issue #1071: opening a program that had already ended is not the end
-    // of a broadcast. Its comments come from the timeshift fetch, and
-    // [_handleTimeshiftFetchChanged] tells the user about them instead.
+    // of a broadcast. Its comments come from the timeshift fetch, and the
+    // user opens their stats from [TimeshiftFetchPanel].
     if (!_isStoppingForExit &&
         _isStatsTrigger(currentStatus) &&
         !_isOpenedEndedProgram(currentStatus)) {
@@ -4891,9 +4889,8 @@ class _CommentScreenState extends State<CommentScreen>
   /// Feedback contract on completion:
   /// - **success / `CONFLICT (already-ended)`**: this method shows no
   ///   SnackBar. The server-side end closes the streaming connection and
-  ///   the existing `_showStatsPanel` flow surfaces the standard
-  ///   "放送が終了しました" SnackBar + auto-expanded stats panel. Showing
-  ///   our own SnackBar here would race with that one.
+  ///   the existing `_showStatsPanel` flow expands the stats panel, whose
+  ///   heading says "放送が終了しました". Our own SnackBar would cover it.
   /// - **other failure**: SnackBar with the localized
   ///   `broadcastControlErrorMessage('終了', result)` string. We do not
   ///   `hideCurrentSnackBar()` because higher-priority notifications
@@ -5555,16 +5552,7 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final CommentLogStats stats = CommentLogStats.fromMessages(
-      messagesForStatsAndLogs,
-      ngUserIds: widget.contentFilter.ngUserIds,
-    );
-
-    setState(() {
-      _pendingStats = stats;
-      _pendingStatsMessages = messagesForStatsAndLogs;
-      _statsPanelExpanded = true;
-    });
+    final CommentLogStats stats = _expandStatsPanel(messagesForStatsAndLogs);
 
     // Issue #767: hand the snapshot to the composition root so it can
     // memorise it as "the previous broadcast" for the next session's
@@ -5577,24 +5565,20 @@ class _CommentScreenState extends State<CommentScreen>
     // broadcaster). The callback is intentionally fire-and-forget; failures
     // in the receiver must not block the panel from being shown.
     _notifyBroadcastEndedStats(stats, messagesForStatsAndLogs);
+  }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      // NOTE: we intentionally do not call `clearSnackBars()` here so
-      // that higher-priority notifications (NG protection, send errors)
-      // stay visible even when the broadcast ends at the same moment.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          key: const Key('broadcast-ended-stats-snackbar'),
-          content: const Text('放送が終了しました'),
-          duration: const Duration(seconds: 6),
-          persist: _keepsActionSnackBar,
-          action: SnackBarAction(label: '統計を見る', onPressed: _reopenStatsPanel),
-        ),
-      );
+  /// Counts [messages] and shows the result in the expanded stats panel.
+  CommentLogStats _expandStatsPanel(List<AppMessage> messages) {
+    final CommentLogStats stats = CommentLogStats.fromMessages(
+      messages,
+      ngUserIds: widget.contentFilter.ngUserIds,
+    );
+    setState(() {
+      _pendingStats = stats;
+      _pendingStatsMessages = messages;
+      _statsPanelExpanded = true;
     });
+    return stats;
   }
 
   /// Issue #767: build a [RecentBroadcastStats] snapshot from the stats
@@ -5737,14 +5721,8 @@ class _CommentScreenState extends State<CommentScreen>
     );
   }
 
-  /// Issue #1071: shows the "showing timeshift comments" SnackBar and the
-  /// minimized stats panel once, when the first fetch of an ended program's
-  /// comments finishes with at least one comment to summarize. The panel keeps
-  /// the stats reachable after the SnackBar is gone.
-  ///
-  /// Unlike [_showStatsPanel], this neither expands the stats panel by itself
-  /// nor records the stats as a finished broadcast: the user did not watch
-  /// it, so the saved history must stay as it was.
+  /// Counts the comments again when a fetch finishes while the timeshift stats
+  /// are open, so that they do not fall behind the comments on the screen.
   void _handleTimeshiftFetchChanged() {
     final TimeshiftFetchController? controller =
         widget.timeshiftFetchController;
@@ -5754,86 +5732,49 @@ class _CommentScreenState extends State<CommentScreen>
     final TimeshiftFetchStatus? previous = _lastTimeshiftFetchStatus;
     final TimeshiftFetchStatus current = controller.status;
     _lastTimeshiftFetchStatus = current;
-    if (current == previous) {
-      return;
-    }
-    if (current == TimeshiftFetchStatus.idle) {
-      _timeshiftNoticeShown = false;
-      return;
-    }
-    final bool fetchFinished =
-        previous == TimeshiftFetchStatus.fetching &&
-        (current == TimeshiftFetchStatus.paused ||
-            current == TimeshiftFetchStatus.completed);
-    if (!fetchFinished || _timeshiftNoticeShown) {
+    if (previous != TimeshiftFetchStatus.fetching ||
+        current == TimeshiftFetchStatus.fetching) {
       return;
     }
     // The fetched comments reach [CommentScreen.messages] when the parent
     // rebuilds, so they are counted after the next frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          _timeshiftNoticeShown ||
-          widget.connectionSupervisor.hasStreamedSinceConnectionStart ||
-          _messagesForStatsAndLogs().isEmpty) {
-        return;
+      if (mounted && _pendingStats != null) {
+        _showTimeshiftStats();
       }
-      _timeshiftNoticeShown = true;
-      _showTimeshiftStatsPanel(expanded: false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          key: const Key('timeshift-comments-shown-snackbar'),
-          content: Text(AppStrings.timeshift.commentsShownSnackbar),
-          duration: const Duration(seconds: 6),
-          persist: _keepsActionSnackBar,
-          action: SnackBarAction(
-            label: AppStrings.timeshift.commentsShownStatsAction,
-            onPressed: () => _showTimeshiftStatsPanel(expanded: true),
-          ),
-        ),
-      );
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Issue #1071: shows the stats panel for the comments fetched so far.
-  /// Does nothing once the screen has left the ended state (for example
-  /// after a reconnect), like [_reopenStatsPanel].
-  void _showTimeshiftStatsPanel({required bool expanded}) {
-    if (!mounted || _endedAt == null) {
+  /// Whether an ended program is open and has comments to count.
+  bool get _hasTimeshiftStats =>
+      _isOpenedEndedProgram(widget.connectionSupervisor.status) &&
+      widget.messages.any(_shouldIncludeInStatsAndLogs);
+
+  /// Issue #1071: opens the stats of the timeshift comments fetched so far.
+  ///
+  /// Unlike [_showStatsPanel], this does not record the stats as a finished
+  /// broadcast: the user did not watch it, so the saved history must stay as
+  /// it was.
+  void _showTimeshiftStats() {
+    if (!mounted || !_hasTimeshiftStats) {
       return;
     }
-    final List<AppMessage> messagesForStats = _messagesForStatsAndLogs();
-    if (messagesForStats.isEmpty) {
-      return;
-    }
-    setState(() {
-      _pendingStats = CommentLogStats.fromMessages(
-        messagesForStats,
-        ngUserIds: widget.contentFilter.ngUserIds,
-      );
-      _pendingStatsMessages = messagesForStats;
-      _statsPanelExpanded = expanded;
-    });
+    _expandStatsPanel(_messagesForStatsAndLogs());
   }
 
-  /// Re-opens or expands the stats panel. Safe to call when stats are
-  /// no longer available (for example after a reconnect cleared them) —
-  /// it becomes a no-op.
-  void _reopenStatsPanel() {
-    if (!mounted || _pendingStats == null) {
-      return;
-    }
-    setState(() {
-      _statsPanelExpanded = true;
-    });
-  }
-
-  void _minimizeStatsPanel() {
+  /// Minimizes the stats of a broadcast watched live. The stats of a timeshift
+  /// go away completely, because [TimeshiftFetchPanel] can open them again.
+  void _closeStatsPanel() {
     if (!mounted) {
       return;
     }
     setState(() {
       _statsPanelExpanded = false;
+      if (_isOpenedEndedProgram(widget.connectionSupervisor.status)) {
+        _pendingStats = null;
+        _pendingStatsMessages = const <AppMessage>[];
+      }
     });
   }
 
@@ -5841,19 +5782,12 @@ class _CommentScreenState extends State<CommentScreen>
     if (!mounted) {
       return;
     }
-    // More timeshift comments may have been fetched since the stats were made.
-    // A broadcast watched live keeps the stats captured when it ended.
-    if (!_statsPanelExpanded &&
-        _isOpenedEndedProgram(widget.connectionSupervisor.status)) {
-      _showTimeshiftStatsPanel(expanded: true);
-      if (_statsPanelExpanded) {
-        return;
-      }
-      // Nothing left to count (for example, every sender was blocked since):
-      // expand with the earlier stats rather than ignore the tap.
+    if (_statsPanelExpanded) {
+      _closeStatsPanel();
+      return;
     }
     setState(() {
-      _statsPanelExpanded = !_statsPanelExpanded;
+      _statsPanelExpanded = true;
     });
   }
 

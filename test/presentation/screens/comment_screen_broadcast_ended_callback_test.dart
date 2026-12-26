@@ -178,9 +178,7 @@ void main() {
       controller.setStatus(TimeshiftFetchStatus.completed);
       await tester.pump();
       await tester.pump();
-      tester
-          .widget<SnackBarAction>(find.widgetWithText(SnackBarAction, '統計を見る'))
-          .onPressed();
+      await tester.tap(find.byKey(const Key('timeshift-show-stats')));
       await tester.pump();
 
       expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
