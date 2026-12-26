@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
+import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/data/comment_log/comment_log_writer.dart';
 import 'package:comerune/domain/matchers/ng_matcher.dart';
@@ -18,6 +19,7 @@ import 'package:comerune/domain/models/ng_preset_category.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
+import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
@@ -751,6 +753,98 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('reconnect-button')), findsNothing);
+    });
+
+    for (final (TimeshiftUnavailableReason reason, String title, String body)
+        in <(TimeshiftUnavailableReason, String, String)>[
+          (
+            TimeshiftUnavailableReason.notLoggedIn,
+            AppStrings.timeshift.unavailableNotLoggedInTitle,
+            AppStrings.timeshift.unavailableNotLoggedInBody,
+          ),
+          (
+            TimeshiftUnavailableReason.notWatchable,
+            AppStrings.timeshift.unavailableNotWatchableTitle,
+            AppStrings.timeshift.unavailableNotWatchableBody,
+          ),
+          (
+            TimeshiftUnavailableReason.failed,
+            AppStrings.timeshift.unavailableFailedTitle,
+            AppStrings.timeshift.unavailableFailedBody,
+          ),
+        ]) {
+      testWidgets('keeps the ${reason.name} notice above the comments of an '
+          'ended program (#654)', (WidgetTester tester) async {
+        final SemanticsHandle semantics = tester.ensureSemantics();
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildNeverStreamedSupervisor()..endBroadcast(),
+            messages: <AppMessage>[
+              _message(id: 'c1', type: AppMessageType.chat, content: '前のコメント'),
+            ],
+            timeshiftUnavailableReason: reason,
+          ),
+        );
+        await tester.pump(const Duration(minutes: 1));
+
+        final Finder notice = find.byKey(
+          const Key('timeshift-unavailable-notice'),
+        );
+        expect(find.text(title), findsOneWidget);
+        expect(find.text(body), findsOneWidget);
+        expect(
+          tester.getSemantics(notice),
+          isSemantics(label: '$title\n$body', isLiveRegion: true),
+        );
+        expect(
+          tester.getRect(notice).bottom,
+          lessThanOrEqualTo(
+            tester.getRect(find.byKey(const Key('comment-list'))).top,
+          ),
+        );
+        findRichTextContaining(tester, '前のコメント');
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the unavailable notice scrolls instead of overflowing with '
+        'large text on a low screen', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(640, 320);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: _buildNeverStreamedSupervisor()..endBroadcast(),
+          messages: const <AppMessage>[],
+          timeshiftUnavailableReason: TimeshiftUnavailableReason.notWatchable,
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byKey(const Key('comment-list'))).height,
+        greaterThan(0),
+      );
+      final Finder scrollable = find.ancestor(
+        of: find.byKey(const Key('timeshift-unavailable-notice')),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final double noticeTop = tester
+          .getRect(find.byKey(const Key('timeshift-unavailable-notice')))
+          .top;
+      await tester.drag(scrollable, const Offset(0, -40));
+      await tester.pump();
+      expect(
+        tester
+            .getRect(find.byKey(const Key('timeshift-unavailable-notice')))
+            .top,
+        lessThan(noticeTop),
+      );
     });
 
     testWidgets('shows reconnect button on FAILED even when the connection '
@@ -9119,6 +9213,7 @@ Widget _buildScreen({
   required ConnectionSupervisor supervisor,
   required List<AppMessage> messages,
   String lv = 'lv345678901',
+  TimeshiftUnavailableReason? timeshiftUnavailableReason,
   Future<void> Function()? onStopAllConnections,
   Future<void> Function()? onReconnectSameLv,
   Future<void> Function()? onOpenSettings,
@@ -9175,6 +9270,7 @@ Widget _buildScreen({
         beginAt: beginAt,
       ),
       connectionSupervisor: supervisor,
+      timeshiftUnavailableReason: timeshiftUnavailableReason,
       messages: messages,
       callbacks: CommentCallbacks(
         onStopAllConnections: onStopAllConnections ?? () async {},

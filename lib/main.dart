@@ -79,13 +79,13 @@ import 'extension/extension_scope.dart';
 ///
 /// 終わった放送では、programinfo から viewUri が取れないことがある。そのときは
 /// [TimeshiftViewUriResolver] で取得してから `fetchInitial` を呼ぶ。
-/// 取得できないときは、理由に応じた案内ダイアログを出す。
+/// 取得できないときは、理由に応じた案内をコメント欄に出す。
 ///
 /// 緊急停止用。`false` にすると取得せず、「未対応」ダイアログを lv ごとに
 /// 1 度だけ出す。
 ///
 /// ライブで見ていた放送が再接続中に終わったときは、フラグに関係なく、
-/// 取得もダイアログもしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
+/// 取得も案内もしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
 /// が [ConnectionSupervisor.hasStreamedSinceConnectionStart] を見て行う。
 /// この判定の理由と代償:
 /// - 取り直すと、受信済みのコメントをもう一度受信する。
@@ -402,13 +402,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
   String _currentLv = '';
   // Issue #639 / #654: 同一 lv で再接続が走るたびに「未対応」ダイアログを
   // 重ねて出さないよう、最後に提示した lv を記録する。
-  // 「未対応」ダイアログと Issue #654 の「取得できません」ダイアログの
+  // 「未対応」ダイアログと Issue #1069 の「番組が見つからない」ダイアログの
   // 両方で共有する。
   String? _lastTimeshiftDialogLv;
   // Issue #1064: 前回の接続準備のときの user_session のハッシュ（値そのものは
   // 持たない）。ログインやログアウトで変わったら、上の提示済みの記録を消す。
-  // 「ログインしてください」の案内のあとにログインして同じ番組を開き直したとき、
-  // 次の案内（視聴権がない、など）を出せるようにするため。
+  // ログイン状態を変えて同じ番組を開き直したとき、案内が必要ならもう一度
+  // 出せるようにするため。
   int? _userSessionKeyAtLastPrepare;
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
@@ -636,15 +636,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // 番組情報が 401 になり、タイムシフトの取得を始められない。視聴ページで
       // 終了番組と分かったときは、ログインが必要だと案内する。
       onLoginRequiredForEndedProgram: () {
-        if (!mounted) {
-          return;
-        }
-        if (kTimeshiftFetchEnabled) {
-          _showTimeshiftUnavailableDialogIfNeeded(
-            TimeshiftViewUriFailure.notLoggedIn,
-          );
-        } else {
-          _showTimeshiftUnsupportedDialogIfNeeded();
+        if (mounted) {
+          _timeshiftFetchStarter.onLoginRequired();
         }
       },
     );
@@ -689,11 +682,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
         userSession: await widget.userSessionStore.load(),
       ),
       onUnsupported: _showTimeshiftUnsupportedDialogIfNeeded,
-      onUnavailable: (TimeshiftViewUriFailure? failure) {
-        if (mounted) {
-          _showTimeshiftUnavailableDialogIfNeeded(failure);
-        }
-      },
     );
 
     if (widget.foregroundServiceManager != null) {
@@ -767,29 +755,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 
-  /// Issue #654: 終了放送の viewUri を取得できなかったときの案内を、
-  /// 理由に応じた本文で出す。
-  ///
-  /// 出す条件と出さない条件は [_showTimeshiftDialogIfNeeded] を参照。
-  void _showTimeshiftUnavailableDialogIfNeeded(
-    TimeshiftViewUriFailure? failure,
-  ) {
-    final String body = switch (failure) {
-      TimeshiftViewUriFailure.notLoggedIn =>
-        AppStrings.timeshift.unavailableNotLoggedInBody,
-      TimeshiftViewUriFailure.notWatchable =>
-        AppStrings.timeshift.unavailableNotWatchableBody,
-      _ => AppStrings.timeshift.unavailableFailedBody,
-    };
-    _showTimeshiftDialogIfNeeded(
-      dialogKey: const Key('timeshift-unavailable-dialog'),
-      confirmKey: const Key('timeshift-unavailable-dialog-confirm'),
-      title: AppStrings.timeshift.unavailableDialogTitle,
-      body: body,
-      confirmLabel: AppStrings.timeshift.unavailableDialogConfirm,
-    );
-  }
-
   /// Issue #1069: 番組情報と視聴ページがどちらも 404（その ID の番組が
   /// 無い）のときに、理由を案内する。
   ///
@@ -808,7 +773,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   /// タイムシフトの案内ダイアログを出す共通の本体。
   /// [_showTimeshiftUnsupportedDialogIfNeeded]、
-  /// [_showTimeshiftUnavailableDialogIfNeeded]、
   /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
   /// 次の場合は出さない:
@@ -822,7 +786,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
   ///   必要なら、そのときに 1 度だけ出る。
   ///   通常は [TimeshiftFetchStarter] が同じ条件で先に止めるが、呼び出し元に
   ///   よらず守られるよう、ここでも確かめる。
-  /// - 同じ lv ですでに出した。「未対応」と「取得できません」のどちらを
+  /// - 同じ lv ですでに出した。「未対応」と「番組が見つからない」のどちらを
   ///   出したかは区別しない。別の lv に切り替えると記録は消える。
   /// - Navigator がまだ使えない。このときは lv を「提示済み」として記録した
   ///   うえで、内部構造を露出しないログだけ残して抜ける（`AGENTS.md` の
@@ -1032,6 +996,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
               broadcastHistoryStore: widget.broadcastHistoryStore,
               commentPostController: _commentPostController,
               timeshiftFetchController: _timeshiftFetchController,
+              timeshiftUnavailableReason:
+                  _timeshiftFetchStarter.unavailableReason,
               onUserStopped: _timeshiftFetchStarter.onUserStopped,
               androidTtsAvailability: _androidTtsAvailability,
               broadcasterEmbedResolver: _broadcasterEmbedResolver,
