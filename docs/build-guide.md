@@ -201,6 +201,8 @@ flutter build apk --release
 VOICEVOX のネイティブライブラリがないと、ビルドは `unable to find library -lvoicevox_core` で失敗します。
 `make build` と `make build-release` は、この取得も自動で行います。
 
+実機で不具合を調べるときのログの取り方は [logcat-guide.md](logcat-guide.md) を参照してください。
+
 ## Makefile
 
 Makefileも用意しています。

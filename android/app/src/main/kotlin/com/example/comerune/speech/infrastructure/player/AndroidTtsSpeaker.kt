@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
@@ -39,11 +40,14 @@ import kotlin.coroutines.resume
  * @param ioDispatcher dispatcher used for the blocking TTS constructor.
  *   Defaults to [Dispatchers.IO]; override in tests with a deterministic
  *   dispatcher when needed.
+ * @param initTimeoutMs upper bound for one engine initialization. Override in
+ *   tests to avoid waiting for the default.
  */
 internal class AndroidTtsSpeaker(
     private val factory: TextToSpeechFactory,
     private val audioFocusGuard: AudioFocusGuard? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val initTimeoutMs: Long = DEFAULT_INIT_TIMEOUT_MS,
 ) : TtsSpeaker {
 
     companion object {
@@ -68,6 +72,11 @@ internal class AndroidTtsSpeaker(
         // a tight failure loop. 1s is well below any realistic utterance
         // and still leaves the safety net active.
         internal const val MIN_SPEAK_TIMEOUT_MS = 1_000L
+
+        // Issue #983: every speech start waits for initialize(), and Android
+        // does not promise to report the result when the engine process dies
+        // while it is being bound. Same length as the speak() safety net.
+        private const val DEFAULT_INIT_TIMEOUT_MS = 15_000L
     }
 
     private var tts: TextToSpeechAdapter? = null
@@ -238,8 +247,54 @@ internal class AndroidTtsSpeaker(
         // a concurrent release() that raced our lock acquisition — such a
         // release() simply sets the flag back to true before we touch TTS.
         released = false
-        if (ready) return@withLock Result.success(Unit)
-        doInitialize()
+        if (ready) {
+            if (isEngineConnected()) return@withLock Result.success(Unit)
+            Log.w(TAG, "TTS engine connection was lost; rebinding")
+            detachLostEngine()
+        }
+        withTimeoutOrNull(initTimeoutMs) { doInitialize() } ?: run {
+            state = PlayerState.ERROR
+            Log.w(TAG, "TTS init timed out after ${initTimeoutMs}ms")
+            Result.failure(IllegalStateException("TTS init timed out"))
+        }
+    }
+
+    /**
+     * Asks the engine itself whether it can still speak Japanese (issue #983).
+     *
+     * After the engine service goes away (engine app updated, crashed or
+     * disabled) a [TextToSpeech] instance cannot be relied on to rebind by
+     * itself: its calls fail with "not bound to TTS engine" while [ready]
+     * stays true.
+     *
+     * Asking is deliberate, instead of remembering that a speak() failed:
+     * speak() also fails for a single rejected text, a synthesis error or a
+     * timeout, and rebinding for those would cut off a working engine. This
+     * query answers LANG_NOT_SUPPORTED when unbound, and unlike stop() it
+     * does not interrupt an utterance. [ready] already required Japanese, so
+     * the answer cannot be negative while the engine is usable.
+     */
+    private suspend fun isEngineConnected(): Boolean = withContext(ioDispatcher) {
+        try {
+            val result = tts?.isLanguageAvailable(Locale.JAPANESE)
+            result != null && result >= TextToSpeech.LANG_AVAILABLE
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS engine connection check failed: ${e.message}")
+            false
+        }
+    }
+
+    // The lost engine will never report on the utterance it was given, so
+    // end that speak() now instead of leaving it to the safety timeout.
+    private fun detachLostEngine() {
+        ready = false
+        speaking = false
+        state = PlayerState.ERROR
+        claimInFlight()?.resume(
+            Result.failure(
+                TtsSpeakException.EngineError("TTS engine connection was lost"),
+            ),
+        )
     }
 
     // The `TextToSpeech` constructor and any companion shutdown of the
@@ -261,8 +316,16 @@ internal class AndroidTtsSpeaker(
                 }
                 tts = null
             }
+            val abandoned = AtomicBoolean(false)
             lateinit var newEngine: TextToSpeechAdapter
             newEngine = factory.create { status ->
+                // An engine shut down before it was bound can still connect
+                // and report later. By then [tts] may hold its replacement,
+                // which this result says nothing about.
+                if (abandoned.get()) {
+                    shutdownAbandonedEngine(newEngine)
+                    return@create
+                }
                 // If release() fired while the native TTS was initializing,
                 // drop the fresh instance instead of leaking it. Without this
                 // check, the engine silently becomes ready-to-go even though
@@ -273,6 +336,9 @@ internal class AndroidTtsSpeaker(
                 }
                 val currentEngine = tts
                 if (currentEngine == null) {
+                    // Also reached when no engine can be bound at all: the
+                    // constructor then reports ERROR before it returns.
+                    Log.w(TAG, "TTS init ended without an engine, status=$status")
                     if (cont.isActive) {
                         cont.resume(
                             Result.failure(
@@ -315,8 +381,6 @@ internal class AndroidTtsSpeaker(
                                 "to an unexpected stream on this device.",
                         )
                     }
-                    ready = true
-                    state = PlayerState.IDLE
                     currentEngine.setOnUtteranceProgressListener(
                         object : UtteranceProgressListener() {
                             // Every callback keys off the in-flight utterance
@@ -404,6 +468,11 @@ internal class AndroidTtsSpeaker(
                             }
                         }
                     )
+                    // Only after the listener is set: when reconnecting, the
+                    // queue worker is running and speaks as soon as this is
+                    // true, and it must not miss the completion callback.
+                    state = PlayerState.IDLE
+                    ready = true
                     Log.i(TAG, "Initialized successfully")
                     if (cont.isActive) {
                         cont.resume(Result.success(Unit))
@@ -434,10 +503,21 @@ internal class AndroidTtsSpeaker(
             }
 
             cont.invokeOnCancellation {
-                newEngine.shutdown()
+                abandoned.set(true)
+                shutdownAbandonedEngine(newEngine)
                 tts = null
                 ready = false
             }
+        }
+    }
+
+    // Must not throw: it also runs inside a cancellation handler, where an
+    // exception would crash the app.
+    private fun shutdownAbandonedEngine(abandonedEngine: TextToSpeechAdapter) {
+        try {
+            abandonedEngine.shutdown()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error shutting down abandoned TTS: ${e.message}")
         }
     }
 
