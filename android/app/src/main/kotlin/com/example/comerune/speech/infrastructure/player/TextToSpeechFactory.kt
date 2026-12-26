@@ -52,6 +52,8 @@ internal interface TextToSpeechFactory {
 internal interface TextToSpeechAdapter {
     fun setLanguage(locale: Locale): Int
 
+    fun isLanguageAvailable(locale: Locale): Int
+
     fun setSpeechRate(rate: Float): Int
 
     fun setPitch(pitch: Float): Int
@@ -99,6 +101,8 @@ private class RealTextToSpeechAdapter(
     }
 
     override fun setLanguage(locale: Locale): Int = tts.setLanguage(locale)
+
+    override fun isLanguageAvailable(locale: Locale): Int = tts.isLanguageAvailable(locale)
 
     override fun setSpeechRate(rate: Float): Int = tts.setSpeechRate(rate)
 

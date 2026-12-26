@@ -5,11 +5,15 @@ import com.example.comerune.speech.domain.model.SpeechSettings
 import com.example.comerune.speech.domain.player.TtsSpeakException
 import com.example.comerune.speech.domain.player.TtsSpeaker
 import com.example.comerune.speech.domain.queue.InMemorySpeechQueueManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -525,6 +529,73 @@ class SpeechControllerProcessAndroidTtsContractTest {
                 "controller.skip must invoke speaker.stop on the in-flight speaker",
                 speaker.stopCalls.get() >= 1,
             )
+        } finally {
+            controller.release()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Issue #983: turning speech off and on again reaches native only
+    // through start(), so start() must reconnect a lost Android TTS engine.
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun `start reconnects a lost android tts engine before reading`() = runBlocking {
+        val speaker = FakeTtsSpeaker().apply {
+            readyOverride = false
+            onInitialize = { readyOverride = true }
+        }
+        val controller = newController(ttsSpeaker = speaker)
+        try {
+            // Queued before start(), so the worker reads it as soon as it runs.
+            controller.submitComment(rawComment("c-reconnect", "hello"))
+            assertTrue(controller.start().isSuccess)
+
+            withTimeout(1000) {
+                while (emitter.events.none { it["type"] == "speech_completed" }) delay(5)
+            }
+            assertEquals(1, speaker.initializeCalls.get())
+            assertTrue(
+                "no comment may fail; events=${emittedEventsDump()}",
+                emitter.events.none { it["type"] == "speech_failed" },
+            )
+        } finally {
+            controller.release()
+        }
+    }
+
+    @Test
+    fun `start leaves android tts alone when VOICEVOX is selected`() = runBlocking {
+        settings.save(SpeechSettings(engineType = EngineType.VOICEVOX))
+        val speaker = FakeTtsSpeaker()
+        val controller = newController(ttsSpeaker = speaker)
+        try {
+            assertTrue(controller.start().isSuccess)
+            assertEquals(0, speaker.initializeCalls.get())
+        } finally {
+            controller.release()
+        }
+    }
+
+    @Test
+    fun `stop during the reconnect in start keeps speech stopped`() = runBlocking {
+        val reconnecting = CompletableDeferred<Unit>()
+        val finishReconnect = CompletableDeferred<Unit>()
+        val speaker = FakeTtsSpeaker().apply {
+            onInitialize = {
+                reconnecting.complete(Unit)
+                finishReconnect.await()
+            }
+        }
+        val controller = newController(ttsSpeaker = speaker)
+        try {
+            val startJob = async { controller.start() }
+            withTimeout(1000) { reconnecting.await() }
+            controller.stop(clearQueue = false)
+            finishReconnect.complete(Unit)
+            withTimeout(1000) { startJob.await() }
+
+            assertFalse("the later stop() must win", controller.getStatus().started)
         } finally {
             controller.release()
         }

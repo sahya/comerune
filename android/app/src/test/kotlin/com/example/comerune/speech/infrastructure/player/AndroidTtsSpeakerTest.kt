@@ -1067,6 +1067,92 @@ class AndroidTtsSpeakerTest {
             factory.createCount,
         )
     }
+
+    // ----------------------------------------------------------------------
+    // Issue #983: the engine service can disappear at runtime (engine app
+    // updated, crashed or disabled). The speaker stays "ready", so
+    // initialize() has to notice the lost binding and build a new engine;
+    // otherwise only an app restart brings speech back.
+    // ----------------------------------------------------------------------
+
+    @Test
+    fun `initialize rebinds after the engine connection was lost`() = runBlocking {
+        val (speaker, factory, _) = readySpeaker()
+        val lostEngine = factory.createdEngines.first()
+        speaker.setSpeechRate(1.5f)
+        lostEngine.connected = false
+        assertTrue(speaker.speak("hello", "u-lost").isFailure)
+
+        val initJob = async { speaker.initialize() }
+        factory.awaitPendingInit()
+        assertEquals("the lost engine must be shut down", 1, lostEngine.shutdownCount)
+        assertFalse("speaker must not be ready while rebinding", speaker.isReady())
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertTrue(initJob.await().isSuccess)
+
+        assertTrue(speaker.isReady())
+        assertEquals(2, factory.createCount)
+        val newEngine = factory.createdEngines.last()
+        assertEquals("speech rate must carry over", listOf(1.5f), newEngine.speechRates)
+        val speakJob = async(Dispatchers.Default) { speaker.speak("hello", "u-new") }
+        waitUntil("speak must reach the new engine") {
+            "u-new" in newEngine.speakUtteranceIds
+        }
+        newEngine.registeredProgressListeners.first().onDone("u-new")
+        assertTrue(withTimeout(1000) { speakJob.await() }.isSuccess)
+    }
+
+    @Test
+    fun `a failed speak on a live connection does not rebind`() = runBlocking {
+        val (speaker, factory, listener) = readySpeaker()
+        val engine = factory.createdEngines.first()
+        engine.speakResult = TextToSpeech.ERROR
+        assertTrue(speaker.speak("rejected", "u-rejected").isFailure)
+
+        // One rejected utterance must not block the ones after it.
+        engine.speakResult = TextToSpeech.SUCCESS
+        val speakJob = async(Dispatchers.Default) { speaker.speak("hello", "u-next") }
+        awaitSpeakRecorded(factory, "u-next")
+        listener.onDone("u-next")
+        assertTrue(withTimeout(1000) { speakJob.await() }.isSuccess)
+
+        assertTrue(speaker.initialize().isSuccess)
+        assertEquals(1, factory.createCount)
+        assertEquals(0, engine.shutdownCount)
+    }
+
+    @Test
+    fun `rebinding fails while the engine is missing and succeeds once it is back`() = runBlocking {
+        val (speaker, factory, _) = readySpeaker()
+        factory.createdEngines.first().connected = false
+        factory.failInitSynchronously = true
+
+        assertTrue(withTimeout(1000) { speaker.initialize() }.isFailure)
+        assertFalse("an engine that cannot speak must not be ready", speaker.isReady())
+
+        factory.failInitSynchronously = false
+        val retryJob = async { speaker.initialize() }
+        factory.awaitPendingInit()
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertTrue(retryJob.await().isSuccess)
+        assertTrue(speaker.isReady())
+    }
+
+    @Test
+    fun `rebinding ends a speak left waiting on the lost engine`() = runBlocking {
+        val (speaker, factory, _) = readySpeaker()
+        val speakJob = async(Dispatchers.Default) { speaker.speak("hello", "u-stuck") }
+        awaitSpeakRecorded(factory, "u-stuck")
+        factory.createdEngines.first().connected = false
+
+        val initJob = async { speaker.initialize() }
+        factory.awaitPendingInit()
+        // Well below the 15s safety timeout the speak would otherwise wait for.
+        val result = withTimeout(1000) { speakJob.await() }
+        assertTrue(result.exceptionOrNull() is TtsSpeakException.EngineError)
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertTrue(initJob.await().isSuccess)
+    }
 }
 
 /**

@@ -27,6 +27,13 @@ internal class FakeTextToSpeechFactory(
     val createCount: Int get() = createdEngines.size
 
     /**
+     * When true, [create] reports [TextToSpeech.ERROR] before it returns, as
+     * the real constructor does when no TTS engine can be bound (issue #983).
+     */
+    @Volatile
+    var failInitSynchronously: Boolean = false
+
+    /**
      * Engines whose init callback has not yet fired. Tests call
      * [completePendingInit] to drive them to SUCCESS (or other status).
      */
@@ -40,6 +47,10 @@ internal class FakeTextToSpeechFactory(
     override fun create(onInit: (Int) -> Unit): TextToSpeechAdapter {
         val engine = FakeTextToSpeechAdapter(defaultLanguageResult = defaultLanguageResult)
         createdEngines.add(engine)
+        if (failInitSynchronously) {
+            onInit(TextToSpeech.ERROR)
+            return engine
+        }
         pending.add(PendingInit(engine, onInit))
         return engine
     }
@@ -106,6 +117,18 @@ internal class FakeTextToSpeechAdapter(
     @Volatile
     var throwOnStop: Boolean = false
 
+    /**
+     * Whether the engine service is bound. When false, calls fail the way
+     * the platform fails them after losing the service at runtime ("not
+     * bound to TTS engine", issue #983).
+     */
+    @Volatile
+    var connected: Boolean = true
+
+    /** Overrides what [speak] returns while [connected]. */
+    @Volatile
+    var speakResult: Int = TextToSpeech.SUCCESS
+
     val shutdownCount: Int get() = shutdownCounter.get()
 
     val stopCount: Int get() = stopCounter.get()
@@ -139,6 +162,9 @@ internal class FakeTextToSpeechAdapter(
         return pendingLanguageResult
     }
 
+    override fun isLanguageAvailable(locale: Locale): Int =
+        if (connected) defaultLanguageResult else TextToSpeech.LANG_NOT_SUPPORTED
+
     override fun setSpeechRate(rate: Float): Int {
         setSpeechRateCalls.add(rate)
         return TextToSpeech.SUCCESS
@@ -161,7 +187,7 @@ internal class FakeTextToSpeechAdapter(
         utteranceId: String,
     ): Int {
         speakCalls.add(SpeakInvocation(text, queueMode, utteranceId))
-        return TextToSpeech.SUCCESS
+        return if (connected) speakResult else TextToSpeech.ERROR
     }
 
     override fun stop(): Int {

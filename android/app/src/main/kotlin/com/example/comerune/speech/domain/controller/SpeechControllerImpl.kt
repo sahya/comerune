@@ -149,6 +149,14 @@ class SpeechControllerImpl(
             return Result.failure(IllegalStateException("Controller has been released"))
         }
         started = true
+        // Issue #983: turning speech off and on again reaches native only
+        // through start(), so an engine lost at runtime has to be reconnected
+        // here. A failure is not returned: each comment then reports
+        // `android_tts_not_ready`, which the Flutter side already handles.
+        // `started` is set first so that a stop() arriving meanwhile wins.
+        if (settingsRepository.get().engineType == EngineType.ANDROID_TTS) {
+            ttsSpeaker?.initialize()
+        }
         startWorkerIfNeeded()
         return Result.success(Unit)
     }

@@ -238,8 +238,49 @@ internal class AndroidTtsSpeaker(
         // a concurrent release() that raced our lock acquisition — such a
         // release() simply sets the flag back to true before we touch TTS.
         released = false
-        if (ready) return@withLock Result.success(Unit)
+        if (ready) {
+            if (isEngineConnected()) return@withLock Result.success(Unit)
+            Log.w(TAG, "TTS engine connection was lost; rebinding")
+            detachLostEngine()
+        }
         doInitialize()
+    }
+
+    /**
+     * Asks the engine itself whether it can still speak Japanese (issue #983).
+     *
+     * After the engine service goes away (engine app updated, crashed or
+     * disabled) Android never rebinds a [TextToSpeech] instance: every call
+     * fails with "not bound to TTS engine" while [ready] stays true.
+     *
+     * Asking is deliberate, instead of remembering that a speak() failed:
+     * speak() also fails for a single rejected text, a synthesis error or a
+     * timeout, and rebinding for those would cut off a working engine. This
+     * query answers LANG_NOT_SUPPORTED when unbound, and unlike stop() it
+     * does not interrupt an utterance. [ready] already required Japanese, so
+     * the answer cannot be negative while the engine is usable.
+     */
+    private suspend fun isEngineConnected(): Boolean = withContext(ioDispatcher) {
+        try {
+            val result = tts?.isLanguageAvailable(Locale.JAPANESE)
+            result != null && result >= TextToSpeech.LANG_AVAILABLE
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS engine connection check failed: ${e.message}")
+            false
+        }
+    }
+
+    // The lost engine will never report on the utterance it was given, so
+    // end that speak() now instead of leaving it to the safety timeout.
+    private fun detachLostEngine() {
+        ready = false
+        speaking = false
+        state = PlayerState.ERROR
+        claimInFlight()?.resume(
+            Result.failure(
+                TtsSpeakException.EngineError("TTS engine connection was lost"),
+            ),
+        )
     }
 
     // The `TextToSpeech` constructor and any companion shutdown of the

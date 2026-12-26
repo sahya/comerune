@@ -212,7 +212,7 @@ class CommentSpeechPlugin :
                     }
                     // Initialize Android TTS after VOICEVOX (best-effort).
                     val ttsSpeaker = androidTtsSpeaker
-                    if (ttsSpeaker != null && !ttsSpeaker.isReady()) {
+                    if (ttsSpeaker != null) {
                         val ttsResult = ttsSpeaker.initialize()
                         if (ttsResult.isFailure) {
                             Log.w(TAG, "Android TTS init failed: ${ttsResult.exceptionOrNull()?.message}")
@@ -465,17 +465,17 @@ class CommentSpeechPlugin :
                     // would remain false and the availability check would
                     // wrongly report Japanese voice data as missing. Kick
                     // off initialization on demand so the check reflects
-                    // the real system state.
+                    // the real system state. Call it even when isReady() is
+                    // true: initialize() also reconnects an engine that was
+                    // lost at runtime (issue #983).
                     handleAsync(result) {
-                        if (!speaker.isReady()) {
-                            val initResult = speaker.initialize()
-                            if (initResult.isFailure) {
-                                Log.w(
-                                    TAG,
-                                    "Android TTS init via availability check failed: " +
-                                        (initResult.exceptionOrNull()?.message ?: "unknown")
-                                )
-                            }
+                        val initResult = speaker.initialize()
+                        if (initResult.isFailure) {
+                            Log.w(
+                                TAG,
+                                "Android TTS init via availability check failed: " +
+                                    (initResult.exceptionOrNull()?.message ?: "unknown")
+                            )
                         }
                         Result.success(mapOf("available" to speaker.isReady()))
                     }
