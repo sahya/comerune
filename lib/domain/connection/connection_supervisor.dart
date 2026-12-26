@@ -181,10 +181,10 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// How long a stream must last after its first live message before the
   /// reconnect count returns to 0.
   ///
-  /// The message alone is not enough: right after connecting, the server
-  /// sends the messages already in the current segment, and the session
-  /// WebSocket may drop while comments still arrive. In an active program
-  /// either one would clear the count on every retry.
+  /// The message alone is not enough: a new stream may start with messages that
+  /// were sent before it was opened, and the session WebSocket may drop while
+  /// comments still arrive. In an active program either one would clear the
+  /// count on every retry.
   @visibleForTesting
   static const Duration liveStreamStableDuration = Duration(seconds: 5);
 
