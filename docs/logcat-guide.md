@@ -99,6 +99,8 @@ adb logcat -d -v time -b crash
 | 任意 | `[TimeshiftViewUriResolver] session failed:` | × | 終了した番組用の視聴 WebSocket で例外が起きた |
 | 任意 | `[CommentPostWsConnector]` | × | コメント投稿用の接続に失敗した、または認証方法を切り替えた |
 
+リリースビルドの `[FlutterError]` と `[PlatformDispatcher.onError]` のスタックトレースは、難読化されていて、そのままでは読めません。戻し方は [debug-info-policy.md](debug-info-policy.md) にあります。
+
 #### 視聴 WebSocket の読み方
 
 `[SessionWsClient] connect:` の行は、次の順に出ます。
@@ -111,7 +113,7 @@ adb logcat -d -v time -b crash
 
 `startWatching sent` の後、コメントサーバーの接続先が届かずに時間切れになっても、logcat には何も出ません。[4 章](#4-logcat-に出ないものの調べ方)のエラーコードで確かめてください。
 
-`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。
+`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。リリースビルドでは `falling back to WebSocket` が出ないので、`mode=full` の行がフォールバックの手がかりになります。
 
 ### 受信と再接続
 
@@ -129,7 +131,7 @@ adb logcat -d -v time -b crash
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
 | 必須 | `[SelectScreen] follow program tapped:` | × | フォロー中の番組か自分の放送をタップした。直後に `startConnection(source=follow-program` か `connect skipped(` が続く |
-| 必須 | `Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた |
+| 必須 | `Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた（`[クラス名]` なし） |
 | 任意 | `[MyProgramRepository]` | × | 自分の放送をどの経路で取得したか。`cache=Hit` / `cache=Miss` / `cache=Expire` は予備の経路のキャッシュの状態 |
 | 任意 | `Error fetching own program from` | × | 自分の放送の取得で例外が起きた（`[クラス名]` なし） |
 
@@ -173,13 +175,11 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | 終了した番組のコメント取得 | `NdgrTimeshiftClient` / `TimeshiftFetchController` | `Timeshift fetch failed`、`Timeshift event error:` |
 | フォロー中の番組一覧 | `FollowProgramRepository` | `Failed to fetch follow programs: HTTP`、`Error fetching follow programs:` |
 
-リリースビルドの `[FlutterError]` と `[PlatformDispatcher.onError]` のスタックトレースは、難読化されていて、そのままでは読めません。戻し方は [debug-info-policy.md](debug-info-policy.md) にあります。
-
 ### アプリの「デバッグモード」（リリースビルドでも使える）
 
 設定画面の「デバッグ」にある「デバッグモード」をオンにすると、コメント画面に次の情報が出ます。
 
-- ステータスバーを開いたとき: `最終受信: ` の時刻と、`再接続: ` の回数（再接続に成功すると 0 に戻る）
+- ステータスバーを開いたとき: `最終受信:` の時刻と、`再接続:` の回数（再接続に成功すると 0 に戻る）
 - 接続に失敗したときのメッセージ: `[code: …]` のエラーコードと `原因:`
 
 エラーコードの意味は次のとおりです。
@@ -212,12 +212,12 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 - [ ] `startConnection(` が出て、`=> true` になっているか。出ていなければ `connect skipped(` の理由は何か
 - [ ] `Resolved NDGR endpoint via programinfo API` と `falling back to WebSocket` のどちらに進んだか
 - [ ] フォールバックしたなら、`[SessionWsClient] connect:` はどの段階で止まったか
-- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続: ` の回数（つなぎ直している間だけ 1 以上になる）はどうか
+- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続:` の回数（つなぎ直している間だけ 1 以上になる）はどうか
 - [ ] `[FlutterError]` か `[PlatformDispatcher.onError]` が出ていないか
 
 ## 6. 共有する前に伏せるもの
 
-ログには、個人や番組を特定できる値が残ります。リリースビルドのログも同じです。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
+ログには、個人や番組を特定できる値が残ります。リリースビルドのログにも、番組 ID や例外の文言が出ます。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
 
 | 伏せるもの | 出る場所の例 |
 |---|---|
