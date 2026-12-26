@@ -1153,6 +1153,46 @@ class AndroidTtsSpeakerTest {
         factory.completePendingInit(TextToSpeech.SUCCESS)
         assertTrue(initJob.await().isSuccess)
     }
+
+    @Test
+    fun `speaker becomes ready only after its progress listener is set`() = runBlocking {
+        val factory = FakeTextToSpeechFactory()
+        val speaker = AndroidTtsSpeaker(factory)
+        val initJob = async { speaker.initialize() }
+        factory.awaitPendingInit()
+        var readyTooEarly: Boolean? = null
+        factory.createdEngines.first().onProgressListenerSet = {
+            readyTooEarly = speaker.isReady()
+        }
+
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertTrue(initJob.await().isSuccess)
+        assertEquals(false, readyTooEarly)
+        assertTrue(speaker.isReady())
+    }
+
+    @Test
+    fun `initialize gives up on an engine that never reports and can be retried`() = runBlocking {
+        val factory = FakeTextToSpeechFactory()
+        val speaker = AndroidTtsSpeaker(factory, initTimeoutMs = 500)
+
+        assertTrue(withTimeout(5_000) { speaker.initialize() }.isFailure)
+        assertFalse(speaker.isReady())
+        val silentEngine = factory.createdEngines.first()
+        assertEquals("the silent engine must be shut down", 1, silentEngine.shutdownCount)
+
+        val retryJob = async { speaker.initialize() }
+        waitUntil("the retry must create a new engine") { factory.createCount == 2 }
+        // The silent engine reports first; it must not make the new one ready.
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertFalse("a late result must be ignored", speaker.isReady())
+        assertEquals("a late connection must be released", 2, silentEngine.shutdownCount)
+
+        factory.completePendingInit(TextToSpeech.SUCCESS)
+        assertTrue(retryJob.await().isSuccess)
+        assertTrue(speaker.isReady())
+        assertEquals(0, factory.createdEngines.last().shutdownCount)
+    }
 }
 
 /**

@@ -565,6 +565,26 @@ class SpeechControllerProcessAndroidTtsContractTest {
     }
 
     @Test
+    fun `start fails when reconnecting fails and works once the engine is back`() = runBlocking {
+        val speaker = FakeTtsSpeaker().apply {
+            readyOverride = false
+            initializeResult = Result.failure(IllegalStateException("engine is disabled"))
+        }
+        val controller = newController(ttsSpeaker = speaker)
+        try {
+            assertTrue(controller.start().isFailure)
+            assertFalse(controller.getStatus().started)
+
+            speaker.readyOverride = true
+            speaker.initializeResult = Result.success(Unit)
+            assertTrue(controller.start().isSuccess)
+            assertTrue(controller.getStatus().started)
+        } finally {
+            controller.release()
+        }
+    }
+
+    @Test
     fun `start leaves android tts alone when VOICEVOX is selected`() = runBlocking {
         settings.save(SpeechSettings(engineType = EngineType.VOICEVOX))
         val speaker = FakeTtsSpeaker()

@@ -129,6 +129,9 @@ internal class FakeTextToSpeechAdapter(
     @Volatile
     var speakResult: Int = TextToSpeech.SUCCESS
 
+    /** Runs when the progress listener is registered (issue #983). */
+    var onProgressListenerSet: () -> Unit = {}
+
     val shutdownCount: Int get() = shutdownCounter.get()
 
     val stopCount: Int get() = stopCounter.get()
@@ -204,6 +207,7 @@ internal class FakeTextToSpeechAdapter(
 
     override fun setOnUtteranceProgressListener(listener: UtteranceProgressListener): Int {
         progressListeners.add(listener)
+        onProgressListenerSet()
         return TextToSpeech.SUCCESS
     }
 }
