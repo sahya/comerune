@@ -168,6 +168,19 @@ void main() {
       expect(result.stderr as String, contains('WARNING'));
     }, skip: skipReason);
 
+    test('does not download the Linux SDK on another platform', () {
+      final ProcessResult result = _runWithScript(r'''
+uname() { echo "Darwin arm64"; }
+curl() { echo "curl was called"; return 1; }
+main
+''', home: tempDir);
+
+      expect(result.exitCode, isNot(0));
+      expect(result.stdout as String, isNot(contains('curl was called')));
+      expect(result.stderr as String, contains('Darwin arm64'));
+      expect(Directory('${tempDir.path}/tools').existsSync(), isFalse);
+    }, skip: skipReason);
+
     test('an interrupted extraction does not look like an installed SDK', () {
       // The archive holds bin/flutter first, then is cut off mid-file.
       final ProcessResult result = _runWithScript(r'''
@@ -179,6 +192,7 @@ head -c 300000 /dev/zero > "$src/flutter/rest"
 tar -C "$src" -cf "$src/full.tar" flutter/bin flutter/rest
 head -c 100000 "$src/full.tar" > "$src/cut.tar"
 FLUTTER_SHA256="$(sha256sum "$src/cut.tar" | awk '{ print $1 }')"
+uname() { echo "Linux x86_64"; }
 curl() {
   while [ "$1" != "-o" ]; do shift; done
   cp "$HOME/src/cut.tar" "$2"

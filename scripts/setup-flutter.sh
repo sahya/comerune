@@ -76,6 +76,15 @@ main() {
     exit 1
   fi
 
+  # FLUTTER_SHA256 and the URL below are for the Linux x64 archive only.
+  local platform
+  platform="$(uname -sm)"
+  if [ "$platform" != "Linux x86_64" ]; then
+    error "Cannot install Flutter automatically on $platform."
+    error "Install Flutter $FLUTTER_VERSION to $FLUTTER_DIR manually."
+    exit 1
+  fi
+
   info "Installing Flutter SDK $FLUTTER_VERSION ($FLUTTER_CHANNEL) to $FLUTTER_DIR ..."
   mkdir -p "$HOME/tools"
 
