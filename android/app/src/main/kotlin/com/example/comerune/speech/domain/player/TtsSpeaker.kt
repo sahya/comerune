@@ -15,7 +15,13 @@ interface TtsSpeaker {
      *
      * Contract:
      * - Idempotent: calling [initialize] on an already-ready speaker returns
-     *   [Result.success] without recreating the native engine.
+     *   [Result.success] without recreating the native engine, as long as
+     *   that engine is still connected.
+     * - Reconnecting: if the native engine was lost after a successful init,
+     *   [initialize] replaces it. [isReady] alone does not detect the loss, so
+     *   callers must not skip [initialize] just because it returns `true`.
+     * - Bounded: an engine that never reports its init result must end in a
+     *   failure, because starting speech waits for this call.
      * - Concurrent-safe: overlapping calls must not spawn multiple native
      *   engine instances.
      * - Retry-safe: if a previous call failed, the next call may recreate the
