@@ -15,6 +15,7 @@ import '../../app_logging.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
+import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
 import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
@@ -53,6 +54,7 @@ import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
 import 'tts_settings_screen.dart';
 import '../widgets/timeshift_fetch_panel.dart';
+import '../widgets/timeshift_notice_area.dart';
 import 'user_detail_sheet.dart';
 
 const String kLegacyUnsupportedFormatMessage = 'legacy: 未対応フォーマット';
@@ -612,6 +614,7 @@ class CommentScreen extends StatefulWidget {
     this.commentPostController,
     this.userSessionLoader,
     this.timeshiftFetchController,
+    this.timeshiftUnavailableReason,
     this.broadcastControlRepository,
     this.clock,
     this.recentBroadcastStats,
@@ -709,10 +712,13 @@ class CommentScreen extends StatefulWidget {
   final Future<String> Function()? userSessionLoader;
 
   /// Fetches the comments of an ended program (timeshift). Drives the fetch
-  /// panel, and tells this screen when a fetch finishes so it can show the
-  /// "showing timeshift comments" SnackBar (Issue #1071). When `null`, both
-  /// are skipped.
+  /// panel, and tells this screen when a fetch finishes so it can count the
+  /// open stats again (Issue #1071). When `null`, both are skipped.
   final TimeshiftFetchController? timeshiftFetchController;
+
+  /// Why this ended program's comments could not be fetched, shown above the
+  /// comment list while it is non-null.
+  final TimeshiftUnavailableReason? timeshiftUnavailableReason;
 
   /// Optional repository used to end the user's own broadcast from the
   /// AppBar overflow menu. When `null`, the "配信を終了" menu entry is
@@ -849,10 +855,10 @@ class _CommentScreenState extends State<CommentScreen>
   /// Used to freeze the status-bar elapsed timer display.
   DateTime? _endedAt;
 
-  /// Stats captured when the broadcast ends. Non-null implies the
-  /// post-broadcast stats panel is rendered; null means it is not.
-  /// Held so the user can re-open the panel after minimizing or
-  /// dismissing the end-of-broadcast SnackBar.
+  /// Stats captured when the broadcast ends, or when the user opens the stats
+  /// of a timeshift. Non-null implies the stats panel is rendered; null means
+  /// it is not.
+  /// Held after a live broadcast so the user can re-open the minimized panel.
   CommentLogStats? _pendingStats;
   List<AppMessage> _pendingStatsMessages = const <AppMessage>[];
 
@@ -865,11 +871,6 @@ class _CommentScreenState extends State<CommentScreen>
   /// [CommentScreen.timeshiftFetchController], so the end of a fetch can be
   /// told apart from its progress notifications.
   TimeshiftFetchStatus? _lastTimeshiftFetchStatus;
-
-  /// Issue #1071: whether the "showing timeshift comments" SnackBar was
-  /// already shown for the program being fetched. Cleared when the fetch
-  /// is reset for another program.
-  bool _timeshiftNoticeShown = false;
   late CommentSortOrder _sortOrder = widget.commentSortOrder;
   final Set<String> _pinnedMessageIds = <String>{};
   bool _touchActive = false;
@@ -1832,6 +1833,11 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  bool get _isCommentInputBarShown =>
+      kCommentPostFeatureEnabled &&
+      _commentInputExpanded &&
+      widget.commentPostController != null;
+
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
   /// UX-1). Posted in a post-frame callback so callers from inside a
@@ -1859,6 +1865,11 @@ class _CommentScreenState extends State<CommentScreen>
           key: const Key('speech-error-snackbar'),
           content: const Text('読み上げエンジンでエラーが発生しました'),
           duration: const Duration(seconds: 6),
+          // Without this, Flutter never times out a SnackBar that has an
+          // action: it stays on the next screens and holds back every later
+          // one. Only screen reader users keep it, because they need time to
+          // reach the action.
+          persist: MediaQuery.accessibleNavigationOf(context),
           action: settingsStore == null
               // When no SettingsStore is wired (rare, e.g. in tests
               // without persistence), drop the action button — there is
@@ -3672,6 +3683,10 @@ class _CommentScreenState extends State<CommentScreen>
                     onCancel: () => widget.timeshiftFetchController!.cancel(),
                     onRetry: () =>
                         widget.timeshiftFetchController!.fetchMore(500),
+                    isStatsOpen: _statsPanelExpanded,
+                    onToggleStats: _hasTimeshiftStats
+                        ? _toggleTimeshiftStats
+                        : null,
                   ),
                 if (_pinnedMessageIds.isNotEmpty)
                   _PinnedCommentsSection(
@@ -3702,185 +3717,222 @@ class _CommentScreenState extends State<CommentScreen>
                     onTap: widget.callbacks.onSpeechMuteToggled,
                   ),
                 Expanded(
-                  child: Stack(
-                    children: <Widget>[
-                      if (showSearchEmptyState)
-                        Builder(
-                          key: const Key('comment-search-empty'),
-                          builder: (BuildContext context) {
-                            // Show the user's query in the empty state so they
-                            // can confirm what was searched for. Truncate long
-                            // queries to keep the AppBar-below area tidy.
-                            //
-                            // Truncate by grapheme cluster (via the
-                            // `characters` package) rather than UTF-16 code
-                            // units so we never slice an emoji / surrogate
-                            // pair in half and render `\uFFFD`.
-                            final String trimmedQuery = _searchQuery.trim();
-                            final Characters queryChars =
-                                trimmedQuery.characters;
-                            final String displayQuery = queryChars.length > 20
-                                ? '${queryChars.take(20)}...'
-                                : trimmedQuery;
-                            final String emptyMessage =
-                                '"$displayQuery" は見つかりません';
-                            // The visible text keeps the quotes for visual
-                            // emphasis, but the Semantics label drops them so
-                            // screen readers (e.g. TalkBack) do not literally
-                            // announce "double quote".
-                            final String semanticsLabel =
-                                '検索結果: $displayQuery は見つかりません';
-                            return Center(
-                              child: Semantics(
-                                label: semanticsLabel,
-                                child: Text(emptyMessage),
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints area) => Column(
+                      children: <Widget>[
+                        TimeshiftNoticeArea(
+                          reason: widget.timeshiftUnavailableReason,
+                          child: Stack(
+                            children: <Widget>[
+                              if (showSearchEmptyState)
+                                Builder(
+                                  key: const Key('comment-search-empty'),
+                                  builder: (BuildContext context) {
+                                    // Show the user's query in the empty state so they
+                                    // can confirm what was searched for. Truncate long
+                                    // queries to keep the AppBar-below area tidy.
+                                    //
+                                    // Truncate by grapheme cluster (via the
+                                    // `characters` package) rather than UTF-16 code
+                                    // units so we never slice an emoji / surrogate
+                                    // pair in half and render `\uFFFD`.
+                                    final String trimmedQuery = _searchQuery
+                                        .trim();
+                                    final Characters queryChars =
+                                        trimmedQuery.characters;
+                                    final String displayQuery =
+                                        queryChars.length > 20
+                                        ? '${queryChars.take(20)}...'
+                                        : trimmedQuery;
+                                    final String emptyMessage =
+                                        '"$displayQuery" は見つかりません';
+                                    // The visible text keeps the quotes for visual
+                                    // emphasis, but the Semantics label drops them so
+                                    // screen readers (e.g. TalkBack) do not literally
+                                    // announce "double quote".
+                                    final String semanticsLabel =
+                                        '検索結果: $displayQuery は見つかりません';
+                                    return Center(
+                                      child: Semantics(
+                                        label: semanticsLabel,
+                                        child: Text(emptyMessage),
+                                      ),
+                                    );
+                                  },
+                                )
+                              else
+                                Listener(
+                                  onPointerDown: (_) {
+                                    _touchActive = true;
+                                  },
+                                  onPointerUp: (_) {
+                                    _touchActive = false;
+                                    _checkAutoScrollResume();
+                                  },
+                                  onPointerCancel: (_) {
+                                    _touchActive = false;
+                                    _checkAutoScrollResume();
+                                  },
+                                  child: ListView.builder(
+                                    key: const Key('comment-list'),
+                                    controller: _scrollController,
+                                    itemCount: sortedMessages.length,
+                                    itemBuilder:
+                                        (BuildContext context, int index) {
+                                          final AppMessage message =
+                                              sortedMessages[index];
+                                          final int? userColor =
+                                              message.userId != null
+                                              ? widget
+                                                    .contentFilter
+                                                    .userColorMap[message
+                                                    .userId!]
+                                              : null;
+                                          return _CommentRow(
+                                            message: message,
+                                            themeColors: themeColors,
+                                            resolvedUserName:
+                                                _resolveDisplayName(message),
+                                            showUserName: widget.showUserName,
+                                            fontSize: widget.commentFontSize,
+                                            textScaler: textScaler,
+                                            starPrefixHidingEnabled: widget
+                                                .contentFilter
+                                                .starPrefixHidingEnabled,
+                                            commentTwoLineEnabled:
+                                                widget.commentTwoLineEnabled,
+                                            commentTwoLineMetaFontPercent: widget
+                                                .commentTwoLineMetaFontPercent,
+                                            zebraStripingEnabled: widget
+                                                .commentZebraStripingEnabled,
+                                            emphasizeGiftNicoadComment: widget
+                                                .contentFilter
+                                                .emphasizeGiftNicoadComment,
+                                            showCommentNo: widget.showCommentNo,
+                                            commentIndex: index,
+                                            userColor: userColor != null
+                                                ? colorFromARGB32(userColor)
+                                                : null,
+                                            onLongPress: () =>
+                                                _showCommentActions(message),
+                                            onOpenUrl: _showUrlConfirmDialog,
+                                            beginAt: widget.programInfo.beginAt,
+                                            ngMatcher: _ngMatcher,
+                                            normalizedSearchQuery:
+                                                _normalizedSearchQuery.isEmpty
+                                                ? null
+                                                : _normalizedSearchQuery,
+                                          );
+                                        },
+                                  ),
+                                ),
+                              // Tap-outside-to-close backdrop. Active only while
+                              // the input overlay is expanded so regular list taps
+                              // (long-press, URL open, etc.) remain unaffected in
+                              // the normal state. While a send is in flight the
+                              // backdrop does not dismiss the bar — otherwise a
+                              // stray tap would tear the expanded UI out from
+                              // under an in-progress submission.
+                              if (_commentInputExpanded)
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    key: const Key('comment-input-backdrop'),
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: _commentInputSending
+                                        ? null
+                                        : _collapseCommentInput,
+                                  ),
+                                ),
+                              if (!_autoScrollEnabled)
+                                Positioned(
+                                  right: 12,
+                                  bottom:
+                                      _shouldShowCommentPostFab ||
+                                          _shouldShowReconnectFab(status)
+                                      ? 72
+                                      : 12,
+                                  child: FloatingActionButton.small(
+                                    key: const Key('scroll-to-latest-button'),
+                                    onPressed: _scrollToLatest,
+                                    tooltip: '最新までスクロール',
+                                    child: Icon(
+                                      _sortOrder == CommentSortOrder.ascending
+                                          ? Icons.arrow_downward
+                                          : Icons.arrow_upward,
+                                    ),
+                                  ),
+                                ),
+                              if (_shouldShowCommentPostFab)
+                                Positioned(
+                                  right: 12,
+                                  bottom: 12,
+                                  child: CommentPostFab(
+                                    onPressed: _expandCommentInput,
+                                  ),
+                                ),
+                              if (_shouldShowReconnectFab(status))
+                                Positioned(
+                                  right: 12,
+                                  bottom: 12,
+                                  child: _ReconnectFab(
+                                    key: const Key('reconnect-button'),
+                                    onPressed:
+                                        widget.callbacks.onReconnectSameLv,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (_pendingStats != null)
+                          ConstrainedBox(
+                            // Large text on a small screen leaves less than the height
+                            // the panel would like to have.
+                            constraints: BoxConstraints(
+                              maxHeight: area.maxHeight,
+                            ),
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              // The input bar below the panel has its own bottom inset.
+                              removeBottom: _isCommentInputBarShown,
+                              child: CommentLogStatsPanel(
+                                key: const Key('stats-panel'),
+                                stats: _pendingStats!,
+                                themeMode: widget.themeMode,
+                                expanded: _statsPanelExpanded,
+                                // A connection the user stopped is not the end of the
+                                // broadcast.
+                                showsBroadcastEnded:
+                                    status == ConnectionStatus.ended &&
+                                    !_isOpenedEndedProgram(status),
+                                minimizable: !_isOpenedEndedProgram(status),
+                                programTitle: widget.programInfo.programTitle,
+                                lv: widget.programInfo.lv,
+                                highlightPickupEnabled:
+                                    widget.statistics.highlightPickupEnabled,
+                                messages: _pendingStatsMessages,
+                                ngUserIds: widget.contentFilter.ngUserIds,
+                                onBarTapped: (int minuteOffset) {
+                                  _closeStatsPanel();
+                                  _scrollToMinuteOffset(minuteOffset);
+                                },
+                                onPeakTapped: (int minuteOffset) {
+                                  _closeStatsPanel();
+                                  _scrollToMinuteOffset(minuteOffset);
+                                },
+                                onToggleExpanded: _toggleStatsPanelExpanded,
                               ),
-                            );
-                          },
-                        )
-                      else
-                        Listener(
-                          onPointerDown: (_) {
-                            _touchActive = true;
-                          },
-                          onPointerUp: (_) {
-                            _touchActive = false;
-                            _checkAutoScrollResume();
-                          },
-                          onPointerCancel: (_) {
-                            _touchActive = false;
-                            _checkAutoScrollResume();
-                          },
-                          child: ListView.builder(
-                            key: const Key('comment-list'),
-                            controller: _scrollController,
-                            itemCount: sortedMessages.length,
-                            itemBuilder: (BuildContext context, int index) {
-                              final AppMessage message = sortedMessages[index];
-                              final int? userColor = message.userId != null
-                                  ? widget.contentFilter.userColorMap[message
-                                        .userId!]
-                                  : null;
-                              return _CommentRow(
-                                message: message,
-                                themeColors: themeColors,
-                                resolvedUserName: _resolveDisplayName(message),
-                                showUserName: widget.showUserName,
-                                fontSize: widget.commentFontSize,
-                                textScaler: textScaler,
-                                starPrefixHidingEnabled: widget
-                                    .contentFilter
-                                    .starPrefixHidingEnabled,
-                                commentTwoLineEnabled:
-                                    widget.commentTwoLineEnabled,
-                                commentTwoLineMetaFontPercent:
-                                    widget.commentTwoLineMetaFontPercent,
-                                zebraStripingEnabled:
-                                    widget.commentZebraStripingEnabled,
-                                emphasizeGiftNicoadComment: widget
-                                    .contentFilter
-                                    .emphasizeGiftNicoadComment,
-                                showCommentNo: widget.showCommentNo,
-                                commentIndex: index,
-                                userColor: userColor != null
-                                    ? colorFromARGB32(userColor)
-                                    : null,
-                                onLongPress: () => _showCommentActions(message),
-                                onOpenUrl: _showUrlConfirmDialog,
-                                beginAt: widget.programInfo.beginAt,
-                                ngMatcher: _ngMatcher,
-                                normalizedSearchQuery:
-                                    _normalizedSearchQuery.isEmpty
-                                    ? null
-                                    : _normalizedSearchQuery,
-                              );
-                            },
-                          ),
-                        ),
-                      // Tap-outside-to-close backdrop. Active only while
-                      // the input overlay is expanded so regular list taps
-                      // (long-press, URL open, etc.) remain unaffected in
-                      // the normal state. While a send is in flight the
-                      // backdrop does not dismiss the bar — otherwise a
-                      // stray tap would tear the expanded UI out from
-                      // under an in-progress submission.
-                      if (_commentInputExpanded)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            key: const Key('comment-input-backdrop'),
-                            behavior: HitTestBehavior.translucent,
-                            onTap: _commentInputSending
-                                ? null
-                                : _collapseCommentInput,
-                          ),
-                        ),
-                      if (!_autoScrollEnabled)
-                        Positioned(
-                          right: 12,
-                          bottom:
-                              _shouldShowCommentPostFab ||
-                                  _shouldShowReconnectFab(status)
-                              ? 72
-                              : 12,
-                          child: FloatingActionButton.small(
-                            key: const Key('scroll-to-latest-button'),
-                            onPressed: _scrollToLatest,
-                            tooltip: '最新までスクロール',
-                            child: Icon(
-                              _sortOrder == CommentSortOrder.ascending
-                                  ? Icons.arrow_downward
-                                  : Icons.arrow_upward,
                             ),
                           ),
-                        ),
-                      if (_shouldShowCommentPostFab)
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          child: CommentPostFab(onPressed: _expandCommentInput),
-                        ),
-                      if (_shouldShowReconnectFab(status))
-                        Positioned(
-                          right: 12,
-                          bottom: 12,
-                          child: _ReconnectFab(
-                            key: const Key('reconnect-button'),
-                            onPressed: widget.callbacks.onReconnectSameLv,
-                          ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-                if (_pendingStats != null)
-                  CommentLogStatsPanel(
-                    key: const Key('stats-panel'),
-                    stats: _pendingStats!,
-                    themeMode: widget.themeMode,
-                    expanded: _statsPanelExpanded,
-                    programTitle: widget.programInfo.programTitle,
-                    lv: widget.programInfo.lv,
-                    highlightPickupEnabled:
-                        widget.statistics.highlightPickupEnabled,
-                    messages: _pendingStatsMessages,
-                    ngUserIds: widget.contentFilter.ngUserIds,
-                    onBarTapped: (int minuteOffset) {
-                      _minimizeStatsPanel();
-                      _scrollToMinuteOffset(minuteOffset);
-                    },
-                    onPeakTapped: (int minuteOffset) {
-                      _minimizeStatsPanel();
-                      _scrollToMinuteOffset(minuteOffset);
-                    },
-                    onToggleExpanded: _toggleStatsPanelExpanded,
-                  ),
                 // Issue #580 / #581: 入力バーは FAB タップ経由でしか展開
                 // できないため、FAB を `kCommentPostFeatureEnabled` でゲート
                 // していれば実質的に到達しないが、将来別経路から
                 // `_commentInputExpanded` を true にする変更が入った場合の
                 // 防御として、ここでもフラグを評価する。
-                if (kCommentPostFeatureEnabled &&
-                    _commentInputExpanded &&
-                    widget.commentPostController != null)
+                if (_isCommentInputBarShown)
                   CommentInputBar(
                     key: const Key('comment-input-bar'),
                     isBroadcaster: _isBroadcaster,
@@ -4393,8 +4445,8 @@ class _CommentScreenState extends State<CommentScreen>
     _updateEndedAtForStatus(currentStatus);
 
     // Issue #1071: opening a program that had already ended is not the end
-    // of a broadcast. Its comments come from the timeshift fetch, and
-    // [_handleTimeshiftFetchChanged] tells the user about them instead.
+    // of a broadcast. Its comments come from the timeshift fetch, and the
+    // user opens their stats from [TimeshiftFetchPanel].
     if (!_isStoppingForExit &&
         _isStatsTrigger(currentStatus) &&
         !_isOpenedEndedProgram(currentStatus)) {
@@ -4873,9 +4925,8 @@ class _CommentScreenState extends State<CommentScreen>
   /// Feedback contract on completion:
   /// - **success / `CONFLICT (already-ended)`**: this method shows no
   ///   SnackBar. The server-side end closes the streaming connection and
-  ///   the existing `_showStatsPanel` flow surfaces the standard
-  ///   "放送が終了しました" SnackBar + auto-expanded stats panel. Showing
-  ///   our own SnackBar here would race with that one.
+  ///   the existing `_showStatsPanel` flow expands the stats panel, whose
+  ///   heading says "放送が終了しました". Our own SnackBar would cover it.
   /// - **other failure**: SnackBar with the localized
   ///   `broadcastControlErrorMessage('終了', result)` string. We do not
   ///   `hideCurrentSnackBar()` because higher-priority notifications
@@ -5537,16 +5588,7 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final CommentLogStats stats = CommentLogStats.fromMessages(
-      messagesForStatsAndLogs,
-      ngUserIds: widget.contentFilter.ngUserIds,
-    );
-
-    setState(() {
-      _pendingStats = stats;
-      _pendingStatsMessages = messagesForStatsAndLogs;
-      _statsPanelExpanded = true;
-    });
+    final CommentLogStats stats = _expandStatsPanel(messagesForStatsAndLogs);
 
     // Issue #767: hand the snapshot to the composition root so it can
     // memorise it as "the previous broadcast" for the next session's
@@ -5559,23 +5601,20 @@ class _CommentScreenState extends State<CommentScreen>
     // broadcaster). The callback is intentionally fire-and-forget; failures
     // in the receiver must not block the panel from being shown.
     _notifyBroadcastEndedStats(stats, messagesForStatsAndLogs);
+  }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      // NOTE: we intentionally do not call `clearSnackBars()` here so
-      // that higher-priority notifications (NG protection, send errors)
-      // stay visible even when the broadcast ends at the same moment.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          key: const Key('broadcast-ended-stats-snackbar'),
-          content: const Text('放送が終了しました'),
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(label: '統計を見る', onPressed: _reopenStatsPanel),
-        ),
-      );
+  /// Counts [messages] and shows the result in the expanded stats panel.
+  CommentLogStats _expandStatsPanel(List<AppMessage> messages) {
+    final CommentLogStats stats = CommentLogStats.fromMessages(
+      messages,
+      ngUserIds: widget.contentFilter.ngUserIds,
+    );
+    setState(() {
+      _pendingStats = stats;
+      _pendingStatsMessages = messages;
+      _statsPanelExpanded = true;
     });
+    return stats;
   }
 
   /// Issue #767: build a [RecentBroadcastStats] snapshot from the stats
@@ -5718,13 +5757,8 @@ class _CommentScreenState extends State<CommentScreen>
     );
   }
 
-  /// Issue #1071: shows the "showing timeshift comments" SnackBar once, when
-  /// the first fetch of an ended program's comments finishes with at least
-  /// one comment to summarize.
-  ///
-  /// Unlike [_showStatsPanel], this neither opens the stats panel by itself
-  /// nor records the stats as a finished broadcast: the user did not watch
-  /// it, so the saved history must stay as it was.
+  /// Counts the comments again when a fetch finishes while the timeshift stats
+  /// are open, so that they do not fall behind the comments on the screen.
   void _handleTimeshiftFetchChanged() {
     final TimeshiftFetchController? controller =
         widget.timeshiftFetchController;
@@ -5734,84 +5768,57 @@ class _CommentScreenState extends State<CommentScreen>
     final TimeshiftFetchStatus? previous = _lastTimeshiftFetchStatus;
     final TimeshiftFetchStatus current = controller.status;
     _lastTimeshiftFetchStatus = current;
-    if (current == previous) {
-      return;
-    }
-    if (current == TimeshiftFetchStatus.idle) {
-      _timeshiftNoticeShown = false;
-      return;
-    }
-    final bool fetchFinished =
-        previous == TimeshiftFetchStatus.fetching &&
-        (current == TimeshiftFetchStatus.paused ||
-            current == TimeshiftFetchStatus.completed);
-    if (!fetchFinished || _timeshiftNoticeShown) {
+    if (previous != TimeshiftFetchStatus.fetching ||
+        current == TimeshiftFetchStatus.fetching) {
       return;
     }
     // The fetched comments reach [CommentScreen.messages] when the parent
     // rebuilds, so they are counted after the next frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          _timeshiftNoticeShown ||
-          widget.connectionSupervisor.hasStreamedSinceConnectionStart ||
-          _messagesForStatsAndLogs().isEmpty) {
-        return;
+      if (mounted && _pendingStats != null) {
+        _showTimeshiftStats();
       }
-      _timeshiftNoticeShown = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          key: const Key('timeshift-comments-shown-snackbar'),
-          content: Text(AppStrings.timeshift.commentsShownSnackbar),
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(
-            label: AppStrings.timeshift.commentsShownStatsAction,
-            onPressed: _openTimeshiftStatsPanel,
-          ),
-        ),
-      );
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Issue #1071: opens the stats panel for the comments fetched so far.
-  /// Does nothing once the screen has left the ended state (for example
-  /// after a reconnect), like [_reopenStatsPanel].
-  void _openTimeshiftStatsPanel() {
-    if (!mounted || _endedAt == null) {
+  /// Whether an ended program is open and has comments to count.
+  bool get _hasTimeshiftStats =>
+      _isOpenedEndedProgram(widget.connectionSupervisor.status) &&
+      widget.messages.any(_shouldIncludeInStatsAndLogs);
+
+  /// Issue #1071: opens the stats of the timeshift comments fetched so far.
+  ///
+  /// Unlike [_showStatsPanel], this does not record the stats as a finished
+  /// broadcast: the user did not watch it, so the saved history must stay as
+  /// it was.
+  void _showTimeshiftStats() {
+    if (!mounted || !_hasTimeshiftStats) {
       return;
     }
-    final List<AppMessage> messagesForStats = _messagesForStatsAndLogs();
-    if (messagesForStats.isEmpty) {
-      return;
-    }
-    setState(() {
-      _pendingStats = CommentLogStats.fromMessages(
-        messagesForStats,
-        ngUserIds: widget.contentFilter.ngUserIds,
-      );
-      _pendingStatsMessages = messagesForStats;
-      _statsPanelExpanded = true;
-    });
+    _expandStatsPanel(_messagesForStatsAndLogs());
   }
 
-  /// Re-opens or expands the stats panel. Safe to call when stats are
-  /// no longer available (for example after a reconnect cleared them) —
-  /// it becomes a no-op.
-  void _reopenStatsPanel() {
-    if (!mounted || _pendingStats == null) {
-      return;
+  void _toggleTimeshiftStats() {
+    if (_statsPanelExpanded) {
+      _closeStatsPanel();
+    } else {
+      _showTimeshiftStats();
     }
-    setState(() {
-      _statsPanelExpanded = true;
-    });
   }
 
-  void _minimizeStatsPanel() {
+  /// Minimizes the stats of a broadcast watched live. The stats of a timeshift
+  /// go away completely, because [TimeshiftFetchPanel] can open them again.
+  void _closeStatsPanel() {
     if (!mounted) {
       return;
     }
     setState(() {
       _statsPanelExpanded = false;
+      if (_isOpenedEndedProgram(widget.connectionSupervisor.status)) {
+        _pendingStats = null;
+        _pendingStatsMessages = const <AppMessage>[];
+      }
     });
   }
 
@@ -5819,8 +5826,12 @@ class _CommentScreenState extends State<CommentScreen>
     if (!mounted) {
       return;
     }
+    if (_statsPanelExpanded) {
+      _closeStatsPanel();
+      return;
+    }
     setState(() {
-      _statsPanelExpanded = !_statsPanelExpanded;
+      _statsPanelExpanded = true;
     });
   }
 
