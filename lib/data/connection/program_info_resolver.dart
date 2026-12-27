@@ -563,8 +563,9 @@ class ProgramInfoResolver {
 
   /// The program whose watch page, read after a programinfo 401, did not
   /// say it has ended. While it stays set, another 401 for it skips the
-  /// watch page, so a logged-out user watching a live program does not
-  /// download the page on every reconnect (Issue #1064).
+  /// watch page (Issue #1064). The caller may still read the page for its
+  /// WebSocket URL, and then sees whether the program has ended
+  /// (Issue #1109).
   String? _lvNotEndedAfterUnauthorized;
 
   /// Forgets which program the watch page showed as not ended. Call when
