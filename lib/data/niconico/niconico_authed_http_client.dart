@@ -139,8 +139,8 @@ abstract class NiconicoAuthedHttpClient {
         final Object? meta = decoded['meta'];
         appDebugLogLazy(() => '[$logName] $operationName meta: $meta');
         if (meta is Map<String, dynamic>) {
-          errorCode = meta['errorCode'] as String?;
-          errorMessage = meta['errorMessage'] as String?;
+          errorCode = _asStringOrNull(meta['errorCode']);
+          errorMessage = _asStringOrNull(meta['errorMessage']);
           appDebugLogLazy(
             () =>
                 '[$logName] $operationName meta.errorCode=$errorCode '
@@ -151,7 +151,7 @@ abstract class NiconicoAuthedHttpClient {
         if (errorMessage == null) {
           final Object? data = decoded['data'];
           if (data is Map<String, dynamic>) {
-            errorMessage = data['message'] as String?;
+            errorMessage = _asStringOrNull(data['message']);
             appDebugLogLazy(
               () => '[$logName] $operationName data.message=$errorMessage',
             );
@@ -175,6 +175,11 @@ abstract class NiconicoAuthedHttpClient {
       errorMessage: errorMessage,
     );
   }
+
+  /// Drops a value of another type, so that an unexpected error body does not
+  /// hide the HTTP status behind a cast `TypeError`.
+  static String? _asStringOrNull(Object? value) =>
+      value is String ? value : null;
 
   /// Maps common HTTP status codes to readable error code strings.
   ///
