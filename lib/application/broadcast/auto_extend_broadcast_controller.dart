@@ -374,7 +374,9 @@ class AutoExtendBroadcastController {
       return _NextStep.recheck;
     }
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
-    if (record != null && !guard.hasMoved(_programId, record)) {
+    if (record != null &&
+        !guard.hasMoved(_programId, record) &&
+        !(record.isReported && guard.isSettled(_programId, record))) {
       if (record.isOpen) {
         guard.markUnconfirmed(record);
         return _reportResult();

@@ -495,6 +495,56 @@ void main() {
         });
       });
 
+      test('does not wait for ever for the automatic one', () {
+        fakeAsync((FakeAsync async) {
+          final _Broadcaster user = _Broadcaster(async)..switchOn();
+          user.server.latency = const Duration(hours: 1);
+
+          async.elapse(const Duration(minutes: 25, seconds: 25));
+          user.press();
+          async.elapse(const Duration(seconds: 15));
+
+          expect(user.server.sends, hasLength(1));
+          expect(user.results, <String>['stillChecking']);
+        });
+      });
+
+      test('a lost response does not hold up the next one', () {
+        fakeAsync((FakeAsync async) {
+          final _Broadcaster user = _Broadcaster(async)..switchOn();
+          user.server.latency = const Duration(hours: 1);
+          async.elapse(const Duration(minutes: 25, seconds: 25));
+
+          // It went through, only the response does not arrive.
+          user.server.endAt = _at(60);
+          user.press();
+          async.elapse(const Duration(seconds: 15));
+          expect(user.results, <String>['alreadyExtended 30']);
+
+          user.server.latency = Duration.zero;
+          user.press();
+          async.elapse(const Duration(seconds: 15));
+          expect(user.server.sends, hasLength(2));
+          expect(user.results.last, 'extended 30');
+        });
+      });
+
+      test('a manual one the user knows of is not taken for automatic', () {
+        fakeAsync((FakeAsync async) {
+          final _Broadcaster user = _Broadcaster(async)..switchOn();
+          user.server.isReadable = false;
+
+          user.press();
+          async.flushMicrotasks();
+          expect(user.results, <String>['extended 30']);
+          user.switchOn();
+          async.elapse(const Duration(minutes: 60));
+
+          expect(user.server.sends, hasLength(1));
+          expect(user.messages, <String>['自動 失敗']);
+        });
+      });
+
       test('extended while the dialog was open: the user decides again', () {
         fakeAsync((FakeAsync async) {
           final _Broadcaster user = _Broadcaster(async)..switchOn();

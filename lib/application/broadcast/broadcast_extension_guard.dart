@@ -120,6 +120,7 @@ class BroadcastExtensionGuard {
       .._sendCount += 1
       .._isManual = isManual
       .._isReported = false
+      .._isDoubtTold = false
       .._response = Completer<void>();
     return record;
   }

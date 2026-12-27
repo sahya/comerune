@@ -52,6 +52,9 @@ class ManualBroadcastExtender {
   /// The user is waiting in front of the dialog, so give up on reading soon.
   static const Duration _readTimeout = Duration(seconds: 5);
 
+  /// Longer than a request to extend normally takes to fail.
+  static const Duration _answerTimeout = Duration(seconds: 15);
+
   /// Extends the program by [minutes], unless that might extend it twice.
   ///
   /// [knownEndAt] is the end time that this app knew when the user started to
@@ -62,7 +65,11 @@ class ManualBroadcastExtender {
     required int minutes,
     required DateTime? knownEndAt,
   }) async {
-    await guard.recordOf(programId)?.answered;
+    // When this takes too long, [_checkEarlier] finds that it is still awaited.
+    await guard
+        .recordOf(programId)
+        ?.answered
+        .timeout(_answerTimeout, onTimeout: () {});
 
     final ManualExtensionResult? earlier = await _checkEarlier(
       programId,
@@ -83,8 +90,9 @@ class ManualBroadcastExtender {
     // end time of right now, that would look like the result of this one.
     final BroadcastExtensionRecord? last = guard.recordOf(programId);
     final bool isRead = await _read(programId, userSession);
-    if (!identical(guard.recordOf(programId), last) ||
-        (last?.isSending ?? false)) {
+    final bool isAwaited =
+        last != null && last.isSending && !guard.hasMoved(programId, last);
+    if (isAwaited || !identical(guard.recordOf(programId), last)) {
       // The automatic one was sent in the meantime.
       return extend(
         programId: programId,
