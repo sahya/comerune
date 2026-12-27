@@ -63,5 +63,46 @@ void main() {
             'MyProgramRepository should log cache=Expire for logcat tracing',
       );
     });
+
+    test('keywords in docs/logcat-guide.md exist in the code', () {
+      final List<String> sources = Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File file) => file.path.endsWith('.dart'))
+          .map((File file) => file.readAsStringSync())
+          .toList();
+      // The keyword cell of a table row such as "| 必須 | `keyword` | × | … |".
+      final RegExp keywordCell = RegExp(
+        r'^\| (?:必須|任意) \| (.+?) \| [○×] \|',
+        multiLine: true,
+      );
+      final RegExp codeSpan = RegExp('`([^`]+)`');
+      final Iterable<String> keywords = keywordCell
+          .allMatches(File('docs/logcat-guide.md').readAsStringSync())
+          .expand((RegExpMatch row) => codeSpan.allMatches(row[1]!))
+          .map((RegExpMatch span) => span[1]!);
+
+      // appErrorLog adds "[name] " itself, so the code holds the name and the
+      // message separately.
+      final RegExp named = RegExp(r'^\[(\w+)\] (.+)$');
+      bool isLogged(String keyword) {
+        final RegExpMatch? parts = named.firstMatch(keyword);
+        return sources.any(
+          (String source) =>
+              source.contains(keyword) ||
+              parts != null &&
+                  source.contains('appErrorLog(') &&
+                  source.contains("'${parts[1]}'") &&
+                  source.contains(parts[2]!),
+        );
+      }
+
+      expect(keywords, hasLength(greaterThan(20)));
+      expect(
+        keywords.where((String keyword) => !isLogged(keyword)),
+        isEmpty,
+        reason: 'Update docs/logcat-guide.md when a listed log message changes',
+      );
+    });
   });
 }

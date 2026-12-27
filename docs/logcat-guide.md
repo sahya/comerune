@@ -10,19 +10,18 @@
 | コードでの書き方 | デバッグビルドの logcat | リリースビルドの logcat |
 |---|---|---|
 | `appDebugLog` / `appDebugLogLazy` | 出る | 出ない |
-| `appErrorLog` | 出る。ただし `name` は付かず、文言だけが出る | 出ない |
+| `appErrorLog` | 出る（`[name] 文言: 例外`） | 出ない |
 | `developer.log` / `log`（`dart:developer`） | **出ない**（DevTools で見る） | 出ない |
 | `kDebugMode` や `assert` で囲んでいない `debugPrint` | 出る | 出る |
 
 - Dart のログは、すべて `flutter` タグに出ます。クラスは、本文の先頭にある `[SelectScreen]` のような `[クラス名]` で見分けます。
-- `appErrorLog` の行には `[クラス名]` が付かないものがあります。クラス名で絞ると見落とすので、[3 章](#3-目的別キーワード)の文言で探してください。
 - アプリの Kotlin コードで `Log.*` を使っているのは、読み上げ機能だけです。接続・フォロー・お気に入りのログには含まれません。
 
 ## 2. 基本の手順
 
 ### 2.1 ログをファイルに残す
 
-最初から絞り込まず、`flutter` タグを丸ごと保存してから検索します。絞り込みながら取ると、`[クラス名]` の付かないエラー行や、2 行目以降のスタックトレースが消えるためです。
+最初から絞り込まず、`flutter` タグを丸ごと保存してから検索します。絞り込みながら取ると、2 行目以降の例外の文言やスタックトレースが消えるためです。
 
 ```bash
 # リポジトリのルートで実行する。端末が 1 台だけ見えていることを確認する
@@ -41,7 +40,7 @@ adb logcat -v time -s flutter > .local/logcat.txt
 まず、[3 章](#3-目的別キーワード)の必須ログをまとめて拾います。`newComment:` は行数が多いので、ここには含めていません。受信が止まる不具合のときに、別に検索してください。
 
 ```bash
-grep -nE 'startConnection\(|connect skipped\(|program tapped|favorite status refresh|Unexpected error during program fetch|SessionWsClient|FlutterError|PlatformDispatcher' .local/logcat.txt
+grep -nE 'startConnection\(|connect skipped\(|program tapped|favorite status refresh|Unexpected error during program fetch|FollowProgramRepository|SessionWsClient|FlutterError|PlatformDispatcher' .local/logcat.txt
 ```
 
 次に、気になった行の前後を見ます。
@@ -81,8 +80,8 @@ adb logcat -d -v time -b crash
 | 必須 | `[SelectScreen] startConnection(source=` | × | 接続を始めた。`source` は操作元（`submit` は入力欄の確定、`manual-button` は接続ボタン、`follow-program` はフォロー中の番組か自分の放送、`favorite-user` はお気に入り）。末尾が `=> false` なら開始できていない |
 | 必須 | `[SelectScreen] connect skipped(source=` | × | 接続せずに戻った。`empty` は未入力、`status=` は別の接続が動作中、`lv parse failed` は番組 ID を読み取れなかった |
 | 必須 | `[SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API` | × | 番組情報を取得できた。`status` が `onAir` なら放送中、`ended` なら終了した番組 |
-| 任意 | `[ProgramInfoResolver] response data keys:` | ○ | 番組情報の応答を受け取った（項目名だけが出る） |
-| 任意 | `[ProgramInfoResolver] rooms[0] keys:` | ○ | 応答にコメントサーバーの情報が含まれていた |
+| 任意 | `[ProgramInfoResolver] response data keys:` | × | 番組情報の応答を受け取った（項目名だけが出る） |
+| 任意 | `[ProgramInfoResolver] rooms[0] keys:` | × | 応答にコメントサーバーの情報が含まれていた |
 | 任意 | `[ProgramInfoResolver] Resolved program info for` | × | 接続先の有無（`viewUri: present` / `absent`）と開始時刻 |
 
 ### 接続失敗とフォールバック
@@ -135,11 +134,14 @@ adb logcat -d -v time -b crash
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
 | 必須 | `[SelectScreen] follow program tapped:` | × | フォロー中の番組か自分の放送をタップした。直後に `startConnection(source=follow-program` か `connect skipped(` が続く |
-| 必須 | `Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた（`[クラス名]` なし） |
+| 必須 | `[FollowProgramRepository] Failed to fetch follow programs: HTTP` | × | フォロー中の番組一覧の取得が 200 以外で返った。続く数字が HTTP ステータス |
+| 必須 | `[FollowProgramRepository] Error fetching follow programs:` | × | フォロー中の番組一覧の取得で例外が起きた。続く文言は例外の型名だけ（`SocketException` なら通信、`FormatException` なら応答の解析） |
+| 必須 | `[FollowProgramRepository] Unexpected follow programs response:` | × | 応答は届いたが、番組の一覧が入っていなかった |
+| 必須 | `[SelectScreen] Unexpected error during program fetch` | × | 番組一覧の更新中に想定外の例外が起きた |
 | 任意 | `[MyProgramRepository]` | × | 自分の放送をどの経路で取得したか。`cache=Hit` / `cache=Miss` / `cache=Expire` は予備の経路のキャッシュの状態 |
-| 任意 | `Error fetching own program from` | × | 自分の放送の取得で例外が起きた（`[クラス名]` なし） |
+| 任意 | `[MyProgramRepository] Error fetching own program from` | × | 自分の放送の取得で例外が起きた |
 
-フォロー中の番組一覧の取得に失敗しても、logcat には出ません。DevTools で `FollowProgramRepository` を探してください。
+フォロー中の番組一覧の取得に失敗しても、画面には失敗の表示が出ず、0 件のときと同じ見た目になります。`[FollowProgramRepository]` の行がなければ、取得に成功して 0 件だったか、取得が終わっていないか、ログインしていません。一覧が空の間は 1 回の更新で最大 3 回試すので、同じ行が続くことがあります。
 
 ### お気に入りからの遷移
 
@@ -148,8 +150,8 @@ adb logcat -d -v time -b crash
 | 必須 | `[SelectScreen] favorite status refresh` | × | 放送状態の確認の `start`（登録人数）と `done`（放送中の人数）。`done` がなければ、確認が終わっていないか、終わる前に画面が閉じられた。お気に入りが 0 人なら、どちらも出ない |
 | 必須 | `[SelectScreen] favorite program tapped:` | × | お気に入りの番組をタップした。直後に `startConnection(source=favorite-user` か `connect skipped(` が続く |
 | 任意 | `[FavoriteUserLiveChecker]` | × | ユーザーごとの確認結果。`http=`、`rate-limited`、`on-air program=`、`(not on-air)` を見る |
-| 任意 | `Error checking broadcast status for favorite user` | × | 通信などの例外（`[クラス名]` なし） |
-| 任意 | `Error parsing broadcast history for user` | × | 応答を解析できなかった（`[クラス名]` なし） |
+| 任意 | `[FavoriteUserLiveChecker] Error checking broadcast status for favorite user` | × | 通信などの例外 |
+| 任意 | `[FavoriteUserLiveChecker] Error parsing broadcast history for user` | × | 応答を解析できなかった |
 
 正常なときは、次のように並びます。番組 ID などは伏せています。
 
@@ -177,7 +179,6 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | 視聴 WebSocket の受信内容 | `SessionWsClient` | 受信した JSON（トークンなどは伏せて出る） |
 | 番組情報が 404 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended` |
 | 終了した番組のコメント取得 | `NdgrTimeshiftClient` / `TimeshiftFetchController` | `Timeshift fetch failed`、`Timeshift event error:` |
-| フォロー中の番組一覧 | `FollowProgramRepository` | `Failed to fetch follow programs: HTTP`、`Error fetching follow programs:` |
 
 ### アプリの「デバッグモード」（リリースビルドでも使える）
 
@@ -228,7 +229,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 |---|---|
 | 番組 ID | `programId=`、`lv=`、`on-air program=`、`[SessionWsClient] connect:` のパス、`Resolved program info for` |
 | ユーザー ID、放送者 ID | `newComment:` の `user=`、`_currentBroadcasterId=`、`supplierUserId=` |
-| コメントの本文 | `[CommentScreen] submitComment:`、`[CommentScreen] submitGiftOrNicoad:` |
+| コメントの本文 | `[CommentScreen] submitComment:`、`[CommentScreen] submitGiftOrNicoad:`、`[CommentInputBar] _send` |
 | セッションの一部 | `[NiconicoAuthedHttpClient]` の `session=`（前後の数文字が残る） |
 | サーバーの応答 | `response body (` の行 |
 | URL の `?` 以降、Cookie、トークン | 例外の文言やスタックトレース |
@@ -237,10 +238,6 @@ DevTools の Logging 画面から写した内容も同じです。ログファ�
 
 ## 7. この文書を直すとき
 
-ログの文言を変えた PR では、この文書のキーワードも一緒に直します。キーワードが残っているかどうかは、次のように確かめます。
+ログの文言を変えた PR では、この文書のキーワードも一緒に直します。3 章の表のキーワードがコードに残っているかどうかは、`test/logging/debug_log_policy_test.dart` が確かめます。4 章の文言は対象外なので、手で確かめてください。
 
-```bash
-grep -rnF 'falling back to WebSocket' lib
-```
-
-変数を含むログは、`$` より前の固定部分で検索してください。
+変数を含むログは、`$` より前の固定部分をキーワードにしてください。`appErrorLog` の行は、`name` を `[ ]` で囲んで先頭に付けます。

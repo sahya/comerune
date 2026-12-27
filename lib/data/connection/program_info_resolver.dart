@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../app_logging.dart';
 import '../../domain/connection/connection_attempt_time_budget.dart';
 import '../../domain/connection/connection_clients.dart'
     show SessionWsConnectFailureKind;
@@ -178,8 +179,8 @@ class ProgramInfoResolver {
       );
     }
 
-    debugPrint(
-      '[ProgramInfoResolver] response data keys: ${data.keys.toList()}',
+    appDebugLogLazy(
+      () => '[ProgramInfoResolver] response data keys: ${data.keys.toList()}',
     );
 
     final String? title = data['title'] as String?;
@@ -330,8 +331,8 @@ class ProgramInfoResolver {
       return (uri: null, error: 'Program info room entry is not a JSON object');
     }
 
-    debugPrint(
-      '[ProgramInfoResolver] rooms[0] keys: ${firstRoom.keys.toList()}',
+    appDebugLogLazy(
+      () => '[ProgramInfoResolver] rooms[0] keys: ${firstRoom.keys.toList()}',
     );
     final Object? rawViewUri = firstRoom['viewUri'];
     if (rawViewUri is! String || rawViewUri.isEmpty) {
