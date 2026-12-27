@@ -575,8 +575,11 @@ void main() {
           for (int i = 0; i < 5; i++) {
             current.controller.dispose();
             current = _Host(async, server, guard: first.controller.guard);
+            // Until the screen knows that the user is the broadcaster.
+            current.update(enabled: false);
+            async.elapse(const Duration(milliseconds: 500));
             current.update();
-            async.elapse(const Duration(seconds: 1));
+            async.elapse(const Duration(milliseconds: 500));
           }
           expect(server.sends, hasLength(1));
 
@@ -634,6 +637,29 @@ void main() {
               host.update();
             }
             async.elapse(const Duration(minutes: 28));
+            expect(server.sends, hasLength(1));
+            expect(host.messages, hasLength(1));
+          });
+        }
+      });
+
+      test('switching OFF before the result is known tells the user so', () {
+        // Before the response, and between two reads after it.
+        for (final int seconds in <int>[1, 10]) {
+          fakeAsync((FakeAsync async) {
+            final _Server server = _Server(async)
+              ..latency = const Duration(seconds: 5)
+              ..respond = (_Server s) => _unknown;
+            final _Host host = _Host(async, server);
+
+            host.update();
+            async.elapse(Duration(minutes: 25, seconds: 20 + seconds));
+            host.update(enabled: false);
+            async.elapse(const Duration(seconds: 5));
+            expect(host.contents, <String>['確認できません']);
+
+            host.update();
+            async.elapse(const Duration(minutes: 4));
             expect(server.sends, hasLength(1));
             expect(host.messages, hasLength(1));
           });

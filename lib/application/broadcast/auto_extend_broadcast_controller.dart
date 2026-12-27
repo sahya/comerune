@@ -176,6 +176,7 @@ class AutoExtendBroadcastController {
         _enabled != enabled ||
         _programId != programId ||
         _userSession != userSession;
+    final bool isSwitchedOff = _enabled && !enabled && _programId == programId;
     _enabled = enabled;
     _programId = programId;
     _userSession = userSession;
@@ -183,6 +184,9 @@ class AutoExtendBroadcastController {
       _cancelCheck();
       guard.forgetRefusal(programId);
       _reschedule();
+      if (isSwitchedOff && _hasOpenResult()) {
+        _timer = Timer(Duration.zero, _reportOpenResult);
+      }
     } else if (guard.latestEndAt(programId) != previousEndAt) {
       _reschedule();
     }
@@ -423,11 +427,12 @@ class AutoExtendBroadcastController {
       // The Switch was turned OFF or the app was hidden meanwhile. What the
       // extension did still has to be told; a check that started since then
       // does so itself.
-      if (!_disposed &&
-          !_isChecking &&
-          _programId == programId &&
-          _hasResultToReport()) {
-        _reportResult();
+      if (!_disposed && !_isChecking && _programId == programId) {
+        if (_hasResultToReport()) {
+          _reportResult();
+        } else if (!_enabled && _hasOpenResult()) {
+          _reportOpenResult();
+        }
       }
       return _NextStep.stop;
     }
@@ -470,6 +475,23 @@ class AutoExtendBroadcastController {
     return record.state == BroadcastExtensionState.refused ||
         record.state == BroadcastExtensionState.unconfirmed ||
         guard.hasMoved(_programId, record);
+  }
+
+  /// Whether an extension was sent whose result is not known yet.
+  bool _hasOpenResult() {
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    return record != null && !record.isReported && !record.isSending;
+  }
+
+  /// Tells the user, after the Switch was turned OFF, about the extension from
+  /// [_hasOpenResult]. Nothing looks its result up any more, but the broadcast
+  /// may go on longer than the user expects.
+  void _reportOpenResult() {
+    _timer = null;
+    if (!_hasResultToReport()) {
+      guard.markUnconfirmed(guard.recordOf(_programId)!);
+    }
+    _reportResult();
   }
 
   /// Tells the user the result; see [_hasResultToReport].
