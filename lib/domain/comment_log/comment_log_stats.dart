@@ -46,18 +46,13 @@ class CommentLogStats {
   /// All displayable message types are counted: [AppMessageType.chat],
   /// [AppMessageType.operator], [AppMessageType.notification],
   /// [AppMessageType.system], and [AppMessageType.emotion]. Gift and nicoad
-  /// types are excluded. This matches [_filterDisplayable], which drops only
-  /// gift/nicoad and NG users; the UI-level ON/OFF toggles for
-  /// operator/system/emotion are intentionally not reflected here so that
-  /// statistics reflect actual traffic, not the viewer's display preference.
+  /// types and messages from NG users are excluded (see [_filterDisplayable]).
   ///
-  /// TODO(follow-up): confirm whether stats should respect the display
-  /// toggles (showOperatorComment / showSystemMessage / showEmotion). Current
-  /// behavior treats stats as "traffic truth" regardless of user display
-  /// choices, but this may cause a UX mismatch when a viewer hides a
-  /// category yet still sees it counted in the summary sheet. Pending spec
-  /// decision; keep current behavior until the maintainer files an Issue.
-  /// follow-up issue: pending
+  /// The display toggles for operator / system / emotion messages
+  /// (showOperatorComment / showSystemMessage / showEmotion) are deliberately
+  /// ignored: they change what the viewer sees, not what happened in the
+  /// broadcast. Counting the same way regardless of them keeps the numbers of
+  /// past and current broadcasts comparable (Issue #458).
   ///
   /// [ngUserIds] excludes messages from blocked users, matching the display
   /// filter.
