@@ -170,12 +170,19 @@ void main() {
     });
   });
 
-  group('AppStrings.timeshift comments shown snackbar', () {
-    test('終了番組を開いたときのスナックバー文言が既定ロケールで固定される（Issue #1071）', () {
-      expect(AppStrings.timeshift.commentsShownSnackbar, 'タイムシフトのコメントを表示しています');
-      expect(AppStrings.timeshift.commentsShownStatsAction, '統計を見る');
-      // すでに終わった番組なので、いま終わったようには読めない文言にする。
-      expect(AppStrings.timeshift.commentsShownSnackbar, isNot(contains('終了')));
+  group('AppStrings.timeshift fetch status', () {
+    test('取得の状態の文言は、タイムシフトだと分かり、件数を 3 桁ごとに区切る（Issue #1071）', () {
+      expect(AppStrings.timeshift.fetching(0), 'タイムシフト 取得中...');
+      expect(AppStrings.timeshift.fetching(2000), 'タイムシフト 取得中... 2,000件');
+      expect(AppStrings.timeshift.fetchedCount(999), 'タイムシフト 取得済み 999件');
+      expect(AppStrings.timeshift.fetchedCount(4058), 'タイムシフト 取得済み 4,058件');
+      expect(
+        AppStrings.timeshift.fetchComplete(1234567),
+        'タイムシフト 取得完了 1,234,567件',
+      );
+      expect(AppStrings.timeshift.fetchError, 'タイムシフト 取得に失敗しました');
+      expect(AppStrings.timeshift.showStats, '統計を見る');
+      expect(AppStrings.timeshift.closeStats, '統計を閉じる');
     });
   });
 
