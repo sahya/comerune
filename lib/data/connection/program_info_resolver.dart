@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../domain/connection/connection_attempt_time_budget.dart';
 import '../../domain/models/follow_program.dart';
 import '../utils/begin_at_parser.dart';
 import 'watch_page_web_socket_url_resolver.dart';
@@ -29,10 +31,14 @@ class ProgramInfoResolver {
     HttpClient? httpClient,
     HttpClient Function()? httpClientFactory,
     String userAgent = defaultUserAgent,
-    Duration connectionTimeout = const Duration(seconds: 10),
+    Duration connectionTimeout = ConnectionAttemptTimeBudget.programInfoConnect,
+    Duration responseTimeout = ConnectionAttemptTimeBudget.programInfoResponse,
+    Duration bodyTimeout = ConnectionAttemptTimeBudget.programInfoBody,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _userAgent = userAgent,
-       _connectionTimeout = connectionTimeout {
+       _connectionTimeout = connectionTimeout,
+       _responseTimeout = responseTimeout,
+       _bodyTimeout = bodyTimeout {
     if (httpClient != null) {
       _seedHttpClient = httpClient;
     }
@@ -47,6 +53,8 @@ class ProgramInfoResolver {
   final HttpClient Function() _httpClientFactory;
   final String _userAgent;
   final Duration _connectionTimeout;
+  final Duration _responseTimeout;
+  final Duration _bodyTimeout;
   HttpClient? _seedHttpClient;
   HttpClient? _httpClient;
 
@@ -112,12 +120,25 @@ class ProgramInfoResolver {
     }
     request.headers.set('User-Agent', _userAgent);
 
-    final HttpClientResponse response = await request.close();
+    final HttpClientResponse response = await request.close().timeout(
+      _responseTimeout,
+      onTimeout: () {
+        request.abort();
+        throw TimeoutException(
+          'Program info response headers timed out',
+          _responseTimeout,
+        );
+      },
+    );
     final int statusCode = response.statusCode;
     if (statusCode != 200) {
       // The body is dropped unread: the message reaches the logs, and only
       // the status is needed (Issue #1069).
-      await response.drain<void>();
+      try {
+        await _readToEnd(response, (_) {});
+      } on TimeoutException {
+        // The status is already known.
+      }
       if (statusCode == HttpStatus.notFound) {
         final ProgramInfo? ended = await _resolveAfterNotFound(
           lv,
@@ -137,7 +158,9 @@ class ProgramInfoResolver {
       );
     }
 
-    final String body = await response.transform(utf8.decoder).join();
+    final StringBuffer bodyBuffer = StringBuffer();
+    await _readToEnd(response.transform(utf8.decoder), bodyBuffer.write);
+    final String body = bodyBuffer.toString();
     final Object? decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) {
       throw ProgramInfoResolveException(
@@ -259,6 +282,28 @@ class ProgramInfoResolver {
       beginAt: beginAt,
       vposBaseAt: vposBaseAt,
       programStatus: programStatus,
+    );
+  }
+
+  /// Passes everything in [body] to [onData], and gives up after
+  /// [_bodyTimeout]. Giving up cancels the read, which closes the connection.
+  Future<void> _readToEnd<T>(
+    Stream<T> body,
+    void Function(T data) onData,
+  ) async {
+    final Completer<void> done = Completer<void>();
+    final StreamSubscription<T> subscription = body.listen(
+      onData,
+      onError: done.completeError,
+      onDone: done.complete,
+      cancelOnError: true,
+    );
+    await done.future.timeout(
+      _bodyTimeout,
+      onTimeout: () {
+        unawaited(subscription.cancel().catchError((Object _) {}));
+        throw TimeoutException('Program info body timed out', _bodyTimeout);
+      },
     );
   }
 

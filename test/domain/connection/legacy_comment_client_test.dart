@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/data/connection/web_socket_channel_legacy_web_socket.dart';
 import 'package:comerune/domain/connection/legacy_comment_client.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/normalization/message_normalizer.dart';
@@ -164,6 +165,80 @@ void main() {
 
     // Issue #1032: the supervisor counts a failed attempt only when connect
     // throws, so every failure has to throw and the client must stay usable.
+    test('closes a socket that opens after disconnect, without receiving from '
+        'it (#1035)', () async {
+      final FakeLegacyWebSocket lateSocket = FakeLegacyWebSocket();
+      final Completer<LegacyWebSocket> opening = Completer<LegacyWebSocket>();
+      final LegacyCommentClient client = LegacyCommentClient(
+        webSocketConnector: (_) => opening.future,
+      );
+      addTearDown(client.dispose);
+      final List<Object> received = <Object>[];
+      client.messages.listen(received.add);
+      client.errors.listen(received.add);
+
+      final Future<void> connecting = client.connect('wss://legacy.example/ws');
+      await Future<void>.delayed(Duration.zero);
+      await client.disconnect();
+      final Future<void> expectation = expectLater(
+        connecting,
+        throwsStateError,
+      );
+      opening.complete(lateSocket);
+      await expectation;
+
+      await expectLater(lateSocket.stream, emitsDone);
+      expect(received, isEmpty);
+    });
+
+    test('a connect that fails after disconnect reports no error event '
+        '(#1035)', () async {
+      final Completer<LegacyWebSocket> opening = Completer<LegacyWebSocket>();
+      final LegacyCommentClient client = LegacyCommentClient(
+        webSocketConnector: (_) => opening.future,
+      );
+      addTearDown(client.dispose);
+      final List<Object> errors = <Object>[];
+      client.errors.listen(errors.add);
+
+      final Future<void> connecting = client.connect('wss://legacy.example/ws');
+      await Future<void>.delayed(Duration.zero);
+      await client.disconnect();
+      final Future<void> expectation = expectLater(
+        connecting,
+        throwsStateError,
+      );
+      opening.completeError(StateError('refused'));
+      await expectation;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(errors, isEmpty);
+    });
+
+    test('the real socket gives up on a server that never upgrades, and closes '
+        'a socket that opens later (#1035)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => server.close(force: true));
+      final Completer<HttpRequest> requested = Completer<HttpRequest>();
+      server.listen(requested.complete);
+
+      await expectLater(
+        WebSocketChannelLegacyWebSocket.connect(
+          'ws://${server.address.host}:${server.port}/',
+          timeout: const Duration(milliseconds: 200),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+
+      final WebSocket late = await WebSocketTransformer.upgrade(
+        await requested.future,
+      );
+      await expectLater(late, emitsDone);
+    });
+
     test('connect throws on every failed attempt and can succeed later, '
         'reporting each failure once', () async {
       final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();

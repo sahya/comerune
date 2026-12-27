@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'connection_attempt_time_budget.dart';
 import 'connection_clients.dart';
 // Only the static log sanitizer; the supervisor still talks to the session
 // WebSocket through the abstractions in connection_clients.dart.
@@ -267,6 +268,12 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// has been replaced and stop without changing the new connection's
   /// state (Issue #1048).
   int _connectionGeneration = 0;
+
+  /// Advances whenever the running connection attempt stops counting: another
+  /// attempt starts, this one times out, or the user stops or the broadcast
+  /// ends. One connection makes many attempts, so [_connectionGeneration]
+  /// cannot tell a late one apart (Issue #1035).
+  int _attemptGeneration = 0;
 
   /// The [_connectionGeneration] whose reconnect loop is running, or `null`.
   /// A loop left over from an earlier connection does not block the loop of
@@ -563,7 +570,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   Future<void> _resolveEndpointsAndConnectAfterStart(int generation) async {
     try {
-      await _resolveEndpointsAndConnect(generation);
+      await _runAttempt(_resolveEndpointsAndConnect);
     } on _SupersededConnection {
       return;
     } on _ConnectionFailure catch (failure) {
@@ -883,7 +890,7 @@ class ConnectionSupervisor extends ChangeNotifier {
         }
 
         try {
-          await reconnectOperation(generation);
+          await _runAttempt(reconnectOperation);
           return true;
         } on _SupersededConnection {
           return false;
@@ -927,6 +934,35 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
+  /// Runs one connection attempt and gives it up after
+  /// [ConnectionAttemptTimeBudget.overall].
+  ///
+  /// `Future.timeout` does not stop [operation]. Advancing
+  /// [_attemptGeneration] makes its late result count as superseded, and
+  /// closing the clients ends what it left open.
+  Future<void> _runAttempt(Future<void> Function(int generation) operation) {
+    final int attempt = _attemptGeneration += 1;
+    return operation(attempt).timeout(
+      ConnectionAttemptTimeBudget.overall,
+      onTimeout: () {
+        _throwIfSuperseded(attempt);
+        _attemptGeneration += 1;
+        unawaited(_disconnectAllClients());
+        throw _ConnectionFailure(_attemptTimeoutErrorCode);
+      },
+    );
+  }
+
+  /// Names the step that [_status] says the attempt was stuck in.
+  ConnectionErrorCode get _attemptTimeoutErrorCode {
+    if (_status == ConnectionStatus.connectingSessionWs) {
+      return ConnectionErrorCode.sessionWsTimeout;
+    }
+    return _currentLegacyWsUrl == null
+        ? ConnectionErrorCode.ndgrStreamFailed
+        : ConnectionErrorCode.legacyWsFailed;
+  }
+
   Future<void> _disconnectAllClients() async {
     if (!_hasReconnectClients) {
       return;
@@ -957,9 +993,10 @@ class ConnectionSupervisor extends ChangeNotifier {
   bool _isCurrentConnection(int generation) =>
       generation == _connectionGeneration;
 
-  /// Stops the work of a connection that [startConnection] has replaced.
+  /// Stops the work of an attempt that no longer counts. [generation] is the
+  /// [_attemptGeneration] it was started with.
   void _throwIfSuperseded(int generation) {
-    if (!_isCurrentConnection(generation)) {
+    if (generation != _attemptGeneration) {
       throw const _SupersededConnection();
     }
   }
@@ -997,6 +1034,11 @@ class ConnectionSupervisor extends ChangeNotifier {
     if (next == ConnectionStatus.streamingNdgr ||
         next == ConnectionStatus.streamingLegacy) {
       _hasStreamedSinceConnectionStart = true;
+    }
+
+    // Before the listeners run, because one of them may start a new attempt.
+    if (next == ConnectionStatus.stopped || next == ConnectionStatus.ended) {
+      _attemptGeneration += 1;
     }
 
     if (incrementReconnectCount) {
@@ -1039,9 +1081,9 @@ class _ConnectionFailure implements Exception {
   final String? errorDetail;
 }
 
-/// Thrown inside the supervisor when the connection that started the work
-/// has been replaced by a newer [ConnectionSupervisor.startConnection]; the
-/// work then ends without changing state.
+/// Thrown inside the supervisor when the attempt that started the work has
+/// been replaced, timed out or stopped; the work then ends without changing
+/// state.
 class _SupersededConnection implements Exception {
   const _SupersededConnection();
 }

@@ -45,6 +45,10 @@ class LegacyCommentClient {
   LegacyWebSocket? _webSocket;
   bool _disconnecting = false;
 
+  /// Advances on every [disconnect]. A [connect] whose socket opens after that
+  /// was given up, and must not start receiving (Issue #1035).
+  int _connectGeneration = 0;
+
   Stream<AppMessage> get messages => _messages.stream;
   Stream<LegacyCommentClientError> get errors => _errors.stream;
 
@@ -57,9 +61,14 @@ class LegacyCommentClient {
   Future<void> connect(String legacyWsUrl) async {
     await disconnect();
 
+    final int generation = _connectGeneration;
+    final LegacyWebSocket socket;
     try {
-      _webSocket = await _webSocketConnector(legacyWsUrl);
+      socket = await _webSocketConnector(legacyWsUrl);
     } catch (error, stackTrace) {
+      if (generation != _connectGeneration) {
+        rethrow;
+      }
       log(
         'Failed to connect to legacy websocket. url=${_sanitizeUrlForLog(legacyWsUrl)}',
         name: 'LegacyCommentClient',
@@ -75,7 +84,13 @@ class LegacyCommentClient {
       rethrow;
     }
 
-    _socketSubscription = _webSocket!.stream.listen(
+    if (generation != _connectGeneration) {
+      unawaited(socket.close().catchError((Object _) {}));
+      throw StateError('Legacy websocket was disconnected while connecting');
+    }
+
+    _webSocket = socket;
+    _socketSubscription = socket.stream.listen(
       _onSocketData,
       onError: _onSocketError,
       onDone: _onSocketDone,
@@ -84,6 +99,7 @@ class LegacyCommentClient {
   }
 
   Future<void> disconnect() async {
+    _connectGeneration += 1;
     final StreamSubscription<Object?>? subscription = _socketSubscription;
     _socketSubscription = null;
     if (subscription != null) {

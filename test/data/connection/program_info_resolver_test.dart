@@ -1647,6 +1647,69 @@ void main() {
       });
     });
 
+    test('gives up when the response headers never arrive, and aborts the '
+        'request (#1035)', () async {
+      final _FakeHttpClient httpClient = _FakeHttpClient()
+        ..pendingResponse = Completer<HttpClientResponse>();
+      final ProgramInfoResolver resolver = ProgramInfoResolver(
+        httpClient: httpClient,
+        responseTimeout: const Duration(milliseconds: 10),
+      );
+      addTearDown(resolver.dispose);
+
+      await expectLater(
+        resolver.resolve(lv: 'lv123'),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(httpClient.abortCalls, 1);
+    });
+
+    test('gives up when the body never ends, and stops reading it '
+        '(#1035)', () async {
+      final StreamController<List<int>> body = StreamController<List<int>>();
+      final _FakeHttpClient httpClient = _FakeHttpClient()
+        ..responseStream = body.stream;
+      final ProgramInfoResolver resolver = ProgramInfoResolver(
+        httpClient: httpClient,
+        bodyTimeout: const Duration(milliseconds: 10),
+      );
+      addTearDown(resolver.dispose);
+      body.add(utf8.encode('{"data":'));
+
+      await expectLater(
+        resolver.resolve(lv: 'lv123'),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(body.hasListener, isFalse);
+    });
+
+    test(
+      'still acts on an error status whose body never ends (#1035)',
+      () async {
+        final StreamController<List<int>> body = StreamController<List<int>>();
+        final _FakeHttpClient httpClient = _FakeHttpClient()
+          ..responseStatusCode = HttpStatus.serviceUnavailable
+          ..responseStream = body.stream;
+        final ProgramInfoResolver resolver = ProgramInfoResolver(
+          httpClient: httpClient,
+          bodyTimeout: const Duration(milliseconds: 10),
+        );
+        addTearDown(resolver.dispose);
+
+        await expectLater(
+          resolver.resolve(lv: 'lv123'),
+          throwsA(
+            isA<ProgramInfoResolveException>().having(
+              (ProgramInfoResolveException error) => error.statusCode,
+              'statusCode',
+              HttpStatus.serviceUnavailable,
+            ),
+          ),
+        );
+        expect(body.hasListener, isFalse);
+      },
+    );
+
     test('throws when response has no rooms', () async {
       final _FakeHttpClient httpClient = _FakeHttpClient();
       httpClient.responseBody = jsonEncode(<String, Object?>{
@@ -1745,6 +1808,13 @@ class _FakeHttpClient implements HttpClient {
   String responseBody = '';
   int responseStatusCode = 200;
   Object? getUrlError;
+
+  /// When set, `close()` waits on it, so a test can withhold the headers.
+  Completer<HttpClientResponse>? pendingResponse;
+
+  /// When set, replaces [responseBody], so a test can withhold the end.
+  Stream<List<int>>? responseStream;
+  int abortCalls = 0;
   final List<_CapturedRequest> requests = <_CapturedRequest>[];
 
   @override
@@ -1790,10 +1860,21 @@ class _FakeHttpClientRequest implements HttpClientRequest {
 
     client.requests.add(_CapturedRequest(uri: uri, headers: headerMap));
 
+    final Completer<HttpClientResponse>? pending = client.pendingResponse;
+    if (pending != null) {
+      return pending.future;
+    }
     return _FakeHttpClientResponse(
       statusCode: client.responseStatusCode,
-      body: client.responseBody,
+      body:
+          client.responseStream ??
+          Stream<List<int>>.value(utf8.encode(client.responseBody)),
     );
+  }
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {
+    client.abortCalls += 1;
   }
 
   @override
@@ -1828,12 +1909,14 @@ class _FakeHttpHeaders implements HttpHeaders {
 
 class _FakeHttpClientResponse extends Stream<List<int>>
     implements HttpClientResponse {
-  _FakeHttpClientResponse({required this.statusCode, required String body})
-    : _body = body;
+  _FakeHttpClientResponse({
+    required this.statusCode,
+    required Stream<List<int>> body,
+  }) : _body = body;
 
   @override
   final int statusCode;
-  final String _body;
+  final Stream<List<int>> _body;
 
   @override
   StreamSubscription<List<int>> listen(
@@ -1842,7 +1925,7 @@ class _FakeHttpClientResponse extends Stream<List<int>>
     void Function()? onDone,
     bool? cancelOnError,
   }) {
-    return Stream<List<int>>.value(utf8.encode(_body)).listen(
+    return _body.listen(
       onData,
       onError: onError,
       onDone: onDone,

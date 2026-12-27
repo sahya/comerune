@@ -85,7 +85,8 @@ class NdgrClient {
     Duration stallThreshold = NdgrStallDetector.defaultThreshold,
     Duration stallCheckInterval = const Duration(seconds: 1),
     Duration backwardSegmentInterval = const Duration(milliseconds: 7),
-    Duration connectionTimeout = const Duration(seconds: 15),
+    Duration connectionTimeout = defaultConnectionTimeout,
+    Duration responseTimeout = defaultResponseTimeout,
     DateTime Function()? now,
   }) : _seedHttpClient = httpClient,
        _httpClientFactory = httpClientFactory ?? HttpClient.new,
@@ -95,7 +96,8 @@ class NdgrClient {
        _now = now ?? DateTime.now,
        _stallCheckInterval = stallCheckInterval,
        _backwardSegmentInterval = backwardSegmentInterval,
-       _connectionTimeout = connectionTimeout {
+       _connectionTimeout = connectionTimeout,
+       _responseTimeout = responseTimeout {
     if (connectionTimeout <= Duration.zero) {
       throw ArgumentError.value(
         connectionTimeout,
@@ -104,6 +106,15 @@ class NdgrClient {
       );
     }
   }
+
+  /// Upper bound for opening a connection (TCP + TLS). It does not cover the
+  /// wait for the response.
+  static const Duration defaultConnectionTimeout = Duration(seconds: 15);
+
+  /// Upper bound for the response headers of the first request. Nothing else
+  /// watches that wait: the stall detector starts with those headers, and
+  /// covers every later request (Issue #1035).
+  static const Duration defaultResponseTimeout = Duration(seconds: 15);
 
   final HttpClient Function() _httpClientFactory;
   HttpClient? _seedHttpClient;
@@ -115,6 +126,7 @@ class NdgrClient {
   final Duration _stallCheckInterval;
   final Duration _backwardSegmentInterval;
   final Duration _connectionTimeout;
+  final Duration _responseTimeout;
 
   final StreamController<NdgrClientEvent> _eventsController =
       StreamController<NdgrClientEvent>.broadcast();
@@ -455,7 +467,19 @@ class NdgrClient {
 
   Future<HttpClientResponse> _fetch(Uri uri, {required String phase}) async {
     final HttpClientRequest request = await _activeHttpClient.getUrl(uri);
-    final HttpClientResponse response = await request.close();
+    final Future<HttpClientResponse> responding = request.close();
+    final HttpClientResponse response = await (_hasEmittedConnected
+        ? responding
+        : responding.timeout(
+            _responseTimeout,
+            onTimeout: () {
+              request.abort();
+              throw TimeoutException(
+                'NDGR $phase response headers timed out',
+                _responseTimeout,
+              );
+            },
+          ));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw HttpException(
