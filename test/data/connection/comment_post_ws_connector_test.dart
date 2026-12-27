@@ -128,6 +128,31 @@ void main() {
       await current.dispose();
     });
 
+    test('sends nothing and keeps the shared connection when the caller '
+        'refuses the new client (Issue #1036)', () async {
+      int opened = 0;
+      final CommentPostWsConnector connector = CommentPostWsConnector(
+        userSessionProvider: () async => '',
+        channelFactory: (_, _) {
+          opened += 1;
+          return _respondingChannel();
+        },
+      );
+
+      final CommentPostResult result = await connector.post(
+        lv: lv,
+        text: 'hello',
+        vpos: 0,
+        isAnonymous: false,
+        current: null,
+        adoptClient: (_) => throw StateError('connection changed'),
+      );
+
+      expect(result.success, isFalse);
+      expect(result.errorCode, CommentPostErrorCode.networkError);
+      expect(opened, 0);
+    });
+
     test('opens a new WebSocket on the next post after a post timeout', () {
       fakeAsync((FakeAsync async) {
         final FakeSessionWsChannel silent = FakeSessionWsChannel();

@@ -289,6 +289,17 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// A loop left over from an earlier connection does not block the loop of
   /// the current one.
   int? _reconnectLoopGeneration;
+
+  /// Whether the running reconnect loop replaces the session WebSocket, rather
+  /// than only the comment stream. Meaningful while [_status] is
+  /// [ConnectionStatus.reconnecting].
+  bool _isReconnectingSessionWs = false;
+
+  /// Whether the session WebSocket dropped while a loop that does not replace
+  /// it was running. That loop cannot be interrupted, so the session WebSocket
+  /// is reconnected once it ends (Issue #1036).
+  bool _hasLostSessionWsDuringReconnect = false;
+
   DateTime? _lastReceivedAt;
   ConnectionErrorCode? _lastError;
   String? _lastErrorDetail;
@@ -303,6 +314,10 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// stream they were started for.
   Timer? _quietStabilityTimer;
   Timer? _liveStabilityTimer;
+
+  bool get _isStreaming =>
+      _status == ConnectionStatus.streamingNdgr ||
+      _status == ConnectionStatus.streamingLegacy;
 
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
@@ -363,6 +378,18 @@ class ConnectionSupervisor extends ChangeNotifier {
         success: false,
         errorCode: CommentPostErrorCode.networkError,
         errorMessage: 'Session WebSocket client not available',
+      );
+    }
+    // The session WebSocket is being connected, or will be right after the
+    // comment stream. A post now would open its own connection and drop the
+    // one being set up, or be dropped by it (Issue #1036).
+    if (_status == ConnectionStatus.connectingSessionWs ||
+        (_status == ConnectionStatus.reconnecting &&
+            (_isReconnectingSessionWs || _hasLostSessionWsDuringReconnect))) {
+      return const CommentPostResult(
+        success: false,
+        errorCode: CommentPostErrorCode.networkError,
+        errorMessage: 'Session WebSocket is being connected',
       );
     }
     return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
@@ -473,6 +500,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     return _attemptReconnect(
       errorCode: ConnectionErrorCode.sessionWsConnectFailed,
       reconnectOperation: _reconnectViaSessionWsOperation,
+      isSessionWsReconnect: true,
     );
   }
 
@@ -614,6 +642,11 @@ class ConnectionSupervisor extends ChangeNotifier {
             _status == ConnectionStatus.failed) {
           return;
         }
+        if (_reconnectLoopGeneration == _connectionGeneration &&
+            !_isReconnectingSessionWs) {
+          _hasLostSessionWsDuringReconnect = true;
+          return;
+        }
         unawaited(onSessionWsDisconnected());
         break;
       case SessionWsEventType.broadcastEnded:
@@ -686,10 +719,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   void _updateStabilityTimersForStatus() {
     _cancelStabilityTimers();
 
-    final bool isStreaming =
-        _status == ConnectionStatus.streamingNdgr ||
-        _status == ConnectionStatus.streamingLegacy;
-    if (isStreaming && _hasReconnectClients && _reconnectCount > 0) {
+    if (_isStreaming && _hasReconnectClients && _reconnectCount > 0) {
       _quietStabilityTimer = Timer(quietStreamStableDuration, _onStreamStable);
     }
   }
@@ -822,6 +852,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   }) async {
     await _disconnectAllClients();
     _throwIfSuperseded(generation);
+    _hasLostSessionWsDuringReconnect = false;
 
     final bool toConnecting = _transitionTo(
       ConnectionStatus.connectingSessionWs,
@@ -888,6 +919,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   Future<bool> _attemptReconnect({
     required ConnectionErrorCode errorCode,
     required Future<void> Function(int generation) reconnectOperation,
+    bool isSessionWsReconnect = false,
   }) async {
     final int generation = _connectionGeneration;
     if (_shouldSuppressReconnect()) {
@@ -910,6 +942,8 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     _reconnectLoopGeneration = generation;
+    _isReconnectingSessionWs = isSessionWsReconnect;
+    _hasLostSessionWsDuringReconnect = false;
 
     try {
       while (_isCurrentConnection(generation) && !_shouldSuppressReconnect()) {
@@ -975,6 +1009,9 @@ class ConnectionSupervisor extends ChangeNotifier {
     } finally {
       if (_reconnectLoopGeneration == generation) {
         _reconnectLoopGeneration = null;
+        if (_hasLostSessionWsDuringReconnect && _isStreaming) {
+          unawaited(onSessionWsDisconnected());
+        }
       }
     }
   }
