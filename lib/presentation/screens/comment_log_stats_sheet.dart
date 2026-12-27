@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
@@ -93,6 +95,8 @@ class CommentLogStatsPanel extends StatelessWidget {
     this.onBarTapped,
     this.onPeakTapped,
     this.onToggleExpanded,
+    this.showsBroadcastEnded = false,
+    this.minimizable = true,
   });
 
   // Visual geometry constants. Kept here (not at library level) so tests
@@ -119,6 +123,14 @@ class CommentLogStatsPanel extends StatelessWidget {
   final void Function(int minuteOffset)? onPeakTapped;
   final VoidCallback? onToggleExpanded;
 
+  /// Whether the heading of the expanded panel says that the broadcast has
+  /// ended, instead of naming the panel.
+  final bool showsBroadcastEnded;
+
+  /// Whether closing the expanded panel leaves the header bar behind. Only
+  /// changes the close button; the caller decides what closing does.
+  final bool minimizable;
+
   @override
   Widget build(BuildContext context) {
     final AppThemeColors themeColors = AppTheme.colorsFor(themeMode);
@@ -128,35 +140,40 @@ class CommentLogStatsPanel extends StatelessWidget {
         key: const Key('stats-panel-minimized'),
         color: themeColors.statusBarBackground,
         elevation: 4,
-        child: InkWell(
-          onTap: onToggleExpanded,
-          child: Semantics(
-            button: true,
-            label: '統計を開く',
-            child: SizedBox(
-              height: _minimizedBarHeight,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(Icons.bar_chart, size: 18),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'コメント統計サマリ',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+        // Keeps the bar above the system navigation buttons, which would
+        // otherwise cover it and take its taps.
+        child: SafeArea(
+          top: false,
+          child: InkWell(
+            onTap: onToggleExpanded,
+            child: Semantics(
+              button: true,
+              label: '統計を開く',
+              child: SizedBox(
+                height: _minimizedBarHeight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.bar_chart, size: 18),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'コメント統計サマリ',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      key: const Key('stats-panel-expand-button'),
-                      icon: const Icon(Icons.keyboard_arrow_up),
-                      onPressed: onToggleExpanded,
-                      tooltip: '統計を開く',
-                    ),
-                  ],
+                      IconButton(
+                        key: const Key('stats-panel-expand-button'),
+                        icon: const Icon(Icons.keyboard_arrow_up),
+                        onPressed: onToggleExpanded,
+                        tooltip: '統計を開く',
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -175,31 +192,38 @@ class CommentLogStatsPanel extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final double available = constraints.maxHeight.isFinite
-            ? constraints.maxHeight
-            : MediaQuery.of(context).size.height;
-        final double height = (available * _expandedHeightRatio).clamp(
+        final double wanted = math.max(
+          MediaQuery.sizeOf(context).height * _expandedHeightRatio,
           _expandedMinHeight,
-          available,
         );
+        final double height = math.min(wanted, constraints.maxHeight);
         return Material(
           key: const Key('stats-panel-expanded'),
           color: Theme.of(context).scaffoldBackgroundColor,
           elevation: 8,
           child: SizedBox(
             height: height,
-            child: _StatsBody(
-              stats: stats,
-              themeMode: themeMode,
-              programTitle: programTitle,
-              lv: lv,
-              peaks: peaks,
-              onBarTapped: onBarTapped,
-              onPeakTapped: onPeakTapped,
-              showDragHandle: false,
-              onClose: onToggleExpanded,
-              closeIcon: Icons.keyboard_arrow_down,
-              closeTooltip: '最小化',
+            child: SafeArea(
+              top: false,
+              child: _StatsBody(
+                stats: stats,
+                themeMode: themeMode,
+                programTitle: programTitle,
+                lv: lv,
+                peaks: peaks,
+                onBarTapped: onBarTapped,
+                onPeakTapped: onPeakTapped,
+                showDragHandle: false,
+                onClose: onToggleExpanded,
+                closeIcon: minimizable
+                    ? Icons.keyboard_arrow_down
+                    : Icons.close,
+                closeTooltip: minimizable ? '最小化' : '閉じる',
+                showsBroadcastEnded: showsBroadcastEnded,
+                // The panel opens without moving the focus, and away from the
+                // button that opens it.
+                announcesTitle: true,
+              ),
             ),
           ),
         );
@@ -222,6 +246,8 @@ class _StatsBody extends StatelessWidget {
     this.scrollController,
     this.closeIcon = Icons.close,
     this.closeTooltip = '閉じる',
+    this.showsBroadcastEnded = false,
+    this.announcesTitle = false,
   });
 
   final CommentLogStats stats;
@@ -240,6 +266,10 @@ class _StatsBody extends StatelessWidget {
   final VoidCallback? onClose;
   final IconData closeIcon;
   final String closeTooltip;
+  final bool showsBroadcastEnded;
+
+  /// Whether screen readers announce the title when the stats appear.
+  final bool announcesTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -343,11 +373,19 @@ class _StatsBody extends StatelessWidget {
         children: <Widget>[
           const Icon(Icons.bar_chart, size: 20),
           const SizedBox(width: 8),
-          const Expanded(
-            child: Text(
-              'コメント統計サマリ',
-              key: Key('stats-sheet-title'),
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          Expanded(
+            child: Semantics(
+              container: true,
+              header: true,
+              liveRegion: announcesTitle,
+              child: Text(
+                showsBroadcastEnded ? '放送が終了しました' : 'コメント統計サマリ',
+                key: const Key('stats-sheet-title'),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ),
           if (onClose != null)
@@ -415,9 +453,13 @@ class _StatRow extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
           Text(label, style: const TextStyle(fontSize: 14)),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),

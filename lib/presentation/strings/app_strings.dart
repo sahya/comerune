@@ -517,10 +517,21 @@ final class TimeshiftStrings {
   String get fetch1000 => '1000件取得';
   String get fetchAll => '全件取得';
   String get cancel => 'キャンセル';
-  String fetchedCount(int count) => '取得済み: $count件';
-  String get fetching => '取得中...';
-  String get fetchComplete => '取得完了';
-  String get fetchError => '取得に失敗しました';
+
+  /// 取得の状態の行。終了番組を開くとこの行だけが残り続けるので、
+  /// タイムシフトを見ていることと件数が、この行だけで分かるようにする。
+  String fetching(int count) =>
+      count > 0 ? 'タイムシフト 取得中... ${_grouped(count)}件' : 'タイムシフト 取得中...';
+  String fetchedCount(int count) => 'タイムシフト 取得済み ${_grouped(count)}件';
+  String fetchComplete(int count) => 'タイムシフト 取得完了 ${_grouped(count)}件';
+
+  /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
+  String get showStats => '統計を見る';
+
+  /// 統計を開いている間、[showStats] の代わりに出す文言。
+  String get closeStats => '統計を閉じる';
+
+  String get fetchError => 'タイムシフト 取得に失敗しました';
   String get retry => '再試行';
 
   /// 同じ URL の再試行で解消しない種別のエラー（権限不足など）時に、
@@ -579,15 +590,9 @@ final class TimeshiftStrings {
   /// 未対応ダイアログの確認ボタン。
   String get unsupportedDialogConfirm => 'OK';
 
-  /// 終了番組を開き、タイムシフトのコメントを取得できたときのスナックバー。
-  ///
-  /// Issue #1071: ライブ視聴中に放送が終わったときの「放送が終了しました」
-  /// と区別する。すでに終わった番組を開いたので、いま終わったようには
-  /// 読めない文言にする。
-  String get commentsShownSnackbar => 'タイムシフトのコメントを表示しています';
-
-  /// [commentsShownSnackbar] の、取得済みのコメントの統計を開くボタン。
-  String get commentsShownStatsAction => '統計を見る';
+  /// 3 桁ごとにカンマで区切る。
+  static String _grouped(int count) =>
+      count.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 }
 
 /// `UserDetailSheet`（ユーザー詳細シート）で使用する文字列の集約。
