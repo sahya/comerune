@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
@@ -1657,6 +1658,221 @@ void main() {
         expect(find.textContaining('再接続ボタンで再試行できます。'), findsNothing);
       },
     );
+
+    group('automatic reconnect on return to the app (#1039)', () {
+      /// Leaves the app and comes back, running [whileAway] in between.
+      Future<void> leaveAndReturn(
+        WidgetTester tester, {
+        VoidCallback? whileAway,
+      }) async {
+        for (final AppLifecycleState state in <AppLifecycleState>[
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+        whileAway?.call();
+        await tester.pump();
+        for (final AppLifecycleState state in <AppLifecycleState>[
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      testWidgets('reconnects once, without the notice that asks to press the '
+          'button', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async {
+              reconnectCalls += 1;
+              // The real callback reads the login state first.
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+              supervisor.retryConnectionFromTerminal();
+            },
+          ),
+        );
+
+        await leaveAndReturn(
+          tester,
+          whileAway: () =>
+              supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed),
+        );
+
+        expect(reconnectCalls, 1);
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(find.byKey(const Key('reconnect-button')), findsNothing);
+      });
+
+      for (final (String label, void Function(ConnectionSupervisor) close)
+          in <(String, void Function(ConnectionSupervisor))>[
+            ('the user stopped', (s) => s.stopByUser()),
+            ('the broadcast ended', (s) => s.endBroadcast()),
+            (
+              'a retry cannot help',
+              (s) => s.fail(ConnectionErrorCode.loginRequired),
+            ),
+            (
+              'it is already reconnecting',
+              (s) =>
+                  s.onStreamDisconnected(ConnectionErrorCode.ndgrStreamFailed),
+            ),
+          ]) {
+        testWidgets('does nothing when $label', (WidgetTester tester) async {
+          final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+          int reconnectCalls = 0;
+          await tester.pumpWidget(
+            _buildScreen(
+              supervisor: supervisor,
+              messages: const <AppMessage>[],
+              onReconnectSameLv: () async => reconnectCalls += 1,
+            ),
+          );
+
+          await leaveAndReturn(tester, whileAway: () => close(supervisor));
+
+          expect(reconnectCalls, 0);
+          expect(
+            find.byType(SnackBar),
+            supervisor.status == ConnectionStatus.failed
+                ? findsOneWidget
+                : findsNothing,
+          );
+        });
+      }
+
+      testWidgets('does nothing when the app only lost the focus, as when the '
+          'notification shade opens', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async => reconnectCalls += 1,
+          ),
+        );
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+
+        for (final AppLifecycleState state in <AppLifecycleState>[
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump();
+
+        expect(reconnectCalls, 0);
+      });
+
+      testWidgets('after another failure, shows the reason, saves no second '
+          'log and waits for the next return', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        final _FakeCommentLogWriter logWriter = _FakeCommentLogWriter();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: <AppMessage>[
+              _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+            ],
+            commentLogWriter: logWriter,
+            autoSaveCommentLog: true,
+            onReconnectSameLv: () async {
+              reconnectCalls += 1;
+              supervisor.retryConnectionFromTerminal();
+            },
+          ),
+        );
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+        expect(logWriter.saveCallCount, 1);
+
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 1);
+        supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+        await tester.pumpAndSettle();
+
+        expect(reconnectCalls, 1);
+        expect(logWriter.saveCallCount, 1);
+        expect(find.text('セッション接続に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
+
+        // Comments received after a successful reconnect are saved as usual.
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 2);
+        supervisor.onSessionWsConnected();
+        supervisor.onNdgrEndpointResolved();
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+        expect(logWriter.saveCallCount, 2);
+      });
+
+      testWidgets('waits for a comment that is being posted', (
+        WidgetTester tester,
+      ) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        final Completer<CommentPostResult> post =
+            Completer<CommentPostResult>();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async {
+              reconnectCalls += 1;
+              supervisor.retryConnectionFromTerminal();
+            },
+            commentPostController: CommentPostController(
+              liveCommentRepository: LiveCommentRepository(),
+              myProgramRepository: MyProgramRepository(),
+              wsCommentSender:
+                  ({
+                    required String text,
+                    required int vpos,
+                    required bool isAnonymous,
+                  }) => post.future,
+            ),
+          ),
+        );
+        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+                as CommentScreenTestAccess)
+            .setBroadcasterForTesting(
+              isBroadcaster: false,
+              userSession: 'test',
+            );
+        await tester.pump();
+        await tester.tap(find.byType(CommentPostFab));
+        await tester.pumpAndSettle();
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+        await tester.enterText(
+          find.byKey(const Key('comment-post-textfield')),
+          'hello',
+        );
+        await tester.pump();
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 0);
+
+        post.complete(const CommentPostResult(success: true));
+        await tester.pump();
+        expect(reconnectCalls, 1);
+      });
+    });
 
     testWidgets('shows reconnect button on FAILED and allows retry tap', (
       WidgetTester tester,

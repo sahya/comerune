@@ -767,6 +767,19 @@ class _CommentScreenState extends State<CommentScreen>
   late ConnectionStatus _lastStatus;
   bool _autoScrollEnabled = true;
   bool _isStoppingForExit = false;
+
+  /// Issue #1039: whether the app has been out of sight since it was last in
+  /// use. Losing only the focus (notification shade, permission dialog) does
+  /// not count.
+  bool _wasAppHidden = false;
+
+  /// Whether the return to the app calls for a reconnect that has not been
+  /// started yet, because a comment is still being posted.
+  bool _isReturnReconnectPending = false;
+
+  /// Whether the reconnect started by the return to the app is still being
+  /// prepared or tried. Ends when the connection reaches a resting state.
+  bool _isAutoReconnecting = false;
   bool _isSavingLog = false;
 
   /// In-flight guard for the AppBar overflow "配信を終了" entry. While
@@ -3160,6 +3173,7 @@ class _CommentScreenState extends State<CommentScreen>
       return result;
     }
     _showCommentPostFeedback(result, asOperator: asOperator);
+    _reconnectAfterReturn();
     return result;
   }
 
@@ -4460,8 +4474,21 @@ class _CommentScreenState extends State<CommentScreen>
     final ConnectionStatus currentStatus = widget.connectionSupervisor.status;
     _syncWakelockForStatus(currentStatus);
 
+    // The failure before the automatic reconnect has already saved the log,
+    // and nothing was received since. Without this, every return to the app
+    // while offline would add another copy.
+    final bool isLogAlreadySaved =
+        _isAutoReconnecting &&
+        currentStatus == ConnectionStatus.failed &&
+        !widget.connectionSupervisor.hasStreamedSinceConnectionStart;
+    if (_lastStatus != currentStatus &&
+        widget.connectionSupervisor.canStartConnection) {
+      _isAutoReconnecting = false;
+    }
+
     if (widget.logConfig.autoSaveCommentLog &&
-        _isAutoSaveTrigger(currentStatus)) {
+        _isAutoSaveTrigger(currentStatus) &&
+        !isLogAlreadySaved) {
       unawaited(_saveLogAuto());
     }
 
@@ -4494,7 +4521,10 @@ class _CommentScreenState extends State<CommentScreen>
       final bool isRetryable =
           widget.connectionSupervisor.lastError?.isRetryable ?? true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
+        // No frame is drawn while the app is out of sight, so a failure there
+        // gets here on the return. Its notice asks to press the reconnect
+        // button, which is wrong once the reconnect has started by itself.
+        if (!mounted || _isAutoReconnecting) {
           return;
         }
 
@@ -5140,6 +5170,7 @@ class _CommentScreenState extends State<CommentScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    _updateReturnReconnect(state);
     final AutoExtendBroadcastController? controller = _autoExtendController;
     if (controller == null) {
       return;
@@ -5152,6 +5183,59 @@ class _CommentScreenState extends State<CommentScreen>
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
         controller.pause();
+    }
+  }
+
+  /// Issue #1039: one return to the app is worth one reconnect of a failed
+  /// connection.
+  void _updateReturnReconnect(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        _wasAppHidden = true;
+        _isReturnReconnectPending = false;
+      case AppLifecycleState.resumed:
+        if (!_wasAppHidden) {
+          return;
+        }
+        _wasAppHidden = false;
+        _isReturnReconnectPending =
+            widget.connectionSupervisor.canReconnectAutomatically;
+        _reconnectAfterReturn();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  /// Starts the reconnect that the return to the app called for, the same way
+  /// as the reconnect button. While a comment is being posted it waits, since
+  /// reconnecting would close the connection the post uses; the end of the
+  /// post calls this again.
+  void _reconnectAfterReturn() {
+    if (!_isReturnReconnectPending ||
+        (widget.commentPostController?.isSending ?? false)) {
+      return;
+    }
+    _isReturnReconnectPending = false;
+    if (_isAutoReconnecting ||
+        _isStoppingForExit ||
+        !widget.connectionSupervisor.canReconnectAutomatically) {
+      return;
+    }
+    unawaited(_runAutoReconnect());
+  }
+
+  Future<void> _runAutoReconnect() async {
+    _isAutoReconnecting = true;
+    try {
+      await widget.callbacks.onReconnectSameLv();
+    } finally {
+      final bool didNotStart =
+          widget.connectionSupervisor.status == ConnectionStatus.failed;
+      if (didNotStart) {
+        _isAutoReconnecting = false;
+      }
     }
   }
 

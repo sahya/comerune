@@ -114,7 +114,8 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
   ///
   /// UI はこの値に基づき「再接続ボタンで再試行できます」という誘導表示を
   /// 切り替える（Issue #639 cause 3）。[ConnectionSupervisor] は、初回接続の
-  /// 失敗を自動でやり直すかどうかも、この値で決める（Issue #1035）。
+  /// 失敗を自動でやり直すかどうかと、アプリに戻ったときに自動でつなぎ直すか
+  /// どうかも、この値で決める（Issue #1035, #1039）。
   /// 値の意味は以下の通り:
   ///
   /// - `true`: ネットワークやサーバ側の一時的な要因の可能性があり、
@@ -395,6 +396,11 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   bool get canRetryFromTerminal =>
       _status == ConnectionStatus.ended || _status == ConnectionStatus.failed;
+
+  /// Whether reconnecting without the user asking is worth it: the connection
+  /// failed, and the reason may be temporary (Issue #1039).
+  bool get canReconnectAutomatically =>
+      _status == ConnectionStatus.failed && (_lastError?.isRetryable ?? false);
 
   Future<CommentPostResult> postComment({
     required String text,

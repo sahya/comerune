@@ -301,6 +301,35 @@ void main() {
       },
     );
 
+    test('canReconnectAutomatically is true only for a failure that may be '
+        'temporary (#1039)', () {
+      for (final (void Function(ConnectionSupervisor) close, bool expected)
+          in <(void Function(ConnectionSupervisor), bool)>[
+            ((s) => s.fail(ConnectionErrorCode.sessionWsConnectFailed), true),
+            ((s) => s.fail(ConnectionErrorCode.ndgrStreamFailed), true),
+            ((s) => s.fail(ConnectionErrorCode.loginRequired), false),
+            ((s) => s.fail(ConnectionErrorCode.programNotFound), false),
+            ((s) => s.stopByUser(), false),
+            ((s) => s.endBroadcast(), false),
+            (
+              (s) =>
+                  s.onStreamDisconnected(ConnectionErrorCode.ndgrStreamFailed),
+              false,
+            ),
+          ]) {
+        final ConnectionSupervisor supervisor = ConnectionSupervisor();
+        addTearDown(supervisor.dispose);
+        expect(supervisor.canReconnectAutomatically, isFalse);
+        supervisor.startConnection();
+        close(supervisor);
+        expect(
+          supervisor.canReconnectAutomatically,
+          expected,
+          reason: '${supervisor.status.code} ${supervisor.lastError?.code}',
+        );
+      }
+    });
+
     test('recordReceivedAt notifies listeners by default', () {
       final ConnectionSupervisor supervisor = ConnectionSupervisor();
       addTearDown(supervisor.dispose);
