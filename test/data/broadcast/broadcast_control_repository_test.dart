@@ -410,6 +410,7 @@ void main() {
 
       test('reports accepted without an end time when it is absent', () async {
         for (final String body in <String>[
+          '[]',
           '{}',
           '{"data":{"end_time":null}}',
         ]) {
@@ -740,6 +741,41 @@ void main() {
 
         repository.dispose();
       });
+
+      test(
+        'startBroadcast and endBroadcast tell notSent from unknown',
+        () async {
+          for (final ({_FakeHttpClient client, BroadcastControlOutcome outcome})
+              entry
+              in <({_FakeHttpClient client, BroadcastControlOutcome outcome})>[
+                (
+                  client: _FakeHttpClient()..shouldThrowOnRequest = true,
+                  outcome: BroadcastControlOutcome.notSent,
+                ),
+                (
+                  client: _FakeHttpClient()..shouldThrowOnClose = true,
+                  outcome: BroadcastControlOutcome.unknown,
+                ),
+              ]) {
+            final BroadcastControlRepository repository =
+                BroadcastControlRepository(httpClient: entry.client);
+            addTearDown(repository.dispose);
+
+            final BroadcastControlResult started = await repository
+                .startBroadcast(
+                  programId: 'lv345678901',
+                  userSession: 'test_session',
+                );
+            final BroadcastControlResult ended = await repository.endBroadcast(
+              programId: 'lv345678901',
+              userSession: 'test_session',
+            );
+
+            expect(started.outcome, entry.outcome);
+            expect(ended.outcome, entry.outcome);
+          }
+        },
+      );
 
       test('handles non-JSON error body', () async {
         final _FakeHttpClient httpClient = _FakeHttpClient();

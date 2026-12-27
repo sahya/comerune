@@ -4,8 +4,9 @@
 /// "Failed" is not enough for an operation that adds up, such as extending by
 /// 30 minutes: sending it again after a lost response extends twice.
 enum BroadcastControlOutcome {
-  /// The server said it applied the operation. It may still have left out the
-  /// new times, see [BroadcastControlResult.endTime].
+  /// The server said it applied the operation. The response may still lack the
+  /// new times: without [BroadcastControlResult.endTime], read the program
+  /// again before relying on the old one.
   accepted,
 
   /// The server refused the operation, so nothing changed.
