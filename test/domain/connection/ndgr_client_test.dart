@@ -183,6 +183,84 @@ void main() {
       },
     );
 
+    test(
+      'gives up when the first response headers never arrive (#1035)',
+      () async {
+        final HttpServer server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(() => server.close(force: true));
+        // Accepts the request and never answers.
+        server.listen((_) {});
+        final NdgrClient client = NdgrClient(
+          responseTimeout: const Duration(milliseconds: 50),
+        );
+        addTearDown(client.dispose);
+
+        await expectLater(
+          client.connect(
+            Uri(
+              scheme: 'http',
+              host: server.address.host,
+              port: server.port,
+              path: '/view',
+            ),
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(client.isRunning, isFalse);
+      },
+    );
+
+    test('a later request may wait longer than the first response headers may '
+        '(#1035)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => server.close(force: true));
+      final Uri base = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+      );
+      server.listen((HttpRequest request) async {
+        if (request.uri.path == '/view') {
+          request.response.add(
+            _delimit(
+              _encodeChunkedEntrySegment(
+                segmentUri: base.replace(path: '/segment').toString(),
+              ),
+            ),
+          );
+        } else {
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          request.response.add(
+            _delimit(_encodeChunkedMessage(id: 'live-1', content: 'live-1')),
+          );
+        }
+        await request.response.close();
+      });
+      final NdgrClient client = NdgrClient(
+        responseTimeout: const Duration(milliseconds: 300),
+      );
+      addTearDown(client.dispose);
+      final List<String> messages = <String>[];
+      final StreamSubscription<NdgrClientEvent> subscription = client.events
+          .listen((NdgrClientEvent event) {
+            final AppMessage? message = event.message;
+            if (message != null) {
+              messages.add(message.content);
+            }
+          });
+      addTearDown(subscription.cancel);
+
+      await client.connect(base.replace(path: '/view'));
+
+      expect(messages, <String>['live-1']);
+    });
+
     test('notifies stall after first frame is received', () async {
       final HttpServer server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/domain/connection/connection_attempt_time_budget.dart';
 import 'package:comerune/domain/connection/session_ws_client.dart'
     as session_impl;
 import 'package:comerune/domain/connection/connection_clients.dart';
@@ -1134,8 +1135,8 @@ void main() {
         });
       });
 
-      test('a lookup that never answers counts as failed after 60 seconds, and '
-          'its late result is dropped', () {
+      test('a lookup that never answers counts as failed after the attempt '
+          'limit, and its late result is dropped', () {
         fakeAsync((FakeAsync async) {
           final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
           for (int i = 0; i < 3; i += 1) {
@@ -1150,7 +1151,10 @@ void main() {
                 );
 
           h.ndgr.emitDisconnected();
-          async.elapse(const Duration(seconds: 6 + 59));
+          async.elapse(
+            const Duration(seconds: 6 - 1) +
+                ConnectionAttemptTimeBudget.overall,
+          );
           expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
           final int disconnects = h.session.disconnectCalls;
           async.elapse(const Duration(seconds: 1));
@@ -2319,7 +2323,261 @@ void main() {
       expect(ndgrClient.connectedUris, <Uri>[oldUri, newUri, newUri]);
       expect(sessionWsClient.connectCalls, 2);
     });
+
+    test('the limit of a whole attempt is above the sum of its steps '
+        '(#1035)', () {
+      expect(
+        ConnectionAttemptTimeBudget.overall,
+        greaterThan(ConnectionAttemptTimeBudget.stepsTotal),
+      );
+      expect(
+        ConnectionAttemptTimeBudget.legacyConnect,
+        lessThanOrEqualTo(
+          ConnectionAttemptTimeBudget.ndgrConnect +
+              ConnectionAttemptTimeBudget.ndgrResponse,
+        ),
+      );
+    });
+
+    test('an attempt that uses up every step limit is not cut off (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        const Duration ndgrSteps = Duration(seconds: 30);
+        final FakeSessionWsClient session =
+            FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+              ..resolveOverride = (_) => Future<SessionEndpoints>.delayed(
+                ConnectionAttemptTimeBudget.stepsTotal - ndgrSteps,
+                () => _ndgrEndpoints,
+              );
+        final FakeNdgrClient ndgr = FakeNdgrClient()
+          ..connectOverride = (_) => Future<void>.delayed(ndgrSteps);
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          session,
+          ndgr,
+        );
+
+        supervisor.startConnection();
+        async.elapse(ConnectionAttemptTimeBudget.stepsTotal);
+
+        expect(supervisor.status, ConnectionStatus.streamingNdgr);
+        supervisor.dispose();
+        async.flushMicrotasks();
+        expect(async.nonPeriodicTimerCount, 0);
+      });
+    });
+
+    test('a first attempt that never answers fails, closes the clients, and '
+        'its late result is ignored (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<SessionEndpoints> lookup =
+            Completer<SessionEndpoints>();
+        final FakeSessionWsClient session = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[],
+        )..resolveOverride = (_) => lookup.future;
+        final FakeNdgrClient ndgr = FakeNdgrClient();
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          session,
+          ndgr,
+        );
+
+        supervisor.startConnection();
+        async.elapse(
+          ConnectionAttemptTimeBudget.overall - const Duration(seconds: 1),
+        );
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(supervisor.status, ConnectionStatus.failed);
+        expect(supervisor.lastError, ConnectionErrorCode.sessionWsTimeout);
+        expect(session.disconnectCalls, 1);
+
+        lookup.complete(_ndgrEndpoints);
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.failed);
+        expect(ndgr.connectCalls, 0);
+        supervisor.dispose();
+      });
+    });
+
+    for (final (
+          String name,
+          SessionEndpoints endpoints,
+          ConnectionErrorCode expected,
+        )
+        in <(String, SessionEndpoints, ConnectionErrorCode)>[
+          ('NDGR', _ndgrEndpoints, ConnectionErrorCode.ndgrStreamFailed),
+          ('legacy', _legacyEndpoints, ConnectionErrorCode.legacyWsFailed),
+        ]) {
+      test('names the $name stream when connecting to it never ends '
+          '(#1035)', () {
+        fakeAsync((FakeAsync async) {
+          final ConnectionSupervisor supervisor = ConnectionSupervisor(
+            sessionWsClient: FakeSessionWsClient(
+              endpointsQueue: <SessionEndpoints>[endpoints],
+            ),
+            ndgrClient: FakeNdgrClient()
+              ..connectOverride = (_) => Completer<void>().future,
+            legacyCommentClient: FakeLegacyCommentClient()
+              ..connectOverride = (_) => Completer<void>().future,
+          );
+
+          supervisor.startConnection();
+          async.elapse(ConnectionAttemptTimeBudget.overall);
+
+          expect(supervisor.status, ConnectionStatus.failed);
+          expect(supervisor.lastError, expected);
+          supervisor.dispose();
+        });
+      });
+    }
+
+    test('reconnects that never answer move on to the next attempt, ignore '
+        'late results, and end in FAILED (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final List<Completer<SessionEndpoints>> lookups =
+            <Completer<SessionEndpoints>>[];
+        final FakeSessionWsClient session = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[],
+        );
+        session.resolveOverride = (int call) {
+          if (call == 1) {
+            return Future<SessionEndpoints>.value(_ndgrEndpoints);
+          }
+          final Completer<SessionEndpoints> lookup =
+              Completer<SessionEndpoints>();
+          lookups.add(lookup);
+          return lookup.future;
+        };
+        final FakeNdgrClient ndgr = FakeNdgrClient();
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          session,
+          ndgr,
+        );
+        supervisor.startConnection();
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.streamingNdgr);
+
+        session.emitDisconnected();
+        async.flushMicrotasks();
+        expect(lookups, hasLength(1));
+        async.elapse(ConnectionAttemptTimeBudget.overall);
+        expect(lookups, hasLength(2));
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+
+        // The first lookup answers while the second one is waiting.
+        lookups.first.complete(_ndgrEndpoints);
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+        expect(ndgr.connectCalls, 1);
+
+        async.elapse(ConnectionAttemptTimeBudget.overall * 8);
+        expect(lookups, hasLength(9));
+        expect(supervisor.status, ConnectionStatus.failed);
+        supervisor.dispose();
+      });
+    });
+
+    test('a stream that opens after its attempt timed out is ignored while '
+        'waiting for the next attempt (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<void> lateConnect = Completer<void>();
+        final FakeNdgrClient ndgr = FakeNdgrClient()
+          ..connectOverride = (int call) =>
+              call == 2 ? lateConnect.future : Future<void>.value();
+        final ConnectionSupervisor supervisor = ConnectionSupervisor(
+          sessionWsClient: FakeSessionWsClient(
+            endpointsQueue: <SessionEndpoints>[_ndgrEndpoints],
+          ),
+          ndgrClient: ndgr,
+          legacyCommentClient: FakeLegacyCommentClient(),
+          jitterProvider: (_) => Duration.zero,
+        );
+        supervisor.startConnection();
+        async.flushMicrotasks();
+
+        ndgr.emitStalled();
+        async.elapse(
+          supervisor.backoffDelayForAttempt(1) +
+              ConnectionAttemptTimeBudget.overall,
+        );
+        expect(ndgr.connectCalls, 2);
+        expect(supervisor.status, ConnectionStatus.reconnecting);
+
+        lateConnect.complete();
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.reconnecting);
+
+        async.elapse(supervisor.backoffDelayForAttempt(2));
+        expect(ndgr.connectCalls, 3);
+        expect(supervisor.status, ConnectionStatus.streamingNdgr);
+        supervisor.dispose();
+      });
+    });
+
+    test('an attempt that ends after dispose changes nothing (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<SessionEndpoints> lookup =
+            Completer<SessionEndpoints>();
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+            ..resolveOverride = (_) => lookup.future,
+          FakeNdgrClient(),
+        );
+        supervisor.startConnection();
+        async.flushMicrotasks();
+
+        supervisor.dispose();
+        lookup.completeError(StateError('closed'));
+        async.flushMicrotasks();
+
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      });
+    });
+
+    test('an attempt that fails after the user stopped keeps USER_STOPPED '
+        '(#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<SessionEndpoints> lookup =
+            Completer<SessionEndpoints>();
+        final FakeSessionWsClient session = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[],
+        );
+        session.resolveOverride = (int call) => call == 1
+            ? Future<SessionEndpoints>.value(_ndgrEndpoints)
+            : lookup.future;
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          session,
+          FakeNdgrClient(),
+        );
+        supervisor.startConnection();
+        async.flushMicrotasks();
+        session.emitDisconnected();
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+
+        supervisor.stopByUser();
+        lookup.completeError(StateError('closed'));
+        async.flushMicrotasks();
+
+        expect(supervisor.status, ConnectionStatus.stopped);
+        expect(supervisor.lastError, ConnectionErrorCode.userStopped);
+        supervisor.dispose();
+      });
+    });
   });
+}
+
+/// Retries without waiting, so that only the attempts themselves take time.
+ConnectionSupervisor _attemptSupervisor(
+  FakeSessionWsClient session,
+  FakeNdgrClient ndgr,
+) {
+  return ConnectionSupervisor(
+    sessionWsClient: session,
+    ndgrClient: ndgr,
+    legacyCommentClient: FakeLegacyCommentClient(),
+    delayExecutor: (_) async {},
+    jitterProvider: (_) => Duration.zero,
+  );
 }
 
 Future<bool> _startAndDrain(ConnectionSupervisor supervisor) async {
@@ -2483,6 +2741,10 @@ class FakeNdgrClient implements NdgrClient {
   int connectCalls = 0;
   int disconnectCalls = 0;
 
+  /// When set, answers call number `connectCalls` (1-based) in place of
+  /// `connectResults`, so a test can hold one connect open.
+  Future<void> Function(int call)? connectOverride;
+
   @override
   Stream<NdgrEvent> get events => _eventsController.stream;
 
@@ -2492,6 +2754,10 @@ class FakeNdgrClient implements NdgrClient {
     connectedUris.add(viewApiUri);
     connectedResumeCursors.add(resumeCursor);
 
+    final Future<void> Function(int call)? override = connectOverride;
+    if (override != null) {
+      return override(connectCalls);
+    }
     if (_connectResults.isEmpty) {
       return;
     }
@@ -2537,6 +2803,9 @@ class FakeLegacyCommentClient implements LegacyCommentClient {
   int connectCalls = 0;
   int disconnectCalls = 0;
 
+  /// See [FakeNdgrClient.connectOverride].
+  Future<void> Function(int call)? connectOverride;
+
   @override
   Stream<LegacyCommentEvent> get events => _eventsController.stream;
 
@@ -2545,6 +2814,10 @@ class FakeLegacyCommentClient implements LegacyCommentClient {
     connectCalls += 1;
     connectedUris.add(wsUrl);
 
+    final Future<void> Function(int call)? override = connectOverride;
+    if (override != null) {
+      return override(connectCalls);
+    }
     if (_connectResults.isEmpty) {
       return;
     }

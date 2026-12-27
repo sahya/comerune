@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/onboarding/onboarding_store.dart';
 import 'package:comerune/application/settings/settings_store.dart';
+import 'package:comerune/data/connection/comment_post_ws_connector.dart';
+import 'package:comerune/data/connection/program_info_resolver.dart';
+import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/main.dart';
 
+import 'helpers/fake_session_ws_channel.dart';
 import 'helpers/in_memory_shared_preferences.dart';
 import 'helpers/in_memory_user_session_store.dart';
 import 'helpers/test_oauth_auth_controller.dart';
@@ -79,5 +85,45 @@ void main() {
 
     // Flush follow-program fetch retry timers.
     await tester.pump(const Duration(seconds: 4));
+  });
+
+  group('session WebSocket adapter', () {
+    test('a post that finishes opening after the connection was replaced '
+        'sends nothing and keeps the newer client (Issue #1036)', () async {
+      final List<FakeSessionWsChannel> opened = <FakeSessionWsChannel>[];
+      final List<Completer<String>> sessionReads = <Completer<String>>[];
+      final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+        lvProvider: () => 'lv123456789',
+        programInfoResolver: ProgramInfoResolver(),
+        commentPostConnector: CommentPostWsConnector(
+          // Holds a post right before it hands its client to the adapter.
+          userSessionProvider: () {
+            sessionReads.add(Completer<String>());
+            return sessionReads.last.future;
+          },
+          channelFactory: (_, _) {
+            opened.add(respondingSessionWsChannel());
+            return opened.last;
+          },
+        ),
+      );
+      Future<CommentPostResult> post() =>
+          adapter.postComment(text: 'hello', vpos: 0, isAnonymous: false);
+
+      final Future<CommentPostResult> stale = post();
+      await adapter.disconnect();
+      final Future<CommentPostResult> current = post();
+      sessionReads[1].complete('');
+      expect((await current).success, isTrue);
+
+      sessionReads[0].complete('');
+      expect((await stale).success, isFalse);
+      expect((await post()).success, isTrue);
+
+      expect(opened, hasLength(1));
+      expect(opened.single.closeCount, 0);
+      await adapter.disconnect();
+      expect(opened.single.closeCount, 1);
+    });
   });
 }

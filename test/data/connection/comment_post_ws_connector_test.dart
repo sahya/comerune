@@ -35,28 +35,6 @@ class _StalledHttpClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// A channel that answers every `postComment` with a successful
-/// `postCommentResult`.
-FakeSessionWsChannel _respondingChannel() {
-  final FakeSessionWsChannel channel = FakeSessionWsChannel();
-  final FakeSessionWsSink sink = channel.sink as FakeSessionWsSink;
-  final void Function(dynamic data)? record = sink.onAdd;
-  sink.onAdd = (dynamic data) {
-    record?.call(data);
-    final Map<String, dynamic> decoded =
-        jsonDecode(data as String) as Map<String, dynamic>;
-    if (decoded['type'] == 'postComment') {
-      channel.pushIncoming(
-        jsonEncode(<String, Object>{
-          'type': 'postCommentResult',
-          'data': <String, Object>{'chat': <String, Object>{}},
-        }),
-      );
-    }
-  };
-  return channel;
-}
-
 int _postCount(FakeSessionWsChannel channel) => channel.sentMessages
     .where(
       (dynamic message) =>
@@ -85,7 +63,7 @@ void main() {
     }
 
     test('opens a comment-only client and posts once', () async {
-      final FakeSessionWsChannel channel = _respondingChannel();
+      final FakeSessionWsChannel channel = respondingSessionWsChannel();
       final CommentPostWsConnector connector = CommentPostWsConnector(
         userSessionProvider: () async => '',
         channelFactory: (_, _) => channel,
@@ -105,7 +83,7 @@ void main() {
     });
 
     test('reuses a connected client without opening a new one', () async {
-      final FakeSessionWsChannel channel = _respondingChannel();
+      final FakeSessionWsChannel channel = respondingSessionWsChannel();
       final SessionWsClient current = SessionWsClient(
         lv: lv,
         channelFactory: (_, _) => channel,
@@ -116,7 +94,7 @@ void main() {
         userSessionProvider: () async => '',
         channelFactory: (_, _) {
           opened += 1;
-          return _respondingChannel();
+          return respondingSessionWsChannel();
         },
       );
 
@@ -135,7 +113,7 @@ void main() {
         userSessionProvider: () async => '',
         channelFactory: (_, _) {
           opened += 1;
-          return _respondingChannel();
+          return respondingSessionWsChannel();
         },
       );
 
@@ -156,7 +134,7 @@ void main() {
     test('opens a new WebSocket on the next post after a post timeout', () {
       fakeAsync((FakeAsync async) {
         final FakeSessionWsChannel silent = FakeSessionWsChannel();
-        final FakeSessionWsChannel responding = _respondingChannel();
+        final FakeSessionWsChannel responding = respondingSessionWsChannel();
         final List<FakeSessionWsChannel> channels = <FakeSessionWsChannel>[
           silent,
           responding,
@@ -202,7 +180,7 @@ void main() {
 
     test('returns networkError and sends nothing when the WebSocket cannot '
         'be opened in time, and the next post still goes through', () async {
-      final FakeSessionWsChannel responding = _respondingChannel();
+      final FakeSessionWsChannel responding = respondingSessionWsChannel();
       bool failOpen = true;
       final CommentPostWsConnector connector = CommentPostWsConnector(
         userSessionProvider: () async => '',
@@ -238,7 +216,7 @@ void main() {
         'stalls', () {
       fakeAsync((FakeAsync async) {
         final _StalledHttpClient http = _StalledHttpClient();
-        final FakeSessionWsChannel channel = _respondingChannel();
+        final FakeSessionWsChannel channel = respondingSessionWsChannel();
         Uri? openedUri;
         Map<String, String>? openedHeaders;
         final CommentPostWsConnector connector = CommentPostWsConnector(

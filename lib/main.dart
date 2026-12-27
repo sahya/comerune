@@ -57,6 +57,7 @@ import 'data/user/user_name_resolver.dart';
 import 'application/timeshift_fetch/timeshift_dialog_gate.dart';
 import 'application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'application/timeshift_fetch/timeshift_fetch_starter.dart';
+import 'domain/connection/connection_attempt_time_budget.dart';
 import 'domain/connection/connection_clients.dart' as reconnect;
 import 'domain/connection/connection_supervisor.dart';
 import 'domain/connection/legacy_comment_client.dart' as legacy_impl;
@@ -620,7 +621,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // Issue #1069: 番組情報が 404 でも視聴ページが使える終了番組があるため、
       // 404 のときは視聴ページを読む。番組情報と視聴ページがどちらも 404
       // なら、理由を案内する。
-      programInfoWatchPageLookup: _watchPageWebSocketUrlResolver.resolve,
+      programInfoWatchPageLookup: WatchPageWebSocketUrlResolver(
+        fetchTimeout: ConnectionAttemptTimeBudget.watchPageFetch,
+      ).resolve,
       onProgramNotFound: () {
         if (mounted) {
           _showProgramNotFoundDialogIfNeeded();
@@ -986,6 +989,19 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 }
+
+/// Gives tests the private adapter, with fakes for what it talks to.
+@visibleForTesting
+reconnect.SessionWsClient createSessionWsClientAdapterForTest({
+  required String Function() lvProvider,
+  required ProgramInfoResolver programInfoResolver,
+  required CommentPostWsConnector commentPostConnector,
+}) => _SessionWsClientAdapter(
+  lvProvider: lvProvider,
+  userSessionProvider: () async => '',
+  programInfoResolver: programInfoResolver,
+  commentPostConnector: commentPostConnector,
+);
 
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   _SessionWsClientAdapter({

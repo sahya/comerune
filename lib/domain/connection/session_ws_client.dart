@@ -145,7 +145,7 @@ class SessionWsClient {
     Uri? webSocketUri,
     SessionWsChannelFactory? channelFactory,
     Duration endpointFallbackDelay = const Duration(milliseconds: 300),
-    Duration endpointResolveTimeout = const Duration(seconds: 5),
+    Duration endpointResolveTimeout = defaultEndpointResolveTimeout,
     Map<String, Map<String, Object>>? keepaliveResponses,
     SessionWsStartWatchingMode startWatchingMode =
         SessionWsStartWatchingMode.full,
@@ -185,6 +185,9 @@ class SessionWsClient {
   /// the default channel factory. Part of the comment-post time budget
   /// (Issue #1029).
   static const Duration defaultConnectTimeout = Duration(seconds: 10);
+
+  /// How long to wait for the endpoint after `startWatching`.
+  static const Duration defaultEndpointResolveTimeout = Duration(seconds: 5);
 
   /// How long [postComment] waits for `postCommentResult`.
   static const Duration defaultPostCommentTimeout = Duration(seconds: 10);
