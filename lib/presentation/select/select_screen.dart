@@ -2182,7 +2182,6 @@ class _LoginStatusBanner extends StatelessWidget {
 
     return Semantics(
       button: true,
-      label: 'ログインが必要です。タップして設定を開く',
       child: Material(
         key: const Key('login-status-banner-required'),
         color: colors.loginBannerWarningBackground,
@@ -2194,14 +2193,17 @@ class _LoginStatusBanner extends StatelessWidget {
             child: Row(
               children: <Widget>[
                 Icon(
-                  Icons.warning_amber_rounded,
+                  Icons.info_outline,
                   color: colors.loginBannerWarningIcon,
                   size: 18,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'ログインが必要です。タップして設定を開く',
+                    'ログインすると、投稿やフォロー一覧を使えます',
+                    // The chevron shows that the banner opens something. A
+                    // screen reader needs to say what.
+                    semanticsLabel: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
                     style: TextStyle(
                       color: colors.loginBannerWarningForeground,
                     ),

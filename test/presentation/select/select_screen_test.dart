@@ -1121,7 +1121,19 @@ void main() {
       find.byKey(const Key('login-status-banner-required')),
       findsOneWidget,
     );
-    expect(find.text('ログインが必要です。タップして設定を開く'), findsOneWidget);
+    expect(find.text('ログインすると、投稿やフォロー一覧を使えます'), findsOneWidget);
+    // Login is optional, so the banner must not look like a warning.
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    // One button that says once what it is and what a tap opens.
+    expect(
+      tester.getSemantics(find.text('ログインすると、投稿やフォロー一覧を使えます')),
+      isSemantics(
+        label: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
+        isButton: true,
+        hasTapAction: true,
+      ),
+    );
   });
 
   testWidgets('shows logged-in banner when session exists', (

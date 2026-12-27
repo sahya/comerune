@@ -60,7 +60,11 @@ void main() {
 
       expect(find.byKey(const Key('login-button')), findsOneWidget);
       expect(find.byKey(const Key('logout-button')), findsNothing);
-      expect(find.text('コメント取得にはログインが必要です'), findsOneWidget);
+      expect(find.text('放送中の公開番組のコメントは、ログインしなくても見られます。'), findsOneWidget);
+      expect(
+        find.text('コメントの投稿、フォロー中の放送、終了した番組のコメントには、ログインが必要です。'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows logout button when logged in', (

@@ -471,6 +471,8 @@ class _SettingsScreenState extends State<SettingsScreen>
             ),
           ),
         ] else ...<Widget>[
+          Text(AppStrings.settings.accountLoginNotRequired),
+          const SizedBox(height: 8),
           Text(AppStrings.settings.accountLoginRequired),
           const SizedBox(height: 8),
           SizedBox(
