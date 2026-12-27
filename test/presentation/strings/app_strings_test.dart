@@ -130,33 +130,30 @@ void main() {
     });
   });
 
-  group('AppStrings.timeshift unavailable dialog', () {
-    test('取得できないときのダイアログ文言が既定ロケールで固定される（Issue #654）', () {
-      expect(
-        AppStrings.timeshift.unavailableDialogTitle,
-        'タイムシフトのコメントを取得できません',
-      );
+  group('AppStrings.timeshift unavailable notice', () {
+    test('取得できないときの案内の文言が既定ロケールで固定される（Issue #654）', () {
+      expect(AppStrings.timeshift.unavailableNotLoggedInTitle, 'ログインが必要です');
       expect(
         AppStrings.timeshift.unavailableNotLoggedInBody,
-        'タイムシフトのコメントを取得するには、ニコニコにログインしてください。',
-      );
-      expect(
-        AppStrings.timeshift.unavailableNotWatchableBody,
-        'このタイムシフトは現在視聴できません。\n'
-        'タイムシフト予約をしていない、予約後にまだ視聴を開始していない、'
-        '視聴期限が切れている、プレミアム会員限定またはチケットが必要、'
-        'などの理由が考えられます。\n'
-        'まだ予約や視聴開始をしていない場合は、ブラウザなどで行ってから'
+        'タイムシフトのコメントを見るには、設定からニコニコにログインして、'
         '番組を開き直してください。',
       );
       expect(
+        AppStrings.timeshift.unavailableNotWatchableTitle,
+        'このタイムシフトは視聴できません',
+      );
+      expect(
+        AppStrings.timeshift.unavailableNotWatchableBody,
+        '予約や視聴開始がまだなら、ブラウザで済ませてから番組を開き直してください。\n'
+        '視聴期限切れ、プレミアム会員限定、チケットが必要な番組の可能性もあります。',
+      );
+      expect(AppStrings.timeshift.unavailableFailedTitle, 'コメントを取得できませんでした');
+      expect(
         AppStrings.timeshift.unavailableFailedBody,
-        'タイムシフトのコメントの取得を開始できませんでした。\n'
         '通信状況を確認してから、番組を開き直してください。',
       );
-      expect(AppStrings.timeshift.unavailableDialogConfirm, 'OK');
-      // 「再試行」ボタンを連想させる語は使わない（Issue #639）。このダイアログ
-      // が出る終了番組では再接続ボタンも出さない（Issue #646）ため、次の操作は
+      // 「再試行」ボタンを連想させる語は使わない（Issue #639）。この案内が
+      // 出る終了番組では再接続ボタンも出さない（Issue #646）ため、次の操作は
       // 「番組を開き直す」で案内する（通信の失敗、予約・視聴開始がまだの
       // 場合）。
       for (final String body in <String>[
