@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/domain/connection/session_ws_client.dart'
+    as session_impl;
 import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/connection/legacy_comment_client.dart'
@@ -10,6 +12,7 @@ import 'package:comerune/domain/connection/legacy_comment_client.dart'
 import 'package:comerune/domain/connection/ndgr_stall_detector.dart';
 
 import '../../helpers/fake_legacy_web_socket.dart';
+import '../../helpers/fake_session_ws_channel.dart';
 
 void main() {
   group('ConnectionSupervisor', () {
@@ -711,6 +714,207 @@ void main() {
       expect(supervisor.reconnectCount, 1);
       expect(sessionWsClient.connectCalls, 2);
       expect(ndgrClient.connectedUris.last, secondNdgrUri);
+    });
+
+    test('reconnects through the session WebSocket when the shared connection '
+        'stops pinging (Issue #1036)', () {
+      fakeAsync((FakeAsync async) {
+        final session_impl.SessionWsClient client =
+            session_impl.SessionWsClient(
+              lv: 'lv123456789',
+              channelFactory: (_, _) => FakeSessionWsChannel(),
+              endpointResolveTimeout: const Duration(days: 1),
+            );
+        final Uri firstUri = Uri.parse(
+          'https://example.com/api/view/v4/stream/1',
+        );
+        final Uri secondUri = Uri.parse(
+          'https://example.com/api/view/v4/stream/2',
+        );
+        final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[
+            SessionEndpoints(ndgrViewApiUri: firstUri),
+            SessionEndpoints(ndgrViewApiUri: secondUri),
+          ],
+        );
+        // The adapter in `main.dart`, which is private, passes it on like this.
+        client.events
+            .where(
+              (session_impl.SessionWsEvent event) =>
+                  event.type == session_impl.SessionWsEventType.disconnected,
+            )
+            .listen((_) => sessionWsClient.emitDisconnected());
+        final FakeNdgrClient ndgrClient = FakeNdgrClient();
+        final ConnectionSupervisor supervisor = ConnectionSupervisor(
+          sessionWsClient: sessionWsClient,
+          ndgrClient: ndgrClient,
+          legacyCommentClient: FakeLegacyCommentClient(),
+          delayExecutor: (_) async {},
+          jitterProvider: (_) => Duration.zero,
+        );
+        unawaited(client.connect());
+        supervisor.startConnection();
+        async.flushMicrotasks();
+        expect(ndgrClient.connectedUris, <Uri>[firstUri]);
+
+        async.elapse(session_impl.SessionWsClient.defaultPingTimeout);
+
+        expect(supervisor.status, ConnectionStatus.streamingNdgr);
+        expect(sessionWsClient.connectCalls, 2);
+        expect(ndgrClient.connectedUris, <Uri>[firstUri, secondUri]);
+
+        supervisor.dispose();
+        unawaited(client.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('reconnects the session WebSocket after the comment stream when both '
+        'drop (Issue #1036)', () async {
+      final Uri firstUri = Uri.parse(
+        'https://example.com/api/view/v4/stream/1',
+      );
+      final Uri secondUri = Uri.parse(
+        'https://example.com/api/view/v4/stream/2',
+      );
+      final Completer<void> backoff = Completer<void>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[
+          SessionEndpoints(ndgrViewApiUri: firstUri),
+          SessionEndpoints(ndgrViewApiUri: secondUri),
+        ],
+      );
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) => backoff.future,
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+      await _startAndDrain(supervisor);
+
+      // A dead network stalls the comment stream first. The session WebSocket
+      // is found dead while that reconnect is still waiting.
+      ndgrClient.emitStalled();
+      await _drainEventLoop();
+      sessionWsClient.emitDisconnected();
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.reconnecting);
+      expect(sessionWsClient.connectCalls, 1);
+      final CommentPostResult refused = await supervisor.postComment(
+        text: 'a',
+        vpos: 0,
+        isAnonymous: false,
+      );
+      expect(refused.errorCode, CommentPostErrorCode.networkError);
+      expect(sessionWsClient.postCalls, 0);
+
+      backoff.complete();
+      await _drainEventLoop();
+      await _drainEventLoop();
+
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(sessionWsClient.connectCalls, 2);
+      expect(ndgrClient.connectedUris, <Uri>[firstUri, firstUri, secondUri]);
+    });
+
+    test('refuses a post while the session WebSocket is being connected, and '
+        'allows it again afterwards (Issue #1036)', () async {
+      final Uri uri = Uri.parse('https://example.com/api/view/v4/stream/1');
+      final Completer<SessionEndpoints> firstConnect =
+          Completer<SessionEndpoints>();
+      final Completer<SessionEndpoints> reconnect =
+          Completer<SessionEndpoints>();
+      final Completer<void> backoff = Completer<void>();
+      final FakeSessionWsClient sessionWsClient =
+          FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+            ..resolveOverride = (int call) =>
+                call == 1 ? firstConnect.future : reconnect.future;
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: FakeNdgrClient(),
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) => backoff.future,
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+      Future<bool> canPost() async {
+        final int before = sessionWsClient.postCalls;
+        final CommentPostResult result = await supervisor.postComment(
+          text: 'a',
+          vpos: 0,
+          isAnonymous: false,
+        );
+        if (!result.success) {
+          expect(result.errorCode, CommentPostErrorCode.networkError);
+          expect(sessionWsClient.postCalls, before);
+        }
+        return result.success;
+      }
+
+      await _startAndDrain(supervisor);
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      expect(await canPost(), isFalse);
+
+      firstConnect.complete(SessionEndpoints(ndgrViewApiUri: uri));
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(await canPost(), isTrue);
+
+      sessionWsClient.emitDisconnected();
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.reconnecting);
+      expect(await canPost(), isFalse);
+
+      backoff.complete();
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      expect(await canPost(), isFalse);
+
+      reconnect.complete(SessionEndpoints(ndgrViewApiUri: uri));
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(await canPost(), isTrue);
+    });
+
+    test('still posts while only the comment stream reconnects '
+        '(Issue #1036)', () async {
+      final Completer<void> backoff = Completer<void>();
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[
+          SessionEndpoints(
+            ndgrViewApiUri: Uri.parse(
+              'https://example.com/api/view/v4/stream/1',
+            ),
+          ),
+        ],
+      );
+      final FakeNdgrClient ndgrClient = FakeNdgrClient();
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) => backoff.future,
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+      await _startAndDrain(supervisor);
+
+      ndgrClient.emitDisconnected();
+      await _drainEventLoop();
+      expect(supervisor.status, ConnectionStatus.reconnecting);
+      final CommentPostResult result = await supervisor.postComment(
+        text: 'a',
+        vpos: 0,
+        isAnonymous: false,
+      );
+
+      expect(result.success, isTrue);
+      expect(sessionWsClient.postCalls, 1);
+      backoff.complete();
+      await _drainEventLoop();
     });
 
     test(
@@ -2203,6 +2407,7 @@ class FakeSessionWsClient implements SessionWsClient {
 
   int connectCalls = 0;
   int disconnectCalls = 0;
+  int postCalls = 0;
 
   /// Invoked at the start of every [connectAndResolveEndpoints] call so a
   /// test can observe supervisor state at the moment endpoint resolution
@@ -2240,6 +2445,7 @@ class FakeSessionWsClient implements SessionWsClient {
     required int vpos,
     required bool isAnonymous,
   }) async {
+    postCalls += 1;
     return const CommentPostResult(success: true);
   }
 

@@ -1304,22 +1304,33 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required int vpos,
     required bool isAnonymous,
   }) {
+    final int attempt = _attemptGeneration;
     return _commentPostConnector.post(
       lv: _lvProvider(),
       text: text,
       vpos: vpos,
       isAnonymous: isAnonymous,
       current: _activeClient,
-      adoptClient: _adoptCommentPostClient,
+      adoptClient: (session_impl.SessionWsClient client) =>
+          _adoptCommentPostClient(client, attempt: attempt),
     );
   }
 
   /// Makes the comment-only client opened by [_commentPostConnector] the
   /// active client, so [disconnect] disposes it, and logs its errors.
+  ///
+  /// Throws when the connection was replaced or stopped since the post began
+  /// ([attempt]): the active client then belongs to the newer attempt, and the
+  /// post must leave it alone (Issue #1036).
   Future<void> _adoptCommentPostClient(
-    session_impl.SessionWsClient client,
-  ) async {
-    await _activeSubscription?.cancel();
+    session_impl.SessionWsClient client, {
+    required int attempt,
+  }) async {
+    if (attempt != _attemptGeneration) {
+      throw StateError('The connection changed while a post was opening');
+    }
+    final StreamSubscription<session_impl.SessionWsEvent>? previous =
+        _activeSubscription;
     _activeClient = client;
     _activeSubscription = client.events.listen((
       session_impl.SessionWsEvent event,
@@ -1339,6 +1350,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         );
       }
     });
+    await previous?.cancel();
   }
 
   Future<void> dispose() async {
