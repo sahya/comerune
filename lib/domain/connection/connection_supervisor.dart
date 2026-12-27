@@ -136,6 +136,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     LegacyCommentClient? legacyCommentClient,
     int maxReconnectAttempts = 9,
     int legacySameUrlFailureThreshold = 3,
+    int ndgrSameUrlFailureThreshold = 3,
     DelayExecutor? delayExecutor,
     JitterProvider? jitterProvider,
   }) : assert(
@@ -152,6 +153,7 @@ class ConnectionSupervisor extends ChangeNotifier {
        _legacyCommentClient = legacyCommentClient,
        _maxReconnectAttempts = maxReconnectAttempts,
        _legacySameUrlFailureThreshold = legacySameUrlFailureThreshold,
+       _ndgrSameUrlFailureThreshold = ndgrSameUrlFailureThreshold,
        _delayExecutor = delayExecutor ?? _defaultDelayExecutor,
        _jitterProvider = jitterProvider ?? _defaultJitterProvider {
     if (_hasReconnectClients) {
@@ -186,6 +188,14 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// comments still arrive. In an active program either one would clear the
   /// count on every retry.
   static const Duration _liveStreamStableDuration = Duration(seconds: 5);
+
+  /// How long to wait for the lookup that follows repeated NDGR failures.
+  ///
+  /// The program info request has no response timeout. A server that accepts
+  /// it but never answers would otherwise stop the retries for good, neither
+  /// recovering nor reaching FAILED. Longer than the client's own timeouts add
+  /// up to, so it only ends a lookup that hangs.
+  static const Duration _ndgrUrlLookupTimeout = Duration(seconds: 60);
 
   static const Map<ConnectionStatus, Set<ConnectionStatus>>
   _allowedTransitions = <ConnectionStatus, Set<ConnectionStatus>>{
@@ -251,6 +261,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   final LegacyCommentClient? _legacyCommentClient;
   final int _maxReconnectAttempts;
   final int _legacySameUrlFailureThreshold;
+  final int _ndgrSameUrlFailureThreshold;
   final DelayExecutor _delayExecutor;
   final JitterProvider _jitterProvider;
 
@@ -261,6 +272,13 @@ class ConnectionSupervisor extends ChangeNotifier {
   ConnectionStatus _status = ConnectionStatus.idle;
   int _reconnectCount = 0;
   int _legacyConsecutiveFailures = 0;
+
+  /// Failures in a row of [_currentNdgrViewApiUri] (Issue #1038): connects
+  /// that failed, and reconnected streams that dropped or stalled before they
+  /// proved stable. At [_ndgrSameUrlFailureThreshold] the next attempt looks
+  /// the URL up again. Separate from [_reconnectCount], which a new URL must
+  /// not clear, or a program that never recovers would be retried forever.
+  int _ndgrConsecutiveFailures = 0;
 
   /// Advances on every [startConnection], so that the async work of an
   /// earlier connection (endpoint resolution, a reconnect loop) can tell it
@@ -463,6 +481,10 @@ class ConnectionSupervisor extends ChangeNotifier {
     if (resumeCursor != null) {
       _lastNdgrResumeCursor = resumeCursor;
     }
+    final bool droppedBeforeStable = _quietStabilityTimer != null;
+    if (droppedBeforeStable) {
+      _ndgrConsecutiveFailures += 1;
+    }
 
     if (!_hasReconnectClients) {
       return Future<bool>.value(
@@ -645,6 +667,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   void _onStreamStable() {
     _cancelStabilityTimers();
     _reconnectCount = 0;
+    _ndgrConsecutiveFailures = 0;
     notifyListeners();
   }
 
@@ -671,7 +694,15 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
-  Future<void> _resolveEndpointsAndConnect(int generation) async {
+  /// [afterNdgrFailures] is for the lookup that takes the place of a plain
+  /// NDGR reconnect. It must end within [_ndgrUrlLookupTimeout], and when it
+  /// returns the URL in use, the stream goes on from the last received
+  /// position. With another URL the position is dropped, and the past comments
+  /// fetched on connect fill the gap.
+  Future<void> _resolveEndpointsAndConnect(
+    int generation, {
+    bool afterNdgrFailures = false,
+  }) async {
     if (!_hasReconnectClients) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
     }
@@ -679,7 +710,25 @@ class ConnectionSupervisor extends ChangeNotifier {
     final SessionWsClient sessionWsClient = _sessionWsClient!;
     SessionEndpoints endpoints;
     try {
-      endpoints = await sessionWsClient.connectAndResolveEndpoints();
+      final Future<SessionEndpoints> lookup = sessionWsClient
+          .connectAndResolveEndpoints();
+      endpoints = await (afterNdgrFailures
+          ? lookup.timeout(
+              _ndgrUrlLookupTimeout,
+              onTimeout: () {
+                // The session client may already serve the next program.
+                _throwIfSuperseded(generation);
+                // Or the lookup could still open the session WebSocket later,
+                // even after FAILED.
+                unawaited(
+                  _safeDisconnect(sessionWsClient.disconnect, 'session ws'),
+                );
+                throw const SessionWsConnectException(
+                  SessionWsConnectFailureKind.endpointResolveTimeout,
+                );
+              },
+            )
+          : lookup);
     } on SessionWsConnectException catch (error) {
       _throwIfSuperseded(generation);
       throw _ConnectionFailure(
@@ -702,10 +751,20 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     if (endpoints.ndgrViewApiUri != null) {
+      final bool keepCursor =
+          afterNdgrFailures &&
+          endpoints.ndgrViewApiUri == _currentNdgrViewApiUri;
+      if (!keepCursor) {
+        _lastNdgrResumeCursor = null;
+      }
       _currentNdgrViewApiUri = endpoints.ndgrViewApiUri;
-      _lastNdgrResumeCursor = null;
+      _ndgrConsecutiveFailures = 0;
       _currentLegacyWsUrl = null;
-      await _connectNdgr(endpoints.ndgrViewApiUri!, generation: generation);
+      await _connectNdgr(
+        endpoints.ndgrViewApiUri!,
+        generation: generation,
+        resumeCursor: _lastNdgrResumeCursor,
+      );
       return;
     }
 
@@ -746,6 +805,7 @@ class ConnectionSupervisor extends ChangeNotifier {
       await ndgrClient.connect(viewApiUri, resumeCursor: resumeCursor);
     } catch (_) {
       _throwIfSuperseded(generation);
+      _ndgrConsecutiveFailures += 1;
       throw const _ConnectionFailure(ConnectionErrorCode.ndgrStreamFailed);
     }
     _throwIfSuperseded(generation);
@@ -775,7 +835,10 @@ class ConnectionSupervisor extends ChangeNotifier {
     _legacyConsecutiveFailures = 0;
   }
 
-  Future<void> _reconnectViaSessionWsOperation(int generation) async {
+  Future<void> _reconnectViaSessionWsOperation(
+    int generation, {
+    bool afterNdgrFailures = false,
+  }) async {
     await _disconnectAllClients();
     _throwIfSuperseded(generation);
 
@@ -788,19 +851,27 @@ class ConnectionSupervisor extends ChangeNotifier {
       );
     }
 
-    await _resolveEndpointsAndConnect(generation);
+    await _resolveEndpointsAndConnect(
+      generation,
+      afterNdgrFailures: afterNdgrFailures,
+    );
   }
 
   Future<void> _reconnectToNdgrStreamOperation(int generation) async {
-    final NdgrClient ndgrClient = _ndgrClient!;
-
-    await _safeDisconnect(ndgrClient.disconnect, 'ndgr stream');
-    _throwIfSuperseded(generation);
-
     final Uri? viewApiUri = _currentNdgrViewApiUri;
-    if (viewApiUri == null) {
-      throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
+    // The URL is null when an earlier lookup of this loop switched the program
+    // to the legacy WebSocket and that connect failed.
+    if (viewApiUri == null ||
+        _ndgrConsecutiveFailures >= _ndgrSameUrlFailureThreshold) {
+      await _reconnectViaSessionWsOperation(
+        generation,
+        afterNdgrFailures: true,
+      );
+      return;
     }
+
+    await _safeDisconnect(_ndgrClient!.disconnect, 'ndgr stream');
+    _throwIfSuperseded(generation);
 
     await _connectNdgr(
       viewApiUri,
@@ -985,6 +1056,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     if (resetDiagnostics) {
       _reconnectCount = 0;
       _legacyConsecutiveFailures = 0;
+      _ndgrConsecutiveFailures = 0;
       _lastReceivedAt = null;
       _lastError = null;
       _lastErrorDetail = null;
