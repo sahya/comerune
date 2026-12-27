@@ -168,6 +168,25 @@ class ConnectionSupervisor extends ChangeNotifier {
   static const List<int> _backoffSeconds = <int>[1, 2, 4, 6, 8, 10, 15, 20, 30];
   static final math.Random _random = math.Random();
 
+  /// How long a stream must last before the reconnect count returns to 0 even
+  /// if no live message arrives. Programs without comments need this, or the
+  /// count would only ever grow (Issue #237).
+  ///
+  /// Must stay well above `NdgrStallDetector.defaultThreshold`. Otherwise a
+  /// stream that connects but delivers nothing would clear the count before it
+  /// is reported as stalled, and be retried forever (Issue #1030).
+  @visibleForTesting
+  static const Duration quietStreamStableDuration = Duration(seconds: 60);
+
+  /// How long a stream must last after its first live message before the
+  /// reconnect count returns to 0.
+  ///
+  /// The message alone is not enough: a new stream may start with messages that
+  /// were sent before it was opened, and the session WebSocket may drop while
+  /// comments still arrive. In an active program either one would clear the
+  /// count on every retry.
+  static const Duration _liveStreamStableDuration = Duration(seconds: 5);
+
   static const Map<ConnectionStatus, Set<ConnectionStatus>>
   _allowedTransitions = <ConnectionStatus, Set<ConnectionStatus>>{
     ConnectionStatus.idle: <ConnectionStatus>{
@@ -261,12 +280,23 @@ class ConnectionSupervisor extends ChangeNotifier {
   Uri? _currentLegacyWsUrl;
   bool _hasStreamedSinceConnectionStart = false;
 
+  /// Run while a reconnected stream has yet to prove stable; whichever fires
+  /// first resets [_reconnectCount]. The live one starts at the first live
+  /// message. Every status change cancels both, so they never outlive the
+  /// stream they were started for.
+  Timer? _quietStabilityTimer;
+  Timer? _liveStabilityTimer;
+
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
       _ndgrClient != null &&
       _legacyCommentClient != null;
 
   ConnectionStatus get status => _status;
+
+  /// Reconnect attempts since the connection was last stable. A successful
+  /// reconnect alone does not clear it; see [quietStreamStableDuration] and
+  /// [_liveStreamStableDuration].
   int get reconnectCount => _reconnectCount;
   DateTime? get lastReceivedAt => _lastReceivedAt;
   ConnectionErrorCode? get lastError => _lastError;
@@ -524,6 +554,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelStabilityTimers();
     unawaited(_sessionEventSubscription?.cancel());
     unawaited(_ndgrEventSubscription?.cancel());
     unawaited(_legacyEventSubscription?.cancel());
@@ -582,6 +613,9 @@ class ConnectionSupervisor extends ChangeNotifier {
       case NdgrEventType.broadcastEnded:
         endBroadcast();
         break;
+      case NdgrEventType.liveMessageReceived:
+        _onLiveMessageReceived();
+        break;
     }
   }
 
@@ -594,6 +628,46 @@ class ConnectionSupervisor extends ChangeNotifier {
       case LegacyCommentEventType.disconnected:
         unawaited(onLegacyWsDisconnected());
         break;
+      case LegacyCommentEventType.liveMessageReceived:
+        _onLiveMessageReceived();
+        break;
+    }
+  }
+
+  void _onLiveMessageReceived() {
+    final bool isWaitingForStability = _quietStabilityTimer != null;
+    if (!isWaitingForStability || _liveStabilityTimer != null) {
+      return;
+    }
+    _liveStabilityTimer = Timer(_liveStreamStableDuration, _onStreamStable);
+  }
+
+  void _onStreamStable() {
+    _cancelStabilityTimers();
+    _reconnectCount = 0;
+    notifyListeners();
+  }
+
+  void _cancelStabilityTimers() {
+    _quietStabilityTimer?.cancel();
+    _quietStabilityTimer = null;
+    _liveStabilityTimer?.cancel();
+    _liveStabilityTimer = null;
+  }
+
+  /// Starts watching a stream that a reconnect has just opened, and stops
+  /// watching the one that [_status] has moved away from.
+  ///
+  /// Without clients the caller drives the status by hand, and there is no
+  /// stream to watch.
+  void _updateStabilityTimersForStatus() {
+    _cancelStabilityTimers();
+
+    final bool isStreaming =
+        _status == ConnectionStatus.streamingNdgr ||
+        _status == ConnectionStatus.streamingLegacy;
+    if (isStreaming && _hasReconnectClients && _reconnectCount > 0) {
+      _quietStabilityTimer = Timer(quietStreamStableDuration, _onStreamStable);
     }
   }
 
@@ -789,6 +863,12 @@ class ConnectionSupervisor extends ChangeNotifier {
       while (_isCurrentConnection(generation) && !_shouldSuppressReconnect()) {
         if (_reconnectCount >= _maxReconnectAttempts) {
           fail(errorCode);
+          // When only the session WebSocket was dropping, the comment stream
+          // is still open and would go on delivering messages after FAILED.
+          unawaited(_safeDisconnect(_ndgrClient!.disconnect, 'ndgr stream'));
+          unawaited(
+            _safeDisconnect(_legacyCommentClient!.disconnect, 'legacy stream'),
+          );
           return false;
         }
 
@@ -804,7 +884,6 @@ class ConnectionSupervisor extends ChangeNotifier {
 
         try {
           await reconnectOperation(generation);
-          _reconnectCount = 0;
           return true;
         } on _SupersededConnection {
           return false;
@@ -930,6 +1009,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     _status = next;
+    _updateStabilityTimersForStatus();
     if (notify) {
       notifyListeners();
     }

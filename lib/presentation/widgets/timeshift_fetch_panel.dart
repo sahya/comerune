@@ -12,6 +12,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
     required this.onFetchAll,
     required this.onCancel,
     required this.onRetry,
+    this.isStatsOpen = false,
+    this.onToggleStats,
   });
 
   final TimeshiftFetchController controller;
@@ -20,6 +22,15 @@ class TimeshiftFetchPanel extends StatelessWidget {
   final VoidCallback onFetchAll;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
+
+  /// Whether the stats of the fetched comments are open. Decides what the
+  /// stats button says.
+  final bool isStatsOpen;
+
+  /// Opens the stats of the fetched comments, or closes them when
+  /// [isStatsOpen]. Null when there is nothing to count; the button is then
+  /// hidden.
+  final VoidCallback? onToggleStats;
 
   @override
   Widget build(BuildContext context) {
@@ -41,8 +52,30 @@ class TimeshiftFetchPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    // Issue #1068: a full timeline cannot show older comments, so the fetch
+    // buttons are hidden once the limit is reached. The fetch has stopped
+    // there, so the stats of what is shown can be opened as after
+    // "completed".
+    final bool showsFetchButtons =
+        hasMore &&
+        !isFetching &&
+        status != TimeshiftFetchStatus.error &&
+        status != TimeshiftFetchStatus.limitReached;
+    final bool showsStatsButton =
+        onToggleStats != null &&
+        (status == TimeshiftFetchStatus.paused ||
+            status == TimeshiftFetchStatus.completed ||
+            status == TimeshiftFetchStatus.limitReached);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      // The stats button is tall enough by itself, so the row it is in needs
+      // no padding.
+      padding: EdgeInsets.fromLTRB(
+        12,
+        showsStatsButton ? 0 : 6,
+        12,
+        showsStatsButton && !showsFetchButtons ? 0 : 6,
+      ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         border: Border(
@@ -52,7 +85,12 @@ class TimeshiftFetchPanel extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          _buildStatusRow(context, status, totalFetched),
+          _buildStatusRow(
+            context,
+            status,
+            totalFetched,
+            showsStatsButton: showsStatsButton,
+          ),
           if (isFetching && controller.isFetchingAll)
             Padding(
               padding: const EdgeInsets.only(top: 4),
@@ -66,13 +104,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
               child: LinearProgressIndicator(),
             ),
           if (status == TimeshiftFetchStatus.error) _buildErrorRow(context),
-          // Issue #1068: a full timeline cannot show older comments, so the
-          // fetch buttons are hidden once the limit is reached.
-          if (hasMore &&
-              !isFetching &&
-              status != TimeshiftFetchStatus.error &&
-              status != TimeshiftFetchStatus.limitReached)
-            _buildFetchButtons(context),
+          if (showsFetchButtons) _buildFetchButtons(context),
           if (isFetching) _buildCancelButton(context),
         ],
       ),
@@ -82,23 +114,24 @@ class TimeshiftFetchPanel extends StatelessWidget {
   Widget _buildStatusRow(
     BuildContext context,
     TimeshiftFetchStatus status,
-    int totalFetched,
-  ) {
+    int totalFetched, {
+    required bool showsStatsButton,
+  }) {
     final String statusText;
     final IconData icon;
 
     switch (status) {
       case TimeshiftFetchStatus.fetching:
-        statusText = AppStrings.timeshift.fetching;
+        statusText = AppStrings.timeshift.fetching(totalFetched);
         icon = Icons.downloading;
       case TimeshiftFetchStatus.paused:
         statusText = AppStrings.timeshift.fetchedCount(totalFetched);
         icon = Icons.pause_circle_outline;
       case TimeshiftFetchStatus.completed:
-        statusText = AppStrings.timeshift.fetchComplete;
+        statusText = AppStrings.timeshift.fetchComplete(totalFetched);
         icon = Icons.check_circle_outline;
       case TimeshiftFetchStatus.limitReached:
-        statusText = AppStrings.timeshift.fetchLimitReached;
+        statusText = AppStrings.timeshift.fetchLimitReached(totalFetched);
         icon = Icons.info_outline;
       case TimeshiftFetchStatus.error:
         statusText = AppStrings.timeshift.fetchError;
@@ -108,28 +141,59 @@ class TimeshiftFetchPanel extends StatelessWidget {
         icon = Icons.hourglass_empty;
     }
 
-    return Row(
+    final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
+
+    final Widget statusLabel = Row(
       children: <Widget>[
-        Icon(
-          icon,
-          size: 16,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        Icon(icon, size: 16, color: color),
         const SizedBox(width: 6),
-        Text(
-          statusText,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const Spacer(),
-        if (totalFetched > 0 && status == TimeshiftFetchStatus.fetching)
-          Text(
-            AppStrings.timeshift.fetchedCount(totalFetched),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+        Expanded(
+          child: Semantics(
+            container: true,
+            // Announces the result, but not every step of a fetch.
+            liveRegion: status != TimeshiftFetchStatus.fetching,
+            child: Text(
+              statusText,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: color),
             ),
           ),
+        ),
+      ],
+    );
+    if (!showsStatsButton) {
+      return statusLabel;
+    }
+
+    final Widget statsButton = TextButton.icon(
+      key: const Key('timeshift-toggle-stats'),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+      onPressed: onToggleStats,
+      icon: const Icon(Icons.bar_chart, size: 18),
+      label: Text(
+        isStatsOpen
+            ? AppStrings.timeshift.closeStats
+            : AppStrings.timeshift.showStats,
+      ),
+    );
+    // Beside the button, large text would break in the middle of a word.
+    if (MediaQuery.textScalerOf(context).scale(10) > 15) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: <Widget>[statusLabel, statsButton],
+        ),
+      );
+    }
+    return Row(
+      children: <Widget>[
+        Expanded(child: statusLabel),
+        statsButton,
       ],
     );
   }
