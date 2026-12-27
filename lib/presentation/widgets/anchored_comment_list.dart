@@ -17,8 +17,8 @@ class CommentListAnchor {
   /// screen, and scrolling to the end would leave a gap under the last row.
   static const int minimumRowsBelow = 100;
 
-  DateTime? _anchor;
-  DateTime? _oldest;
+  AppMessage? _anchor;
+  AppMessage? _oldest;
 
   /// Whether the last call to [resolve] had to give up the row it measured
   /// from, so that the rows on the screen are no longer the same ones.
@@ -35,8 +35,8 @@ class CommentListAnchor {
       _oldest = null;
       return 0;
     }
-    final DateTime? anchor = _anchor ?? _oldest;
-    _oldest = messages.first.timestamp;
+    final AppMessage? anchor = _anchor ?? _oldest;
+    _oldest = messages.first;
     if (anchor == null) {
       return 0;
     }
@@ -55,21 +55,32 @@ class CommentListAnchor {
   /// closest one before it that has enough rows below. Returns its index.
   int moveTo(List<AppMessage> messages, int index) {
     final int allowed = math.min(index, _lastIndexFor(messages));
-    final DateTime anchor = messages[allowed].timestamp;
-    _anchor = anchor;
-    return _indexAt(messages, anchor);
+    _anchor = messages[allowed];
+    return allowed;
   }
 
   static int _lastIndexFor(List<AppMessage> messages) =>
       math.max(0, messages.length - minimumRowsBelow);
 
-  /// By time, not by id: the anchored comment itself may have been hidden or
-  /// dropped, and the next one is then as good.
-  static int _indexAt(List<AppMessage> messages, DateTime anchor) {
-    final int index = messages.indexWhere(
-      (AppMessage message) => !message.timestamp.isBefore(anchor),
+  /// The index of [anchor], or of the next comment if it was hidden or
+  /// dropped, which is then as good.
+  static int _indexAt(List<AppMessage> messages, AppMessage anchor) {
+    final int next = messages.indexWhere(
+      (AppMessage message) => !message.timestamp.isBefore(anchor.timestamp),
     );
-    return index < 0 ? messages.length : index;
+    if (next < 0) {
+      return messages.length;
+    }
+    // Others can have the same time.
+    for (int i = next; i < messages.length; i++) {
+      if (messages[i].id == anchor.id) {
+        return i;
+      }
+      if (messages[i].timestamp != anchor.timestamp) {
+        break;
+      }
+    }
+    return next;
   }
 }
 

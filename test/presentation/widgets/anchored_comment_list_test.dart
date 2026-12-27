@@ -69,6 +69,24 @@ void main() {
       expect(anchor.resolve(_messages(550, 750)), 0);
     });
 
+    test('keeps the row when older comments have the same time', () {
+      List<AppMessage> sameTime(int from, int to) => <AppMessage>[
+        for (int i = from; i < to; i++)
+          AppMessage(
+            id: 'id-$i',
+            timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i ~/ 4)),
+            content: 'comment-$i',
+            type: AppMessageType.chat,
+          ),
+      ];
+      final CommentListAnchor anchor = CommentListAnchor();
+      anchor.resolve(sameTime(502, 900));
+      expect(anchor.moveTo(sameTime(502, 900), 0), 0);
+
+      expect(anchor.resolve(sameTime(400, 900)), 102);
+      expect(anchor.resolve(sameTime(0, 900)), 502);
+    });
+
     test('forgets the anchor when the list is cleared', () {
       final CommentListAnchor anchor = CommentListAnchor();
       anchor.resolve(_messages(500, 700));
