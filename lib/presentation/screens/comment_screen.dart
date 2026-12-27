@@ -4523,19 +4523,23 @@ class _CommentScreenState extends State<CommentScreen>
     if (_lastStatus != ConnectionStatus.failed &&
         currentStatus == ConnectionStatus.failed) {
       final String message = _buildFailedSnackbarMessage();
-      final bool isRetryable =
-          widget.connectionSupervisor.lastError?.isRetryable ?? true;
+      final ConnectionErrorCode? error = widget.connectionSupervisor.lastError;
+      final bool asksForReconnectButton =
+          (error?.isRetryable ?? true) ||
+          error == ConnectionErrorCode.unknownDisconnectReason;
       final SnackBar notice = SnackBar(
         content: Text(message),
-        // The reasons that a retry cannot help with also say what to do, so
-        // they take longer to read.
-        duration: Duration(seconds: isRetryable ? 4 : 8),
+        // The notice covers the reconnect button, so it is short when it asks
+        // to press that button. The other reasons say what else to do, which
+        // takes longer to read.
+        duration: Duration(seconds: asksForReconnectButton ? 4 : 8),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _showOrHoldFailedNotice(notice);
         }
       });
+      unawaited(_speakUnknownDisconnectReason());
     }
 
     if (_lastStatus != ConnectionStatus.connectingSessionWs &&
@@ -4613,6 +4617,8 @@ class _CommentScreenState extends State<CommentScreen>
         AppStrings.connection.loginRequiredGuidance,
       ConnectionErrorCode.notWatchable =>
         AppStrings.connection.notWatchableGuidance,
+      ConnectionErrorCode.unknownDisconnectReason =>
+        AppStrings.connection.retryGuidance,
       _ when errorCode?.isRetryable ?? true =>
         AppStrings.connection.retryGuidance,
       _ => AppStrings.connection.nonRetryableNotice,
@@ -4655,6 +4661,8 @@ class _CommentScreenState extends State<CommentScreen>
         return AppStrings.connection.loginRequired;
       case ConnectionErrorCode.notWatchable:
         return AppStrings.connection.notWatchable;
+      case ConnectionErrorCode.unknownDisconnectReason:
+        return AppStrings.connection.unknownDisconnectReason;
     }
   }
 
@@ -5660,6 +5668,39 @@ class _CommentScreenState extends State<CommentScreen>
     }
     _debugLog('[CommentScreen] live reception started: starting speech');
     unawaited(_initializeAndStartSpeech(fromConnectionStart: true));
+  }
+
+  /// Issue #1037: tells a user who only listens that the comments stopped, and
+  /// that nothing will reconnect by itself.
+  ///
+  /// Comments still waiting to be read are dropped first. A full queue would
+  /// refuse the notice, and a long one would delay it past the time that the
+  /// app is kept alive with the screen off.
+  Future<void> _speakUnknownDisconnectReason() async {
+    final CommentSpeechPlatform? platform = widget.speechConfig.speechPlatform;
+    if (widget.connectionSupervisor.lastError !=
+            ConnectionErrorCode.unknownDisconnectReason ||
+        platform == null ||
+        !_speechStarted ||
+        !widget.speechConfig.speechSettings.enabled) {
+      return;
+    }
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await platform.clearQueue();
+      await platform.submitComment(
+        RawComment(
+          id: 'system:unknown_disconnect_reason:$now',
+          text: AppStrings.connection.unknownDisconnectReasonSpeech,
+          postedAtEpochMs: now,
+        ),
+      );
+    } catch (e) {
+      _errorLog(
+        '[CommentScreen] speakUnknownDisconnectReason FAILED',
+        error: e,
+      );
+    }
   }
 
   bool _isStatsTrigger(ConnectionStatus status) {

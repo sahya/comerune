@@ -1274,8 +1274,12 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     try {
       return await completer.future;
     } on reconnect.SessionWsConnectException catch (error) {
+      // What the server said on the WebSocket is newer than what programinfo
+      // answered, so it wins.
       if (permanentFailureKind == null ||
-          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded) {
+          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded ||
+          error.kind ==
+              reconnect.SessionWsConnectFailureKind.unknownDisconnectReason) {
         rethrow;
       }
       throw reconnect.SessionWsConnectException(
@@ -1454,9 +1458,14 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         );
         _recordSessionFailure(failure);
         if (completer.isCompleted) {
+          final bool isUnknownReason =
+              failure.kind ==
+              reconnect.SessionWsConnectFailureKind.unknownDisconnectReason;
           _emitSessionEvent(
-            const reconnect.SessionWsEvent(
-              reconnect.SessionWsEventType.disconnected,
+            reconnect.SessionWsEvent(
+              isUnknownReason
+                  ? reconnect.SessionWsEventType.unknownDisconnectReason
+                  : reconnect.SessionWsEventType.disconnected,
             ),
           );
         } else {
@@ -1537,13 +1546,13 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
               ),
         );
       case session_impl.SessionWsErrorCode.unknownBroadcastEndEvent:
+        // The cause reaches the screen in debug mode, so the reason, which the
+        // server chooses, is only logged (Issue #1037).
         return reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.broadcastEnded,
-          cause:
-              cause ??
-              _defaultCauseForKind(
-                reconnect.SessionWsConnectFailureKind.broadcastEnded,
-              ),
+          reconnect.SessionWsConnectFailureKind.unknownDisconnectReason,
+          cause: _defaultCauseForKind(
+            reconnect.SessionWsConnectFailureKind.unknownDisconnectReason,
+          ),
         );
       case null:
         return reconnect.SessionWsConnectException(
@@ -1569,6 +1578,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         return 'The program needs a login';
       case reconnect.SessionWsConnectFailureKind.notWatchable:
         return 'The user is not allowed to watch the program';
+      case reconnect.SessionWsConnectFailureKind.unknownDisconnectReason:
+        return 'The server disconnected for an unknown reason';
     }
   }
 }
