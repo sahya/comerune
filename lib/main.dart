@@ -54,6 +54,7 @@ import 'data/user/file_user_attribute_store.dart';
 import 'data/user/user_attribute_store.dart';
 import 'data/user/user_attribute_store_migrator.dart';
 import 'data/user/user_name_resolver.dart';
+import 'application/timeshift_fetch/timeshift_dialog_gate.dart';
 import 'application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'domain/connection/connection_clients.dart' as reconnect;
@@ -400,16 +401,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   String _currentLv = '';
-  // Issue #639 / #654: 同一 lv で再接続が走るたびに「未対応」ダイアログを
-  // 重ねて出さないよう、最後に提示した lv を記録する。
-  // 「未対応」ダイアログと Issue #1069 の「番組が見つからない」ダイアログの
-  // 両方で共有する。
-  String? _lastTimeshiftDialogLv;
-  // Issue #1064: 前回の接続準備のときの user_session のハッシュ（値そのものは
-  // 持たない）。ログインやログアウトで変わったら、上の提示済みの記録を消す。
-  // ログイン状態を変えて同じ番組を開き直したとき、案内が必要ならもう一度
-  // 出せるようにするため。
-  int? _userSessionKeyAtLastPrepare;
+  // 「未対応」と「番組が見つからない」のダイアログを出してよいかの判定と、
+  // 提示済みの記録。
+  final TimeshiftDialogGate _timeshiftDialogGate = TimeshiftDialogGate();
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
   // 整合を取るため 500 を初期値としている。
@@ -775,24 +769,12 @@ class _ComeruneAppState extends State<ComeruneApp> {
   /// [_showTimeshiftUnsupportedDialogIfNeeded]、
   /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
-  /// 次の場合は出さない:
-  /// - 番組を開いていない（`_currentLv` が空）。
-  /// - 今回の接続でライブとして視聴していた
-  ///   （[ConnectionSupervisor.hasStreamedSinceConnectionStart] が `true`）。
-  ///   ライブで見ていた放送が再接続の途中で終わっただけなので、タイムシフトの
-  ///   案内ではなく放送終了の表示（`ConnectionStatus.ended`）だけを見せる
-  ///   （Issue #1017）。このとき lv を「提示済み」として記録しない。そのため、
-  ///   ユーザーが接続し直した（＝終わった放送を開き直した）ときに案内が
-  ///   必要なら、そのときに 1 度だけ出る。
-  ///   通常は [TimeshiftFetchStarter] が同じ条件で先に止めるが、呼び出し元に
-  ///   よらず守られるよう、ここでも確かめる。
-  /// - 同じ lv ですでに出した。「未対応」と「番組が見つからない」のどちらを
-  ///   出したかは区別しない。別の lv に切り替えると記録は消える。
-  /// - Navigator がまだ使えない。このときは lv を「提示済み」として記録した
-  ///   うえで、内部構造を露出しないログだけ残して抜ける（`AGENTS.md` の
-  ///   「Optional Reference Two-Stage Fallback」方針）。
+  /// 出してよいかの判定と「提示済み」の記録は [TimeshiftDialogGate] が行う
+  /// （出さない条件もそちらを参照）。
   ///
-  /// どれにも当たらなければ、lv を「提示済み」として記録してダイアログを出す。
+  /// Navigator がまだ使えないときも出さない。このときは lv を「提示済み」と
+  /// して記録したうえで、内部構造を露出しないログだけ残して抜ける
+  /// （`AGENTS.md` の「Optional Reference Two-Stage Fallback」方針）。
   void _showTimeshiftDialogIfNeeded({
     required Key dialogKey,
     required Key confirmKey,
@@ -800,20 +782,12 @@ class _ComeruneAppState extends State<ComeruneApp> {
     required String body,
     required String confirmLabel,
   }) {
-    final String lv = _currentLv;
-    if (lv.isEmpty) {
+    if (!_timeshiftDialogGate.tryAcquire(
+      lv: _currentLv,
+      hasStreamedLive: _connectionSupervisor.hasStreamedSinceConnectionStart,
+    )) {
       return;
     }
-    // Issue #1017: ライブで視聴していたら出さず、提示済みとしても記録しない
-    // （接続し直したときに、案内が必要なら 1 度だけ出せるようにするため）。
-    if (_connectionSupervisor.hasStreamedSinceConnectionStart) {
-      log('Skipped timeshift dialog (broadcast ended while live)', name: 'App');
-      return;
-    }
-    if (_lastTimeshiftDialogLv == lv) {
-      return;
-    }
-    _lastTimeshiftDialogLv = lv;
 
     final NavigatorState? navigator = _navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) {
@@ -907,9 +881,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
     unawaited(_timeshiftFetchStarter.onProgramChanged(lv));
     // 異なる lv へ切り替わったタイミングでタイムシフト関連ダイアログの
     // 提示履歴をリセットし、次回の検出で再度ユーザに案内できるようにする。
-    if (_lastTimeshiftDialogLv != null && _lastTimeshiftDialogLv != lv) {
-      _lastTimeshiftDialogLv = null;
-    }
+    _timeshiftDialogGate.onProgramChanged(lv);
     // Issue #1064: 開き直すあいだに番組が終わっていることがあるため、
     // 「終了番組ではない」と分かった記録は、番組を開くたびに忘れる。
     _programInfoResolver.forgetWatchPageChecks();
@@ -933,6 +905,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
   /// いたら、タイムシフトの案内を出した lv の記録を消す。読み込みに失敗した
   /// ときは何もしない（記録が残るだけで、接続は続けられる）。
   Future<void> _forgetTimeshiftDialogIfLoginChanged() async {
+    // user_session の値そのものは渡さず、ハッシュだけを渡す。
     final int sessionKey;
     try {
       sessionKey = (await widget.userSessionStore.load()).hashCode;
@@ -940,11 +913,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
       log('Failed to read the login state: ${error.runtimeType}', name: 'App');
       return;
     }
-    final int? previous = _userSessionKeyAtLastPrepare;
-    _userSessionKeyAtLastPrepare = sessionKey;
-    if (previous != null && previous != sessionKey) {
-      _lastTimeshiftDialogLv = null;
-    }
+    _timeshiftDialogGate.onLoginStateChecked(sessionKey);
   }
 
   @override
