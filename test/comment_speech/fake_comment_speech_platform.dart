@@ -29,6 +29,9 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
   /// If non-null, [submitComment] will throw this for every call.
   Object? submitCommentError;
 
+  /// If non-null, [submitComment] waits for this completer before returning.
+  Completer<void>? submitCommentCompleter;
+
   /// The result to return from [submitComment].
   SubmitResult submitResultToReturn = const SubmitResult(
     accepted: true,
@@ -134,7 +137,11 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
     if (submitCommentError != null) {
       throw submitCommentError!;
     }
-    return submitResultToReturn;
+    final SubmitResult result = submitResultToReturn;
+    if (submitCommentCompleter != null) {
+      await submitCommentCompleter!.future;
+    }
+    return result;
   }
 
   @override

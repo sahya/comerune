@@ -430,12 +430,19 @@ class MessageTypeVisibilityConfig {
   });
 
   /// Whether operator (運営) comments are displayed. Defaults to true.
+  ///
+  /// Does not affect reading aloud; see
+  /// `CommentSpeechConfig.readOperatorComment`.
   final bool showOperatorComment;
 
   /// Whether system messages (e.g. ichiba) are displayed. Defaults to true.
+  ///
+  /// Does not affect reading aloud; see `CommentSpeechConfig.readSystemMessage`.
   final bool showSystemMessage;
 
   /// Whether emotion notifications are displayed. Defaults to true.
+  ///
+  /// Does not affect reading aloud; see `CommentSpeechConfig.readEmotion`.
   final bool showEmotion;
 
   /// Whether gift comments are displayed in the comment list. Defaults to true.

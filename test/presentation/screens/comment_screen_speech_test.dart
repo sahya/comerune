@@ -371,6 +371,51 @@ void main() {
         ]);
       });
 
+      testWidgets(
+        'a late rejection does not free the slot of a newer emotion',
+        (WidgetTester tester) async {
+          final _SpeechTestHostState host = await pumpWithReadToggles(
+            tester,
+            readTypes: const <AppMessageType>{AppMessageType.emotion},
+          );
+
+          final Completer<void> lateResult = Completer<void>();
+          fakePlatform.submitCommentCompleter = lateResult;
+          fakePlatform.submitResultToReturn = const SubmitResult(
+            accepted: false,
+            skipped: true,
+            skipReason: 'duplicate',
+            queueSize: 0,
+          );
+          addEmotion(host, 'emotion-1');
+          await tester.pump();
+
+          // The skip event arrives before the result of the same submission.
+          fakePlatform.emitEvent(
+            const SpeechEvent(
+              type: SpeechEventType.commentSkipped,
+              payload: <String, dynamic>{'commentId': 'emotion-1'},
+            ),
+          );
+          await tester.pump();
+          fakePlatform.submitCommentCompleter = null;
+          fakePlatform.submitResultToReturn = const SubmitResult(
+            accepted: true,
+            skipped: false,
+            queueSize: 1,
+          );
+          addEmotion(host, 'emotion-2');
+          await tester.pump();
+
+          lateResult.complete();
+          await tester.pump();
+          addEmotion(host, 'emotion-3');
+          await tester.pump();
+
+          expect(spokenTexts(), <String>['emotion-1', 'emotion-2']);
+        },
+      );
+
       testWidgets('starts clean after speech is turned off and on', (
         WidgetTester tester,
       ) async {

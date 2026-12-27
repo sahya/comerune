@@ -1015,8 +1015,9 @@ class _CommentScreenState extends State<CommentScreen>
   ///
   /// The native queue is first-in first-out and rejects new items when full,
   /// so a burst of emotions could delay or even drop chat comments. While
-  /// this is set, further emotions are dropped. Cleared by
-  /// [_releasePendingEmotionSpeech].
+  /// this is set, further emotions are dropped. Cleared when the emotion is done
+  /// ([_releasePendingEmotionSpeech]), when the engine did not queue it, and
+  /// when speech starts.
   String? _pendingEmotionSpeechId;
 
   /// The ID of the last message processed for speech.
