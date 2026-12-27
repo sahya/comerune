@@ -1491,16 +1491,16 @@ void main() {
         in <(ConnectionErrorCode, String)>[
           (
             ConnectionErrorCode.programNotFound,
-            '番組が見つかりません。 番組 ID や URL が正しいか確認してください。',
+            '番組が見つかりません 番組 ID や URL が正しいか確認してください。',
           ),
           (
             ConnectionErrorCode.loginRequired,
-            'コメントを受信できませんでした。 '
+            'コメントを受信できませんでした '
                 'ニコニコにログインしてから、もう一度接続してください。',
           ),
           (
             ConnectionErrorCode.notWatchable,
-            'この番組は視聴できません。 視聴に必要な条件を番組ページで確認してください。',
+            'この番組は視聴できません 視聴に必要な条件を番組ページで確認してください。',
           ),
         ]) {
       testWidgets('${code.code} says why and what to do, and stays longer '

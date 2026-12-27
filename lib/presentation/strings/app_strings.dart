@@ -463,11 +463,11 @@ final class ConnectionStrings {
       '$retryingFirstConnect（$count/$max）';
 
   /// 自動でやり直さない失敗の理由と、次にできること（Issue #1035）。
-  String get programNotFound => '番組が見つかりません。';
+  String get programNotFound => '番組が見つかりません';
   String get programNotFoundGuidance => '番組 ID や URL が正しいか確認してください。';
-  String get loginRequired => 'コメントを受信できませんでした。';
+  String get loginRequired => 'コメントを受信できませんでした';
   String get loginRequiredGuidance => 'ニコニコにログインしてから、もう一度接続してください。';
-  String get notWatchable => 'この番組は視聴できません。';
+  String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
 
   /// 番組が見つからないときのダイアログのタイトル。
