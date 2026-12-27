@@ -1980,6 +1980,26 @@ void main() {
       });
     });
 
+    test('an attempt that ends after dispose changes nothing (#1035)', () {
+      fakeAsync((FakeAsync async) {
+        final Completer<SessionEndpoints> lookup =
+            Completer<SessionEndpoints>();
+        final ConnectionSupervisor supervisor = _attemptSupervisor(
+          FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+            ..resolveOverride = (_) => lookup.future,
+          FakeNdgrClient(),
+        );
+        supervisor.startConnection();
+        async.flushMicrotasks();
+
+        supervisor.dispose();
+        lookup.completeError(StateError('closed'));
+        async.flushMicrotasks();
+
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      });
+    });
+
     test('an attempt that fails after the user stopped keeps USER_STOPPED '
         '(#1035)', () {
       fakeAsync((FakeAsync async) {

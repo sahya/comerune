@@ -86,7 +86,8 @@ class ProgramInfoResolver {
   /// programinfo can return `rooms=[]` for them (Issue #654); callers must
   /// check [ProgramInfo.viewUri] before using it.
   /// Throws [ProgramInfoResolveException] on failure, including when a
-  /// non-ended program has no usable view URI.
+  /// non-ended program has no usable view URI, and [TimeoutException] when
+  /// the response headers or the body take too long.
   ///
   /// When programinfo answers 404 and [watchPageLookup] is given, the watch
   /// page is read instead (Issue #1069; seen on ended official programs).

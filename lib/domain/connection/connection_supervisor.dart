@@ -270,9 +270,9 @@ class ConnectionSupervisor extends ChangeNotifier {
   int _connectionGeneration = 0;
 
   /// Advances whenever the running connection attempt stops counting: another
-  /// attempt starts, this one times out, or the user stops or the broadcast
-  /// ends. One connection makes many attempts, so [_connectionGeneration]
-  /// cannot tell a late one apart (Issue #1035).
+  /// attempt starts, this one times out, the user stops, the broadcast ends,
+  /// or the supervisor is disposed. One connection makes many attempts, so
+  /// [_connectionGeneration] cannot tell a late one apart (Issue #1035).
   int _attemptGeneration = 0;
 
   /// The [_connectionGeneration] whose reconnect loop is running, or `null`.
@@ -561,6 +561,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   @override
   void dispose() {
+    _attemptGeneration += 1;
     _cancelStabilityTimers();
     unawaited(_sessionEventSubscription?.cancel());
     unawaited(_ndgrEventSubscription?.cancel());
