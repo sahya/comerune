@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_logging.dart';
@@ -9,6 +10,7 @@ import '../../application/app_update/version_update_checker.dart';
 import '../../application/comment_log/broadcast_history_recorder.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
+import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
 import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
@@ -147,6 +149,7 @@ class SelectScreen extends StatefulWidget {
     this.broadcastHistoryStore,
     this.commentPostController,
     this.timeshiftFetchController,
+    this.timeshiftUnavailableReason,
     this.onUserStopped,
     this.androidTtsAvailability,
     this.broadcasterEmbedResolver,
@@ -208,6 +211,10 @@ class SelectScreen extends StatefulWidget {
   final BroadcastHistoryStore? broadcastHistoryStore;
   final CommentPostController? commentPostController;
   final TimeshiftFetchController? timeshiftFetchController;
+
+  /// Forwarded to [CommentScreen.timeshiftUnavailableReason].
+  final ValueListenable<TimeshiftUnavailableReason?>?
+  timeshiftUnavailableReason;
 
   /// Called when the user stops watching (leaves the comment screen), so
   /// work that runs apart from the connection, such as the timeshift
@@ -797,6 +804,8 @@ class _SelectScreenState extends State<SelectScreen>
       if (widget.vposBaseAtNotifier != null) widget.vposBaseAtNotifier!,
       if (widget.recentBroadcastStatsHolder != null)
         widget.recentBroadcastStatsHolder!,
+      if (widget.timeshiftUnavailableReason != null)
+        widget.timeshiftUnavailableReason!,
     ];
 
     return ListenableBuilder(
@@ -976,6 +985,7 @@ class _SelectScreenState extends State<SelectScreen>
           commentPostController: widget.commentPostController,
           userSessionLoader: widget.userSessionStore?.load,
           timeshiftFetchController: widget.timeshiftFetchController,
+          timeshiftUnavailableReason: widget.timeshiftUnavailableReason?.value,
           // Plumbed through so the comment screen's AppBar overflow
           // "配信を終了" entry can call the same niconico segment API used
           // by the slide-to-end control on the program list (#750). The
