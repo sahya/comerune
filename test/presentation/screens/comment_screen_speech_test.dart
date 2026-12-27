@@ -1631,6 +1631,42 @@ void main() {
       expect(fakePlatform.stopCalled, isTrue);
     });
 
+    testWidgets('only a disconnect for an unknown reason is read out, ahead of '
+        'the waiting comments (Issue #1037)', (WidgetTester tester) async {
+      for (final (ConnectionErrorCode code, List<String> spoken)
+          in <(ConnectionErrorCode, List<String>)>[
+            (
+              ConnectionErrorCode.unknownDisconnectReason,
+              <String>['サーバーから切断されました。再接続ボタンで再開できます。'],
+            ),
+            (ConnectionErrorCode.ndgrStreamFailed, <String>[]),
+          ]) {
+        // A new screen for each case.
+        await tester.pumpWidget(const SizedBox.shrink());
+        fakePlatform.submittedComments.clear();
+        fakePlatform.clearQueueCallCount = 0;
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await tester.pumpWidget(
+          _buildGraceHost(
+            supervisor: supervisor,
+            speechPlatform: fakePlatform,
+            speechSettings: const SpeechSettings(enabled: true),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(supervisor.fail(code), isTrue);
+        await tester.pump();
+
+        expect(
+          fakePlatform.submittedComments.map((RawComment c) => c.text),
+          spoken,
+          reason: code.code,
+        );
+        expect(fakePlatform.clearQueueCallCount, spoken.length);
+      }
+    });
+
     testWidgets(
       'broadcast end with grace ON does not call stop(clearQueue:true) '
       'immediately',

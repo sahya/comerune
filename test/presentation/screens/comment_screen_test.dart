@@ -26,6 +26,7 @@ import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
@@ -1006,10 +1007,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         expect(
           (controller.position.maxScrollExtent - controller.offset).abs() < 2,
@@ -1082,10 +1083,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
         expect(
           (controller.position.maxScrollExtent - controller.offset).abs() < 2,
           isTrue,
@@ -1160,10 +1161,10 @@ void main() {
         await tester.tap(find.byKey(const Key('sort-toggle-button')));
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         expect(
           controller.position.pixels,
@@ -1218,10 +1219,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final ListView listView = tester.widget(
+      final AnchoredCommentList listView = tester.widget(
         find.byKey(const Key('comment-list')),
       );
-      final ScrollController controller = listView.controller!;
+      final ScrollController controller = listView.controller;
 
       // Enter search mode via the overflow menu (same path as users).
       await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -1290,10 +1291,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         // empty → non-empty: first message should not trip on a null cursor
         // and the viewport must follow the edge.
@@ -1381,10 +1382,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         // Scroll up so that, if the lv change incorrectly reuses the old
         // cursor and treats the prefilled tail as "new", a spurious
@@ -1489,24 +1490,33 @@ void main() {
       expect(find.text('コメントサーバーの取得に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
     });
 
-    for (final (ConnectionErrorCode code, String message)
-        in <(ConnectionErrorCode, String)>[
+    for (final (ConnectionErrorCode code, String message, int seconds)
+        in <(ConnectionErrorCode, String, int)>[
           (
             ConnectionErrorCode.programNotFound,
             '番組が見つかりません 番組 ID や URL が正しいか確認してください。',
+            8,
           ),
           (
             ConnectionErrorCode.loginRequired,
             'コメントを受信できませんでした '
                 '設定からニコニコにログインして、もう一度接続してください。',
+            8,
           ),
           (
             ConnectionErrorCode.notWatchable,
             'この番組は視聴できません 視聴に必要な条件を番組ページで確認してください。',
+            8,
+          ),
+          // The notice covers the reconnect button that it asks to press.
+          (
+            ConnectionErrorCode.unknownDisconnectReason,
+            'サーバーから切断されました（理由不明） 再接続ボタンで再試行できます。',
+            4,
           ),
         ]) {
-      testWidgets('${code.code} says why and what to do, and stays longer '
-          '(#1035)', (WidgetTester tester) async {
+      testWidgets('${code.code} says why and what to do for $seconds seconds '
+          '(#1035, #1037)', (WidgetTester tester) async {
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
         await tester.pumpWidget(
           _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
@@ -1518,7 +1528,7 @@ void main() {
 
         expect(find.text(message), findsOneWidget);
         final SnackBar snackBar = tester.widget(find.byType(SnackBar));
-        expect(snackBar.duration, const Duration(seconds: 8));
+        expect(snackBar.duration, Duration(seconds: seconds));
       });
     }
 
@@ -1763,6 +1773,40 @@ void main() {
           );
         });
       }
+
+      testWidgets('leaves a disconnect for an unknown reason to the reconnect '
+          'button (#1037)', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async {
+              reconnectCalls += 1;
+              supervisor.retryConnectionFromTerminal();
+            },
+          ),
+        );
+
+        await leaveAndReturn(
+          tester,
+          whileAway: () =>
+              supervisor.fail(ConnectionErrorCode.unknownDisconnectReason),
+        );
+        expect(find.textContaining('再接続ボタンで再試行できます。'), findsOneWidget);
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 0);
+        expect(supervisor.status, ConnectionStatus.failed);
+
+        // The notice covers the button until it goes away.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reconnect-button')));
+        await tester.pump();
+        expect(reconnectCalls, 1);
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      });
 
       testWidgets('does nothing when the app only lost the focus, as when the '
           'notification shade opens', (WidgetTester tester) async {
@@ -5340,10 +5384,10 @@ void main() {
       expect(find.byKey(const Key('scroll-to-latest-button')), findsNothing);
 
       // Verify scrolled back to the bottom.
-      final ListView listView = tester.widget(
+      final AnchoredCommentList listView = tester.widget(
         find.byKey(const Key('comment-list')),
       );
-      final ScrollController controller = listView.controller!;
+      final ScrollController controller = listView.controller;
       expect(
         (controller.position.maxScrollExtent - controller.offset).abs() < 2,
         isTrue,
@@ -5434,6 +5478,267 @@ void main() {
         ),
       );
       expect(icon.icon, Icons.arrow_upward);
+    });
+
+    group('older comments added to the list (#1068)', () {
+      // One comment per second, oldest first.
+      List<AppMessage> messages(int from, int to) => <AppMessage>[
+        for (int i = from; i < to; i++)
+          AppMessage(
+            id: 'older-$i',
+            timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i)),
+            userId: 'user-1',
+            content: 'comment-$i.',
+            type: AppMessageType.chat,
+          ),
+      ];
+      final Finder list = find.byKey(const Key('comment-list'));
+      final Finder latestButton = find.byKey(
+        const Key('scroll-to-latest-button'),
+      );
+
+      Finder row(int i) => find.textContaining('comment-$i.');
+      ScrollController controllerOf(WidgetTester tester) =>
+          tester.widget<AnchoredCommentList>(list).controller;
+
+      Future<_CommentScreenHostState> pumpHost(
+        WidgetTester tester,
+        List<AppMessage> initial,
+      ) async {
+        final GlobalKey<_CommentScreenHostState> hostKey =
+            GlobalKey<_CommentScreenHostState>();
+        await tester.pumpWidget(
+          _CommentScreenHost(
+            key: hostKey,
+            supervisor: _buildStreamingSupervisor(),
+            initialLv: 'lv-older',
+            initialMessages: initial,
+          ),
+        );
+        await tester.pumpAndSettle();
+        return hostKey.currentState!;
+      }
+
+      /// The first of the comments [from] to [to] on the screen.
+      int firstVisible(WidgetTester tester, int from, int to) {
+        final Rect area = tester.getRect(list);
+        for (int i = from; i < to; i++) {
+          if (row(i).evaluate().isNotEmpty &&
+              tester.getRect(row(i)).top >= area.top) {
+            return i;
+          }
+        }
+        fail('no comment is on the screen');
+      }
+
+      testWidgets('do not move the comment being read', (
+        WidgetTester tester,
+      ) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(6000, 6300),
+        );
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        expect(latestButton, findsOneWidget);
+        final int reading = firstVisible(tester, 6000, 6300);
+        final Rect before = tester.getRect(row(reading));
+
+        // Two batches, as a fetch delivers them.
+        host.replaceMessages(messages(5500, 6300));
+        await tester.pumpAndSettle();
+        host.replaceMessages(messages(1000, 6300));
+        await tester.pumpAndSettle();
+
+        expect(tester.getRect(row(reading)), before);
+        expect(latestButton, findsOneWidget);
+
+        // The added comments are right above.
+        while (row(5999).evaluate().isEmpty) {
+          expect(firstVisible(tester, 1000, 6300), greaterThan(5999));
+          await tester.drag(list, const Offset(0, 300));
+          await tester.pumpAndSettle();
+        }
+        expect(row(5999), findsOneWidget);
+        expect(
+          tester.getRect(row(5999)).top,
+          lessThan(tester.getRect(row(6000)).top),
+        );
+      });
+
+      testWidgets('leave the latest comment on the screen, and new ones are '
+          'still followed', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(6000, 6300),
+        );
+        final Rect before = tester.getRect(row(6299));
+
+        host.replaceMessages(messages(1000, 6300));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(6299)), before);
+        expect(latestButton, findsNothing);
+
+        host.replaceMessages(messages(1000, 6305));
+        await tester.pumpAndSettle();
+        expect(row(6304), findsOneWidget);
+      });
+
+      testWidgets('keep the latest comment on the screen when the list was '
+          'still short', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 603),
+        );
+
+        host.replaceMessages(messages(550, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+        host.replaceMessages(messages(300, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+
+        host.replaceMessages(messages(0, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+        final ScrollPosition position = controllerOf(tester).position;
+        expect(position.pixels, closeTo(position.maxScrollExtent, 1));
+        // No gap under it.
+        expect(
+          tester.getRect(row(602)).bottom,
+          greaterThan(tester.getRect(list).bottom - 40),
+        );
+      });
+
+      testWidgets('stay out of the way when search is opened and closed '
+          'without a query', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 100, 900);
+        final double before = tester.getRect(row(reading)).top;
+
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('comment-search-button')));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+
+        await tester.tap(find.byKey(const Key('search-close-button')));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+      });
+
+      testWidgets('do not move the comment being read when the oldest are '
+          'dropped for new ones, or some above it are hidden', (
+        WidgetTester tester,
+      ) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 600, 900);
+        final double before = tester.getRect(row(reading)).top;
+
+        // A full timeline: each new comment drops the oldest one.
+        for (int added = 1; added <= 5; added++) {
+          host.replaceMessages(messages(100 + added, 900 + added));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(row(reading)).top, before);
+        }
+
+        host.replaceMessages(<AppMessage>[
+          for (final AppMessage message in messages(105, 600))
+            if (message.timestamp.second.isEven) message,
+          ...messages(600, 905),
+        ]);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+
+        // Back to where no older comments were added.
+        host.replaceMessages(messages(600, 905));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+      });
+
+      testWidgets('do not move the comment being read in a newest-first list, '
+          'and sorting back shows the latest', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, -1000));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 600, 900);
+        final Rect before = tester.getRect(row(reading));
+
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)), before);
+
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        expect(row(899), findsOneWidget);
+      });
+
+      testWidgets('leave the way back to the latest short after reading far '
+          'up', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(2700, 3000),
+        );
+        host.replaceMessages(messages(0, 3000));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        controllerOf(tester).jumpTo(-50000);
+        await tester.pumpAndSettle();
+        expect(firstVisible(tester, 0, 3000), lessThan(1500));
+
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(row(2999).hitTestable(), findsOneWidget);
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
+      });
+
+      testWidgets('leave the way back to the latest short in a newest-first '
+          'list too', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(2700, 3000),
+        );
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        host.replaceMessages(messages(0, 3000));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        controllerOf(tester).jumpTo(50000);
+        await tester.pumpAndSettle();
+        expect(row(2999), findsNothing);
+
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(tester.getRect(row(2999)).top, lessThan(200));
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
+      });
     });
 
     group('floating buttons', () {
@@ -5866,6 +6171,118 @@ void main() {
           expect(find.byKey(const Key('stats-panel')), findsNothing);
         }
         expect(statsButtonSaying('統計を見る'), findsOneWidget);
+      });
+
+      testWidgets('the chart goes to the tapped minute and the button back to '
+          'the latest, without laying out the comments between (#1068)', (
+        WidgetTester tester,
+      ) async {
+        // One comment per second, oldest first. The heights differ, and by
+        // more in the older half, so a guess from the rows on the screen
+        // would be far off.
+        const int count = 3000;
+        List<AppMessage> messages(int from) => <AppMessage>[
+          for (int i = from; i < count; i++)
+            AppMessage(
+              id: 'minute-$i',
+              timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i)),
+              userId: 'user-1',
+              content:
+                  'comment-$i.${'long ' * (i * 7 % 10 * (i < 1500 ? 9 : 3))}',
+              type: AppMessageType.chat,
+            ),
+        ];
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        for (final int from in <int>[2400, 0]) {
+          await tester.pumpWidget(
+            _buildScreen(
+              supervisor: supervisor,
+              messages: messages(from),
+              timeshiftFetchController: controller,
+            ),
+          );
+          await tester.pump();
+        }
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        final Finder list = find.byKey(const Key('comment-list'));
+        Finder row(int i) => find.textContaining('comment-$i.');
+
+        Future<void> goToMinute(int minute) async {
+          await tester.tap(statsButton);
+          await tester.pump();
+          tester
+              .widget<CommentLogStatsPanel>(
+                find.byKey(const Key('stats-panel')),
+              )
+              .onBarTapped!(minute);
+          await tester.pumpAndSettle();
+        }
+
+        for (final int minute in <int>[0, 2, 25, 45, 1]) {
+          final int built = await _countCommentRowBuilds(
+            () => goToMinute(minute),
+          );
+          expect(row(minute * 60), findsOneWidget, reason: 'minute $minute');
+          expect(
+            tester.getRect(row(minute * 60)).top,
+            inInclusiveRange(
+              tester.getRect(list).top,
+              tester.getRect(list).top + 20,
+            ),
+            reason: 'minute $minute',
+          );
+          expect(built, lessThan(1000), reason: 'minute $minute');
+        }
+
+        final Finder latestButton = find.byKey(
+          const Key('scroll-to-latest-button'),
+        );
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(row(count - 1).hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(row(count - 1)).bottom,
+          greaterThan(tester.getRect(list).bottom - 40),
+        );
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
+
+        // Too close to the end to be at the top.
+        await goToMinute(49);
+        expect(row(49 * 60).hitTestable(), findsOneWidget);
+      });
+
+      testWidgets('the chart does not stop following new comments when all '
+          'of them fit on the screen (#1068)', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        await tester.tap(statsButton);
+        await tester.pump();
+        tester
+            .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
+            .onBarTapped!(0);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('scroll-to-latest-button')), findsNothing);
       });
 
       testWidgets('the stats count the comments of a later fetch, whether '
@@ -9772,6 +10189,23 @@ class _NicknameCommentScreenHostState
       ),
     );
   }
+}
+
+/// How many comment rows [action] builds. Going through thousands of rows to
+/// get somewhere freezes the app for seconds (Issue #1068).
+Future<int> _countCommentRowBuilds(Future<void> Function() action) async {
+  int count = 0;
+  debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+    if (element.widget.runtimeType.toString() == '_CommentRow') {
+      count += 1;
+    }
+  };
+  try {
+    await action();
+  } finally {
+    debugOnRebuildDirtyWidget = null;
+  }
+  return count;
 }
 
 class _CommentScreenHost extends StatefulWidget {

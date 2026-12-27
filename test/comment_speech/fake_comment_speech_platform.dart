@@ -13,6 +13,9 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
   int startCallCount = 0;
   bool stopCalled = false;
   bool releaseCalled = false;
+
+  /// Number of calls to [clearQueue].
+  int clearQueueCallCount = 0;
   SpeechSettings? lastUpdatedSettings;
   final List<SpeechSettings> updateSettingsCalls = <SpeechSettings>[];
   final List<RawComment> submittedComments = <RawComment>[];
@@ -129,7 +132,9 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
   Future<void> skip() async {}
 
   @override
-  Future<void> clearQueue() async {}
+  Future<void> clearQueue() async {
+    clearQueueCallCount += 1;
+  }
 
   @override
   Future<SubmitResult> submitComment(RawComment comment) async {

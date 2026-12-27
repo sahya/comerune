@@ -2,7 +2,10 @@ import 'dart:async';
 
 import '../../app_logging.dart';
 import '../../data/broadcast/broadcast_control_repository.dart';
+import '../../data/connection/program_info_resolver.dart';
 import '../../domain/models/app_message.dart';
+import '../../domain/models/follow_program.dart';
+import 'broadcast_extension_guard.dart';
 
 /// Issue #876: a clock abstraction so the controller can be tested with
 /// `fake_async` without bringing in a third-party clock package. The
@@ -15,50 +18,66 @@ typedef AutoExtendClock = DateTime Function();
 class AutoExtendBroadcastConfig {
   const AutoExtendBroadcastConfig({
     this.thresholdBeforeEnd = const Duration(minutes: 5),
+    this.checkBeforeEnd = const Duration(minutes: 4, seconds: 40),
+    this.giveUpBeforeEnd = const Duration(minutes: 1),
+    this.recheckInterval = const Duration(seconds: 30),
     this.extendMinutes = 30,
-    this.maxRetries = 6,
-    this.retryBackoff = const Duration(seconds: 30),
+    this.maxSends = 2,
+    this.confirmReads = 2,
   });
 
-  /// 「残り {threshold} を切ったら自動延長」の閾値。Issue #876 では
-  /// 5 分固定。
+  /// 残りがこれより長いときは延長を送らない。Issue #876 では 5 分固定。
   final Duration thresholdBeforeEnd;
+
+  /// 番組情報の確認を始める残り時間。[thresholdBeforeEnd] より少し短くし、
+  /// 5 分ちょうどに延長するほかの配信ツールがあれば、その結果を先に見つける。
+  final Duration checkBeforeEnd;
+
+  /// 番組情報を読めないまま残りがこれ以下になったら、読み直しをやめて知らせる。
+  final Duration giveUpBeforeEnd;
+
+  /// 番組情報を読み直す間隔。
+  final Duration recheckInterval;
 
   /// 自動延長 API に渡す `minutes`。Issue #876 では 30 分固定。
   final int extendMinutes;
 
-  /// 失敗時のリトライ最大回数（最初の試行 1 + リトライ N-1 回）。
-  final int maxRetries;
+  /// 1 つの終了時刻につき延長を送る回数の上限。2 回目を送るのは、1 回目の
+  /// 結果が分からず、終了時刻が延びていないことを確かめた後だけ。
+  final int maxSends;
 
-  /// リトライ間隔。
-  final Duration retryBackoff;
+  /// 延長が通っていないとみなすまでに、終了時刻が変わっていないことを確かめる
+  /// 回数。
+  final int confirmReads;
 }
 
 /// Issue #876: timer-driven auto-extension orchestrator.
 ///
 /// 責務:
-/// - Switch ON 時に「endAt - 閾値」のタイミングで `extendBroadcast` を呼ぶ
-///   ことを Timer で予約する。
-/// - 失敗時にリトライ（最大 [AutoExtendBroadcastConfig.maxRetries] 回、
-///   間隔 [AutoExtendBroadcastConfig.retryBackoff]）。
-/// - 成功時に新 `endAt` で再スケジュール、`onEndTimeUpdated` で上位に
-///   通知し、コメ欄に成功メッセージを emit。
-/// - 失敗時に Switch を OFF にせず（次のタイマー発火が来ないので連続
-///   失敗ループは起きない）、コメ欄に失敗メッセージを emit。
+/// - Switch ON の間、終了の少し前に番組情報を読み直し、放送中で残り 5 分以下と
+///   確かめられたときだけ `extendBroadcast` を呼ぶ（Issue #888）。
+/// - 延長は「あと 30 分足す」指示で、重ねて送るとその分延びる。結果が分からない
+///   ときは、終了時刻が延びたかを読み直して判断する。
+/// - 終了時刻が延びたら `onEndTimeUpdated` で上位に通知し、次を予約する。
+/// - 成功・失敗・確認できなかったことを、コメ欄のメッセージとして emit する。
+///   失敗しても Switch は OFF にしない。
 /// - Switch OFF / 配信終了 / アプリ background 移行で Timer をキャンセル。
-/// - アプリ復帰で再評価。
 ///
 /// 状態の所有:
-/// - 「Switch ON/OFF」「endAt」「programId」「userSession」は呼び出し
-///   元（screen state）が所有し、変化のたびに [update] で渡す。
-/// - 「Timer」「リトライ進行中フラグ」は本コントローラー内部の状態。
+/// - 「Switch ON/OFF」「programId」「userSession」と、上位が知っている
+///   「endAt」は、変化のたびに [update] で渡される。渡された endAt は、いつ
+///   確かめるかを決めるためだけに使う。
+/// - 「これまでに見た最新の終了時刻」「送った延長」は、画面を開き直しても
+///   消えないよう [BroadcastExtensionGuard] が持つ。
 class AutoExtendBroadcastController {
   AutoExtendBroadcastController({
     required this.repository,
+    required this.guard,
     required this.emitMessage,
     required this.onEndTimeUpdated,
     required this.successMessageBuilder,
     required this.failureMessage,
+    required this.unconfirmedMessage,
     AutoExtendBroadcastConfig config = const AutoExtendBroadcastConfig(),
     AutoExtendClock? clock,
   }) : _config = config,
@@ -66,18 +85,18 @@ class AutoExtendBroadcastController {
 
   final BroadcastControlRepository repository;
 
+  final BroadcastExtensionGuard guard;
+
   /// コメ欄にシステムメッセージを emit するためのコールバック。null
   /// (= host が TimelineStore を持たない構成) の場合は drop される
   /// 設計を想定し、呼出元で null-safe に渡すこと。
   final void Function(AppMessage message) emitMessage;
 
-  /// 自動延長 API 成功で得られた新 `endAt` を上位に通知するコール
-  /// バック。上位が `FollowProgram.endAt` を更新し、その値が
-  /// [update] 経由で controller に戻ってくるまでが 1 サイクル。
+  /// 自動延長で延びた後の `endAt` を上位に通知するコールバック。
   final void Function(DateTime newEndAt) onEndTimeUpdated;
 
   /// 成功時にコメ欄へ流すシステムメッセージの文字列ビルダー。引数は
-  /// 実際に伸びた分数（[AutoExtendBroadcastConfig.extendMinutes]）。
+  /// 終了時刻が実際に延びた分数。
   /// 文字列の所有・i18n 責務は host (presentation 層) に残し、本
   /// application 層は文字列リテラルを持たない設計。
   final String Function(int minutes) successMessageBuilder;
@@ -86,36 +105,50 @@ class AutoExtendBroadcastController {
   /// host から渡す（理由は [successMessageBuilder] と同じ）。
   final String failureMessage;
 
+  /// 延長を送ったが、延びたかどうかを確かめられなかったときのメッセージ。
+  final String unconfirmedMessage;
+
   static const String _logName = 'AutoExtendBroadcastController';
 
   final AutoExtendBroadcastConfig _config;
   final AutoExtendClock _clock;
 
+  /// Waits for the next check: near the end time, or one recheck interval.
   Timer? _timer;
   bool _disposed = false;
   bool _paused = false;
 
-  /// Last applied state, kept so the controller can re-evaluate after a
-  /// pause / resume cycle without forcing the host to re-call [update]
-  /// with redundant data.
   bool _enabled = false;
   String _programId = '';
   String _userSession = '';
-  DateTime? _endAt;
 
-  /// True while a fire (initial call + ongoing retries) is in flight.
-  /// Prevents a second Timer from stacking if [update] is called while
-  /// the API is mid-call (e.g. a parent rebuild sets the same enabled
-  /// + endAt again).
-  bool _firing = false;
+  /// Goes up whenever a check in progress must no longer act, because the
+  /// controller was paused, disposed or given another state.
+  int _generation = 0;
+
+  bool _isChecking = false;
+
+  /// The end time that was the latest when the Timer was last armed.
+  DateTime? _scheduledEndAt;
+
+  /// Reads in a row that showed the end time unchanged after an extension was
+  /// sent. Negative while the next read must not count, because it may come
+  /// right after the sending.
+  int _unchangedReads = -1;
+
+  /// Server clock minus device clock, as of the last read.
+  Duration _clockOffset = Duration.zero;
 
   /// Test-only accessor for white-box assertions. Returns whether the
   /// controller currently has a scheduled Timer waiting to fire.
   bool get hasScheduledTimerForTesting => _timer != null;
 
-  /// Test-only accessor for white-box assertions on the in-flight
-  /// retry state.
-  bool get isFiringForTesting => _firing;
+  bool get _isActive =>
+      !_disposed &&
+      !_paused &&
+      _enabled &&
+      _programId.isNotEmpty &&
+      _userSession.isNotEmpty;
 
   /// Apply the latest desired state. Called by the screen state on:
   /// - Switch toggle
@@ -123,9 +156,8 @@ class AutoExtendBroadcastController {
   ///   propagated `BroadcastControlResult.endTime` upstream)
   /// - programId / userSession change
   ///
-  /// The implementation diff-checks against the last applied state so
-  /// redundant calls are no-ops. The Timer is cancelled and re-scheduled
-  /// only when something material changes.
+  /// Redundant calls are no-ops, and so is an [endAt] that is missing or older
+  /// than one already seen.
   void update({
     required bool enabled,
     required String programId,
@@ -135,30 +167,37 @@ class AutoExtendBroadcastController {
     if (_disposed) {
       return;
     }
-    final bool changed =
+    if (programId.isNotEmpty && endAt != null) {
+      guard.noteEndAt(programId, endAt);
+    }
+    final bool targetChanged =
         _enabled != enabled ||
         _programId != programId ||
-        _userSession != userSession ||
-        _endAt != endAt;
+        _userSession != userSession;
+    final bool isSwitchedOff = _enabled && !enabled && _programId == programId;
     _enabled = enabled;
     _programId = programId;
     _userSession = userSession;
-    _endAt = endAt;
-    if (!changed) {
-      return;
+    if (targetChanged) {
+      _cancelCheck();
+      guard.forgetRefusal(programId);
+      _reschedule();
+      if (isSwitchedOff && _hasOpenResult()) {
+        _timer = Timer(Duration.zero, _reportOpenResult);
+      }
+    } else if (guard.latestEndAt(programId) != _scheduledEndAt) {
+      _reschedule();
     }
-    _reschedule();
   }
 
-  /// Cancels the Timer without forgetting the desired state. Call from
-  /// `AppLifecycleState.paused` so the app does not silently fire while
-  /// in the background.
+  /// Cancels the Timer without forgetting the desired state. Call when the app
+  /// is no longer visible.
   void pause() {
     if (_disposed || _paused) {
       return;
     }
     _paused = true;
-    _cancelTimer();
+    _cancelCheck();
   }
 
   /// Restores Timer scheduling using the last applied state. Call from
@@ -177,7 +216,7 @@ class AutoExtendBroadcastController {
       return;
     }
     _disposed = true;
-    _cancelTimer();
+    _cancelCheck();
   }
 
   // ---- Internal ----
@@ -187,162 +226,305 @@ class AutoExtendBroadcastController {
     _timer = null;
   }
 
-  /// Computes the next Timer delay and arms it. Idempotent — safe to call
-  /// after [update] / [pause] / [resume] state shifts.
-  void _reschedule() {
+  /// Also stops a check that is waiting for the server from acting on the
+  /// answer. A request already sent cannot be taken back; [guard] still learns
+  /// its outcome.
+  void _cancelCheck() {
+    _generation += 1;
+    _isChecking = false;
     _cancelTimer();
-    if (_disposed || _paused || _firing) {
-      // While firing the in-progress retry chain owns scheduling. We
-      // re-schedule once it settles (success path → new endAt arrives via
-      // [update]; failure path → controller idles until the host changes
-      // state).
-      return;
-    }
-    if (!_enabled) {
-      return;
-    }
-    final DateTime? endAt = _endAt;
-    if (endAt == null) {
-      return;
-    }
-    if (_programId.isEmpty || _userSession.isEmpty) {
-      return;
-    }
-    final DateTime fireAt = endAt.subtract(_config.thresholdBeforeEnd);
-    final Duration delay = fireAt.difference(_clock());
-    if (delay.isNegative || delay == Duration.zero) {
-      // Already past the threshold — fire immediately. Use a zero-delay
-      // Timer rather than a synchronous call so the host's setState
-      // pipeline can settle before the API call goes out (avoids
-      // re-entering setState during build).
-      _timer = Timer(Duration.zero, _fire);
-      return;
-    }
-    _timer = Timer(delay, _fire);
   }
 
-  Future<void> _fire() async {
-    if (_disposed || _paused || !_enabled) {
+  /// The server clock, as far as is known.
+  DateTime _now() => _clock().add(_clockOffset);
+
+  /// Arms the Timer for the latest end time. A check in progress arms it by
+  /// itself when it is done.
+  void _reschedule() {
+    if (_isChecking) {
       return;
     }
-    _firing = true;
+    _cancelTimer();
+    _unchangedReads = -1;
+    final DateTime? endAt = guard.latestEndAt(_programId);
+    _scheduledEndAt = endAt;
+    if (!_isActive || endAt == null) {
+      return;
+    }
+    Duration delay = endAt.subtract(_config.checkBeforeEnd).difference(_now());
+    if (delay.isNegative || _hasResultToReport()) {
+      // A zero-delay Timer rather than a synchronous call, so the host's
+      // setState pipeline can settle first (avoids re-entering setState
+      // during build).
+      delay = Duration.zero;
+    }
+    _timer = Timer(delay, _check);
+  }
+
+  Future<void> _check() async {
+    _timer = null;
+    _isChecking = true;
+    final int generation = _generation;
+    final DateTime? endAtBefore = guard.latestEndAt(_programId);
+    _NextStep next;
     try {
-      await _attemptWithRetries();
-    } finally {
-      _firing = false;
-      // Successful attempts re-schedule via the `onEndTimeUpdated`
-      // round-trip (host updates endAt, controller receives new endAt
-      // through [update]). Failed attempts leave the controller idle —
-      // the next firing only comes back if the host extends the
-      // broadcast manually or toggles the Switch off/on.
+      next = await _checkOnce(generation);
+    } on Object catch (error) {
+      // Only a host callback can throw here. Go on, so that one failure does
+      // not stop the extension for the rest of the broadcast.
+      appDebugLogLazy(
+        () => '[$_logName] the check failed: ${error.runtimeType}',
+      );
+      next = _NextStep.recheck;
     }
-  }
-
-  Future<void> _attemptWithRetries() async {
-    for (int attempt = 1; attempt <= _config.maxRetries; attempt++) {
-      if (_disposed || _paused || !_enabled) {
-        return;
-      }
-      final BroadcastControlResult result;
-      try {
-        result = await repository.extendBroadcast(
-          programId: _programId,
-          userSession: _userSession,
-          minutes: _config.extendMinutes,
-        );
-      } on Object catch (e, st) {
-        // The repository normally maps Exception subtypes into a
-        // BroadcastControlResult, but defensive: anything that escapes
-        // (Error subclasses, programming mistakes) is treated as a
-        // failed attempt so the retry chain keeps going. Log via the
-        // project debug channel so field issues are reproducible.
-        appDebugLogLazy(
-          () =>
-              '[$_logName] extendBroadcast threw on attempt $attempt: $e\n$st',
-        );
-        await _waitForRetryOrAbort(attempt);
-        continue;
-      }
-
-      if (result.success) {
-        _onSuccess(result);
-        return;
-      }
-
-      // 既存上限到達は再試行しても成功しないが、本実装はエラーコード
-      // 別の早期 abort をしない（仕様上は単純なリトライ N 回で OK）。
-      // 既定値 6 回 × 30 秒間隔で「残り 5 分前」発火から最大 2 分半
-      // 以内に確定。配信終了より十分早く失敗が確定する。
-      await _waitForRetryOrAbort(attempt);
-    }
-    _onAllRetriesFailed();
-  }
-
-  /// Sleeps the retry backoff between attempts. Returns early if the
-  /// controller becomes disabled / paused / disposed during the wait so
-  /// the host's state takes precedence over the in-flight retry chain.
-  Future<void> _waitForRetryOrAbort(int attempt) async {
-    if (attempt >= _config.maxRetries) {
+    if (generation != _generation) {
       return;
     }
-    await Future<void>.delayed(_config.retryBackoff);
-  }
-
-  void _onSuccess(BroadcastControlResult result) {
-    final int? endTimeSec = result.endTime;
-    if (endTimeSec != null) {
-      // Server returned the authoritative new end time — propagate it
-      // upstream so FollowProgram.endAt updates and the next [update]
-      // call carries the new value back into the controller.
-      final DateTime newEndAt = DateTime.fromMillisecondsSinceEpoch(
-        endTimeSec * 1000,
-      );
-      onEndTimeUpdated(newEndAt);
+    _isChecking = false;
+    switch (next) {
+      case _NextStep.recheck:
+        _timer = Timer(_config.recheckInterval, _check);
+      case _NextStep.reschedule:
+        _reschedule();
+      case _NextStep.stop:
+        // The host may have reported a later end time in the meantime.
+        if (guard.latestEndAt(_programId) != endAtBefore) {
+          _reschedule();
+        }
     }
-    _emit(_buildSuccessMessage());
   }
 
-  void _onAllRetriesFailed() {
-    appDebugLogLazy(
-      () =>
-          '[$_logName] all ${_config.maxRetries} retries failed; '
-          'leaving the Switch ON so the broadcaster decides whether to '
-          'manually extend or toggle off.',
+  /// Reads the program once and extends it if that is due. Whether to send is
+  /// decided only by what the server says now, never by the end time the host
+  /// passed in, which may be out of date.
+  Future<_NextStep> _checkOnce(int generation) async {
+    if (_hasResultToReport()) {
+      return _reportResult();
+    }
+    final ProgramInfo? info = await _readProgramInfo();
+    if (generation != _generation) {
+      return _NextStep.stop;
+    }
+    if (info?.programStatus == ProgramStatus.ended) {
+      return _NextStep.stop;
+    }
+    final Duration? remaining = _noteReading(info);
+    if (_hasResultToReport()) {
+      return _reportResult();
+    }
+    if (remaining == null || remaining <= Duration.zero) {
+      return _recheckOrGiveUp();
+    }
+    if (remaining > _config.thresholdBeforeEnd) {
+      return _NextStep.reschedule;
+    }
+
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    if (record == null || guard.isSettled(_programId, record)) {
+      return _send(generation);
+    }
+    if (!record.isOpen) {
+      return _NextStep.stop;
+    }
+    if (record.isSending) {
+      // Sent by the user, or from a screen that was closed since.
+      _unchangedReads = -1;
+      return _NextStep.recheck;
+    }
+    _unchangedReads += 1;
+    if (_unchangedReads < _config.confirmReads) {
+      return _NextStep.recheck;
+    }
+    if (record.state == BroadcastExtensionState.unresolved &&
+        record.sendCount < _config.maxSends) {
+      return _send(generation);
+    }
+    guard.markUnconfirmed(record);
+    return _reportResult();
+  }
+
+  Future<ProgramInfo?> _readProgramInfo() async {
+    try {
+      return await guard.readProgramInfo(
+        programId: _programId,
+        userSession: _userSession,
+      );
+    } on Object catch (error) {
+      appDebugLogLazy(
+        () => '[$_logName] reading the program failed: ${error.runtimeType}',
+      );
+      return null;
+    }
+  }
+
+  /// Takes over the end time and the clock of [info], and returns the time
+  /// left, or `null` when [info] cannot be relied on.
+  Duration? _noteReading(ProgramInfo? info) {
+    if (info == null || !guard.noteProgramInfo(_programId, info)) {
+      return null;
+    }
+    final DateTime serverTime = info.serverTime!;
+    _clockOffset = serverTime.difference(_clock());
+    return guard.latestEndAt(_programId)!.difference(serverTime);
+  }
+
+  _NextStep _recheckOrGiveUp() {
+    final DateTime endAt = guard.latestEndAt(_programId)!;
+    if (endAt.difference(_now()) > _config.giveUpBeforeEnd) {
+      return _NextStep.recheck;
+    }
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    if (record != null &&
+        !guard.hasMoved(_programId, record) &&
+        !(record.isReported && guard.isSettled(_programId, record))) {
+      if (record.isOpen) {
+        guard.markUnconfirmed(record);
+        return _reportResult();
+      }
+      return _NextStep.stop;
+    }
+    _emitFailure(failureMessage);
+    return _NextStep.stop;
+  }
+
+  Future<_NextStep> _send(int generation) async {
+    final String programId = _programId;
+    final BroadcastExtensionRecord record = guard.startSending(
+      programId,
+      guard.latestEndAt(programId)!,
     );
-    _emit(_buildFailureMessage());
+    BroadcastControlResult result;
+    try {
+      result = await repository.extendBroadcast(
+        programId: programId,
+        userSession: _userSession,
+        minutes: _config.extendMinutes,
+      );
+    } on Object catch (error) {
+      // The repository maps failures into a result; anything that escapes may
+      // have happened after sending, so the outcome is unknown.
+      appDebugLogLazy(
+        () => '[$_logName] extendBroadcast threw: ${error.runtimeType}',
+      );
+      result = const BroadcastControlResult(success: false);
+    }
+    // Noted even when this check was cancelled, so that the next one, maybe
+    // from another screen, knows about it.
+    guard.finishSending(record, result);
+    if (generation != _generation) {
+      // The Switch was turned OFF or the app was hidden meanwhile. What the
+      // extension did still has to be told; a check that started since then
+      // does so itself.
+      if (!_disposed && !_isChecking && _programId == programId) {
+        if (_hasResultToReport()) {
+          _reportResult();
+        } else if (!_enabled && _hasOpenResult()) {
+          _reportOpenResult();
+        }
+      }
+      return _NextStep.stop;
+    }
+    _unchangedReads = 0;
+    if (_hasResultToReport()) {
+      return _reportResult();
+    }
+    return result.outcome == BroadcastControlOutcome.notSent
+        ? _recheckOrGiveUp()
+        : _NextStep.recheck;
   }
 
-  void _emit(AppMessage message) {
-    if (_disposed) return;
-    emitMessage(message);
+  /// Whether the last extension came to a result the user was not told about,
+  /// possibly while the app was in the background or the screen was closed.
+  bool _hasResultToReport() {
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    if (record == null || record.isManual || record.isReported) {
+      return false;
+    }
+    return record.state == BroadcastExtensionState.refused ||
+        record.state == BroadcastExtensionState.unconfirmed ||
+        guard.hasMoved(_programId, record);
   }
 
-  AppMessage _buildSuccessMessage() {
+  /// Whether an extension was sent whose result is not known yet.
+  bool _hasOpenResult() {
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    return record != null &&
+        !record.isManual &&
+        !record.isReported &&
+        !record.isSending;
+  }
+
+  /// Tells the user, after the Switch was turned OFF, about the extension from
+  /// [_hasOpenResult]. Nothing looks its result up any more, but the broadcast
+  /// may go on longer than the user expects.
+  void _reportOpenResult() {
+    _timer = null;
+    if (!_hasResultToReport()) {
+      guard.markUnconfirmed(guard.recordOf(_programId)!);
+    }
+    _reportResult();
+  }
+
+  /// Tells the user the result; see [_hasResultToReport].
+  _NextStep _reportResult() {
+    final BroadcastExtensionRecord record = guard.recordOf(_programId)!;
+    guard.markReported(record);
+    if (record.state == BroadcastExtensionState.refused) {
+      _emitFailure(failureMessage);
+      return _NextStep.stop;
+    }
+    if (!guard.hasMoved(_programId, record)) {
+      _emitFailure(unconfirmedMessage);
+      return _NextStep.stop;
+    }
+    final DateTime endAt = guard.latestEndAt(_programId)!;
+    onEndTimeUpdated(endAt);
+    _emitSuccess(extendedMinutes(record.endAt!, endAt));
+    return _NextStep.reschedule;
+  }
+
+  void _emitSuccess(int minutes) {
     final DateTime now = _clock();
-    return AppMessage(
-      id: buildAutoExtendSuccessNotificationId(
-        epochMilliseconds: now.millisecondsSinceEpoch,
-        sequence: _nextSequence(),
+    emitMessage(
+      AppMessage(
+        id: buildAutoExtendSuccessNotificationId(
+          epochMilliseconds: now.millisecondsSinceEpoch,
+          sequence: _nextSequence(),
+        ),
+        timestamp: now,
+        content: successMessageBuilder(minutes),
+        type: AppMessageType.notification,
       ),
-      timestamp: now,
-      content: successMessageBuilder(_config.extendMinutes),
-      type: AppMessageType.notification,
     );
   }
 
-  AppMessage _buildFailureMessage() {
+  void _emitFailure(String content) {
     final DateTime now = _clock();
-    return AppMessage(
-      id: buildAutoExtendFailureNotificationId(
-        epochMilliseconds: now.millisecondsSinceEpoch,
-        sequence: _nextSequence(),
+    emitMessage(
+      AppMessage(
+        id: buildAutoExtendFailureNotificationId(
+          epochMilliseconds: now.millisecondsSinceEpoch,
+          sequence: _nextSequence(),
+        ),
+        timestamp: now,
+        content: content,
+        type: AppMessageType.notification,
       ),
-      timestamp: now,
-      content: failureMessage,
-      type: AppMessageType.notification,
     );
   }
 
   int _sequence = 0;
   int _nextSequence() => _sequence++;
+}
+
+/// What the controller does after one check.
+enum _NextStep {
+  /// Read the program again after the recheck interval.
+  recheck,
+
+  /// Wait for the next end time.
+  reschedule,
+
+  /// Nothing more to do until the state changes.
+  stop,
 }

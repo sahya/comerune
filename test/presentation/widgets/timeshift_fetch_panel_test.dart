@@ -15,7 +15,7 @@ void main() {
       await tester.pumpWidget(_wrap(controller));
 
       expect(find.byType(TimeshiftFetchPanel), findsOneWidget);
-      expect(find.text('500件取得'), findsNothing);
+      expect(find.text('さらに1,000件'), findsNothing);
       expect(find.textContaining('取得中'), findsNothing);
     });
 
@@ -31,9 +31,8 @@ void main() {
 
       await tester.pumpWidget(_wrap(controller));
 
-      expect(find.text('500件取得'), findsOneWidget);
-      expect(find.text('1000件取得'), findsOneWidget);
-      expect(find.text('全件取得'), findsOneWidget);
+      expect(find.text('さらに1,000件'), findsOneWidget);
+      expect(find.text('さらに5,000件'), findsOneWidget);
       expect(find.text('タイムシフト 取得済み 5,000件'), findsOneWidget);
     });
 
@@ -51,7 +50,7 @@ void main() {
       expect(find.text('タイムシフト 取得中... 2,000件'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
       expect(find.text('キャンセル'), findsOneWidget);
-      expect(find.text('500件取得'), findsNothing);
+      expect(find.text('さらに1,000件'), findsNothing);
     });
 
     testWidgets('shows completed status', (WidgetTester tester) async {
@@ -64,7 +63,30 @@ void main() {
       await tester.pumpWidget(_wrap(controller));
 
       expect(find.text('タイムシフト 取得完了 10,000件'), findsOneWidget);
-      expect(find.text('500件取得'), findsNothing);
+      expect(find.textContaining('表示できません'), findsNothing);
+      expect(find.text('さらに1,000件'), findsNothing);
+    });
+
+    testWidgets('shows the limit, not the fetched count, instead of completed, '
+        'and hides the fetch buttons even with older comments left (#1068)', (
+      WidgetTester tester,
+    ) async {
+      final FakeTimeshiftFetchController controller =
+          FakeTimeshiftFetchController(
+            status: TimeshiftFetchStatus.limitReached,
+            hasMore: true,
+            // The last batch went past the limit.
+            totalFetched: 15300,
+          );
+
+      await tester.pumpWidget(_wrap(controller));
+
+      expect(find.text('タイムシフト 表示の上限に達しました 15,000件'), findsOneWidget);
+      expect(find.text('これより古いコメントは表示できません。'), findsOneWidget);
+      expect(find.textContaining('15,300'), findsNothing);
+      expect(find.textContaining('取得完了'), findsNothing);
+      expect(find.text('さらに1,000件'), findsNothing);
+      expect(find.text('さらに5,000件'), findsNothing);
     });
 
     testWidgets('shows retry button on error', (WidgetTester tester) async {
@@ -120,9 +142,8 @@ void main() {
     testWidgets('fetch button callbacks are invoked', (
       WidgetTester tester,
     ) async {
-      bool fetch500Called = false;
       bool fetch1000Called = false;
-      bool fetchAllCalled = false;
+      bool fetch5000Called = false;
 
       final FakeTimeshiftFetchController controller =
           FakeTimeshiftFetchController(
@@ -135,9 +156,8 @@ void main() {
           home: Scaffold(
             body: TimeshiftFetchPanel(
               controller: controller,
-              onFetch500: () => fetch500Called = true,
               onFetch1000: () => fetch1000Called = true,
-              onFetchAll: () => fetchAllCalled = true,
+              onFetch5000: () => fetch5000Called = true,
               onCancel: () {},
               onRetry: () {},
             ),
@@ -145,20 +165,18 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('500件取得'));
-      expect(fetch500Called, isTrue);
-
-      await tester.tap(find.text('1000件取得'));
+      await tester.tap(find.text('さらに1,000件'));
       expect(fetch1000Called, isTrue);
 
-      await tester.tap(find.text('全件取得'));
-      expect(fetchAllCalled, isTrue);
+      await tester.tap(find.text('さらに5,000件'));
+      expect(fetch5000Called, isTrue);
     });
 
     for (final TimeshiftFetchStatus status in TimeshiftFetchStatus.values) {
       final bool shows =
           status == TimeshiftFetchStatus.paused ||
-          status == TimeshiftFetchStatus.completed;
+          status == TimeshiftFetchStatus.completed ||
+          status == TimeshiftFetchStatus.limitReached;
       testWidgets('${shows ? 'shows' : 'hides'} the stats button when '
           '${status.name}', (WidgetTester tester) async {
         int toggled = 0;
@@ -279,6 +297,41 @@ void main() {
       }
     });
 
+    testWidgets('puts the limit notice below the stats button without '
+        'overlap, even with large text on a narrow screen (#1068)', (
+      WidgetTester tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final double width in <double>[320, 360]) {
+        for (final double textScale in <double>[1, 1.3, 2]) {
+          tester.view.physicalSize = Size(width, 640);
+          await tester.pumpWidget(
+            MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+              child: _wrap(
+                FakeTimeshiftFetchController(
+                  status: TimeshiftFetchStatus.limitReached,
+                  hasMore: true,
+                  totalFetched: 15300,
+                ),
+                onToggleStats: () {},
+              ),
+            ),
+          );
+          // A RenderFlex overflow would fail the test here.
+          expect(tester.takeException(), isNull);
+
+          final Rect notice = tester.getRect(find.text('これより古いコメントは表示できません。'));
+          final Rect button = tester.getRect(
+            find.byKey(const Key('timeshift-toggle-stats')),
+          );
+          expect(notice.top, greaterThanOrEqualTo(button.bottom));
+          expect(notice.right, lessThanOrEqualTo(width - 12));
+        }
+      }
+    });
+
     testWidgets('cancel callback is invoked', (WidgetTester tester) async {
       bool cancelCalled = false;
 
@@ -290,9 +343,8 @@ void main() {
           home: Scaffold(
             body: TimeshiftFetchPanel(
               controller: controller,
-              onFetch500: () {},
               onFetch1000: () {},
-              onFetchAll: () {},
+              onFetch5000: () {},
               onCancel: () => cancelCalled = true,
               onRetry: () {},
             ),
@@ -315,9 +367,8 @@ void main() {
           home: Scaffold(
             body: TimeshiftFetchPanel(
               controller: controller,
-              onFetch500: () {},
               onFetch1000: () {},
-              onFetchAll: () {},
+              onFetch5000: () {},
               onCancel: () {},
               onRetry: () => retryCalled = true,
             ),
@@ -340,9 +391,8 @@ Widget _wrap(
     home: Scaffold(
       body: TimeshiftFetchPanel(
         controller: controller,
-        onFetch500: () {},
         onFetch1000: () {},
-        onFetchAll: () {},
+        onFetch5000: () {},
         onCancel: () {},
         onRetry: () {},
         isStatsOpen: isStatsOpen,

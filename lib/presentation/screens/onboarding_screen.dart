@@ -268,10 +268,11 @@ class _StartPage extends StatelessWidget {
       iconColor: const Color(0xFFAB47BC),
       title: '準備完了！',
       body:
-          'ログインして放送番号を入力すれば\n'
-          'すぐにコメントを見られます。\n\n'
+          '放送番号を入力すれば\n'
+          'すぐにコメントを見られます。\n'
+          '投稿などにはログインが必要です。\n\n'
           'テーマや色覚モードなど設定も充実。\n'
-          'まずは気軽に使ってみてください。\n\n'
+          'まずは気軽に使ってみてください。\n'
           'あなたの配信を応援しています！',
       colorScheme: colorScheme,
     );

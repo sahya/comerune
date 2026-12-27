@@ -31,6 +31,14 @@ String debugMaskSession(String session) {
   return '${session.substring(0, 4)}...${session.substring(session.length - 4)}';
 }
 
+/// Logs an error so that it can be found in `adb logcat` by [name].
+///
+/// Debug builds print `[name] message: error`, then [stackTrace]. The name is
+/// not repeated when [message] already starts with `[name]`. [error] is
+/// printed as is, so leave it out when its text can hold a response body or a
+/// header value, as a [FormatException] can.
+///
+/// Release builds print nothing to logcat: `developer.log` is a no-op there.
 void appErrorLog({
   required String name,
   required String message,
@@ -39,7 +47,8 @@ void appErrorLog({
 }) {
   if (kDebugMode) {
     final String suffix = error != null ? ': $error' : '';
-    debugPrint('$message$suffix');
+    final String prefix = message.startsWith('[$name]') ? '' : '[$name] ';
+    debugPrint('$prefix$message$suffix');
     if (stackTrace != null) {
       debugPrint('$stackTrace');
     }

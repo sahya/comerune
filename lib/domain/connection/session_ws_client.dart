@@ -584,8 +584,12 @@ class SessionWsClient {
     }
 
     if (broadcastEndState == BroadcastEndDetection.unknown) {
-      final String? reason = SessionWsMessageParser._extractDisconnectReason(
+      final String? reason = SessionWsMessageParser._loggableDisconnectReason(
         decoded,
+      );
+      debugPrint(
+        '[SessionWsClient] disconnect: unknown reason=${reason ?? '(none)'} '
+        '(mode=${_startWatchingMode.name})',
       );
       final SessionWsErrorDetail detail = _buildErrorDetail(
         code: SessionWsErrorCode.unknownBroadcastEndEvent,
@@ -1013,6 +1017,12 @@ class SessionWsMessageParser {
   };
 
   static SessionEndpointResolution extractEndpoints(Object? payload) {
+    // Names a server for on-screen games, which carries no comments. It comes
+    // next to `messageServer`, in an order that is not promised (Issue #1109).
+    if (payload is Map<String, dynamic> &&
+        payload['type'] == 'akashicMessageServer') {
+      return const SessionEndpointResolution();
+    }
     final List<String> texts = <String>[];
     _collectStrings(payload, texts);
 
@@ -1087,6 +1097,20 @@ class SessionWsMessageParser {
 
     final Object? reason = json['reason'];
     return reason?.toString();
+  }
+
+  /// The disconnect reason, safe to log: the server chooses the text, so it is
+  /// masked like the raw message, cut short and kept on one line.
+  static String? _loggableDisconnectReason(Map<String, dynamic> json) {
+    final Object? masked = SessionWsLogSanitizer._maskValue(json);
+    final String? reason = masked is Map<String, dynamic>
+        ? _extractDisconnectReason(masked)
+        : null;
+    return reason == null
+        ? null
+        : SessionWsLogSanitizer._sanitizeString(
+            reason.replaceAll(RegExp(r'[\x00-\x1f\x7f]+'), ' '),
+          );
   }
 
   static void _collectStrings(Object? value, List<String> out) {

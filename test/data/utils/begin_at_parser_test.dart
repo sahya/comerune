@@ -130,6 +130,12 @@ void main() {
       expect(parseDateTimeFlexible('not-a-date'), isNull);
     });
 
+    test('returns null for an integer outside the DateTime range', () {
+      expect(parseDateTimeFlexible(8640000000000000), isNotNull);
+      expect(parseDateTimeFlexible(8640000000000001), isNull);
+      expect(parseDateTimeFlexible(-8640000000000001), isNull);
+    });
+
     test('returns null for double', () {
       expect(parseDateTimeFlexible(1719828000.5), isNull);
     });

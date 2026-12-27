@@ -7,9 +7,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
   const TimeshiftFetchPanel({
     super.key,
     required this.controller,
-    required this.onFetch500,
     required this.onFetch1000,
-    required this.onFetchAll,
+    required this.onFetch5000,
     required this.onCancel,
     required this.onRetry,
     this.isStatsOpen = false,
@@ -17,9 +16,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
   });
 
   final TimeshiftFetchController controller;
-  final VoidCallback onFetch500;
   final VoidCallback onFetch1000;
-  final VoidCallback onFetchAll;
+  final VoidCallback onFetch5000;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
 
@@ -52,12 +50,21 @@ class TimeshiftFetchPanel extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    // Issue #1068: a full timeline cannot show older comments, so the fetch
+    // buttons are hidden once the limit is reached. The fetch has stopped
+    // there, so the stats of what is shown can be opened as after
+    // "completed".
     final bool showsFetchButtons =
-        hasMore && !isFetching && status != TimeshiftFetchStatus.error;
+        hasMore &&
+        !isFetching &&
+        status != TimeshiftFetchStatus.error &&
+        status != TimeshiftFetchStatus.limitReached;
     final bool showsStatsButton =
         onToggleStats != null &&
         (status == TimeshiftFetchStatus.paused ||
-            status == TimeshiftFetchStatus.completed);
+            status == TimeshiftFetchStatus.completed ||
+            status == TimeshiftFetchStatus.limitReached);
+    final bool showsLimitNotice = status == TimeshiftFetchStatus.limitReached;
 
     return Container(
       // The stats button is tall enough by itself, so the row it is in needs
@@ -66,7 +73,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
         12,
         showsStatsButton ? 0 : 6,
         12,
-        showsStatsButton && !showsFetchButtons ? 0 : 6,
+        showsStatsButton && !showsFetchButtons && !showsLimitNotice ? 0 : 6,
       ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -83,18 +90,12 @@ class TimeshiftFetchPanel extends StatelessWidget {
             totalFetched,
             showsStatsButton: showsStatsButton,
           ),
-          if (isFetching && controller.isFetchingAll)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: LinearProgressIndicator(
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          if (isFetching && !controller.isFetchingAll)
+          if (isFetching)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: LinearProgressIndicator(),
             ),
+          if (showsLimitNotice) _buildLimitNotice(context),
           if (status == TimeshiftFetchStatus.error) _buildErrorRow(context),
           if (showsFetchButtons) _buildFetchButtons(context),
           if (isFetching) _buildCancelButton(context),
@@ -122,6 +123,13 @@ class TimeshiftFetchPanel extends StatelessWidget {
       case TimeshiftFetchStatus.completed:
         statusText = AppStrings.timeshift.fetchComplete(totalFetched);
         icon = Icons.check_circle_outline;
+      case TimeshiftFetchStatus.limitReached:
+        // Not totalFetched: the last batch can go past the limit, and the
+        // comments past it were dropped.
+        statusText = AppStrings.timeshift.fetchLimitReached(
+          timeshiftTimelineCapacity,
+        );
+        icon = Icons.info_outline;
       case TimeshiftFetchStatus.error:
         statusText = AppStrings.timeshift.fetchError;
         icon = Icons.error_outline;
@@ -194,14 +202,6 @@ class TimeshiftFetchPanel extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: _FetchButton(
-              key: const Key('timeshift-fetch-500'),
-              label: AppStrings.timeshift.fetch500,
-              onPressed: onFetch500,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _FetchButton(
               key: const Key('timeshift-fetch-1000'),
               label: AppStrings.timeshift.fetch1000,
               onPressed: onFetch1000,
@@ -210,9 +210,9 @@ class TimeshiftFetchPanel extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: _FetchButton(
-              key: const Key('timeshift-fetch-all'),
-              label: AppStrings.timeshift.fetchAll,
-              onPressed: onFetchAll,
+              key: const Key('timeshift-fetch-5000'),
+              label: AppStrings.timeshift.fetch5000,
+              onPressed: onFetch5000,
             ),
           ),
         ],
@@ -229,6 +229,20 @@ class TimeshiftFetchPanel extends StatelessWidget {
           key: const Key('timeshift-cancel'),
           onPressed: onCancel,
           child: Text(AppStrings.timeshift.cancel),
+        ),
+      ),
+    );
+  }
+
+  /// Says why the fetch buttons are gone. On its own line, because beside
+  /// the stats button it would wrap to several lines on a narrow screen.
+  Widget _buildLimitNotice(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Text(
+        AppStrings.timeshift.limitReachedNotice,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
