@@ -1,282 +1,112 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/broadcast/auto_extend_broadcast_controller.dart';
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
+import 'package:comerune/data/connection/program_info_resolver.dart';
 import 'package:comerune/domain/models/app_message.dart';
+import 'package:comerune/domain/models/follow_program.dart';
+
+final DateTime _start = DateTime.utc(2026, 1, 1, 12);
+
+const Duration _thirtyMinutes = Duration(minutes: 30);
 
 void main() {
   group('AutoExtendBroadcastController', () {
     test('does nothing when disabled', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final List<AppMessage> emitted = <AppMessage>[];
-        final List<DateTime> updatedEnds = <DateTime>[];
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: emitted.add,
-              onEndTimeUpdated: updatedEnds.add,
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(DateTime.utc(2026, 1, 1, 12)).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: false,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: DateTime.utc(2026, 1, 1, 12, 30),
-        );
-
+        host.update(enabled: false);
         async.elapse(const Duration(hours: 1));
-        async.flushMicrotasks();
 
-        expect(repo.calls, isEmpty);
-        expect(emitted, isEmpty);
-        expect(updatedEnds, isEmpty);
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        expect(server.reads, 0);
+        expect(server.sends, isEmpty);
+        expect(host.messages, isEmpty);
+        expect(host.updatedEnds, isEmpty);
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
       });
     });
 
-    test('schedules timer for endAt - threshold and fires extendBroadcast', () {
+    test('reads the program 4 min 40 s before the end, then extends it', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final List<AppMessage> emitted = <AppMessage>[];
-        final List<DateTime> updatedEnds = <DateTime>[];
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: emitted.add,
-              onEndTimeUpdated: updatedEnds.add,
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        // endAt 30 min away → fire at endAt - 5min = now + 25 min.
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
+        host.update();
+        async.elapse(const Duration(minutes: 25, seconds: 19));
+        expect(server.reads, 0);
+        expect(server.sends, isEmpty);
 
-        // Just before fire — no API call yet.
-        async.elapse(const Duration(minutes: 24, seconds: 59));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
-
-        // Cross the threshold — Timer fires once, extendBroadcast is
-        // called once with the configured 30 minutes default.
         async.elapse(const Duration(seconds: 1));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(1));
-        expect(repo.calls.single.programId, 'lv1');
-        expect(repo.calls.single.userSession, 'sess');
-        expect(repo.calls.single.minutes, 30);
+        expect(server.reads, 1);
+        expect(server.sends, hasLength(1));
+        expect(server.sends.single.programId, 'lv1');
+        expect(server.sends.single.userSession, 'sess');
+        expect(server.sends.single.minutes, 30);
       });
     });
 
     test('success: emits success message and bubbles new endAt upstream', () {
       fakeAsync((FakeAsync async) {
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final DateTime newEndAt = now.add(const Duration(minutes: 60));
-        final int newEndAtSec = newEndAt.millisecondsSinceEpoch ~/ 1000;
-        final _RecordingRepository repo = _RecordingRepository(
-          responder: (_, _, _) async =>
-              BroadcastControlResult(success: true, endTime: newEndAtSec),
-        );
-        final List<AppMessage> emitted = <AppMessage>[];
-        final List<DateTime> updatedEnds = <DateTime>[];
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: emitted.add,
-              onEndTimeUpdated: updatedEnds.add,
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        async.elapse(const Duration(minutes: 25));
-        async.flushMicrotasks();
+        host.update();
+        async.elapse(const Duration(minutes: 26));
 
-        expect(updatedEnds, hasLength(1));
-        // The upstream endAt is the server's authoritative value.
-        expect(updatedEnds.single.millisecondsSinceEpoch ~/ 1000, newEndAtSec);
-        expect(emitted, hasLength(1));
-        expect(emitted.single.type, AppMessageType.notification);
+        expect(host.updatedEnds, hasLength(1));
         expect(
-          emitted.single.id.startsWith(kSystemAutoExtendSuccessMessageIdPrefix),
-          isTrue,
-        );
-        expect(emitted.single.content, contains('+30 分'));
-      });
-    });
-
-    test('failure: retries up to maxRetries, then emits failure message', () {
-      fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository(
-          responder: (_, _, _) async => const BroadcastControlResult(
-            success: false,
-            errorCode: BroadcastControlErrorCode.networkError,
+          host.updatedEnds.single.isAtSameMomentAs(
+            _start.add(const Duration(minutes: 60)),
           ),
-        );
-        final List<AppMessage> emitted = <AppMessage>[];
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: emitted.add,
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
-
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        // Cross the threshold — first attempt runs.
-        async.elapse(const Duration(minutes: 25));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(1));
-        expect(emitted, isEmpty);
-
-        // After 30s backoff, second attempt runs. Default config retries
-        // up to 6 times with 30 s spacing — verify the cadence of the
-        // first few intervals to pin the schedule, then jump to the
-        // final retry to assert the failure message arrives at attempt
-        // 6 (and not earlier or later).
-        async.elapse(const Duration(seconds: 30));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(2));
-        expect(emitted, isEmpty);
-
-        async.elapse(const Duration(seconds: 30));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(3));
-        expect(emitted, isEmpty);
-
-        // Skip ahead through retries 4 and 5 — still no failure message.
-        async.elapse(const Duration(seconds: 60));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(5));
-        expect(emitted, isEmpty);
-
-        // Sixth (final) attempt fires after another 30 s; failure
-        // message is emitted only once attempt 6 returns.
-        async.elapse(const Duration(seconds: 30));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(6));
-        expect(emitted, hasLength(1));
-        expect(
-          emitted.single.id.startsWith(kSystemAutoExtendFailureMessageIdPrefix),
           isTrue,
         );
+        expect(host.messages, hasLength(1));
+        expect(host.messages.single.type, AppMessageType.notification);
+        expect(
+          host.messages.single.id.startsWith(
+            kSystemAutoExtendSuccessMessageIdPrefix,
+          ),
+          isTrue,
+        );
+        expect(host.messages.single.content, contains('+30 分'));
       });
     });
 
-    test(
-      'all retries failed leaves the controller idle (no Switch toggle)',
-      () {
-        // Verify the AC: 「リトライ全失敗でも Switch は OFF にしない」.
-        // The controller does not flip its `_enabled` state — that is the
-        // host's concern. We assert that no further extendBroadcast call
-        // is made until the host re-arms by calling [update] again.
-        fakeAsync((FakeAsync async) {
-          final _RecordingRepository repo = _RecordingRepository(
-            responder: (_, _, _) async => const BroadcastControlResult(
-              success: false,
-              errorCode: BroadcastControlErrorCode.networkError,
-            ),
-          );
-          final List<AppMessage> emitted = <AppMessage>[];
-          final DateTime now = DateTime.utc(2026, 1, 1, 12);
-          final AutoExtendBroadcastController controller =
-              AutoExtendBroadcastController(
-                repository: repo,
-                emitMessage: emitted.add,
-                onEndTimeUpdated: (_) {},
-                successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-                failureMessage: '自動延長に失敗しました',
-                clock: () => async.getClock(now).now(),
-              );
-          addTearDown(controller.dispose);
+    test('after a success, extends once more before the new end', () {
+      fakeAsync((FakeAsync async) {
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-          controller.update(
-            enabled: true,
-            programId: 'lv1',
-            userSession: 'sess',
-            endAt: now.add(const Duration(minutes: 30)),
-          );
-          // Cross the threshold + drain all 6 retries (5 backoff
-          // windows of 30 s each = 150 s after the first attempt).
-          async.elapse(const Duration(minutes: 30));
-          async.flushMicrotasks();
-          // After all 6 retries:
-          expect(repo.calls, hasLength(6));
-          expect(emitted, hasLength(1));
+        host.update();
+        async.elapse(const Duration(minutes: 55));
+        expect(server.sends, hasLength(1));
 
-          // Wait another hour — no further attempts. The controller is
-          // idle until the host pushes a new endAt or toggles off/on.
-          async.elapse(const Duration(hours: 1));
-          async.flushMicrotasks();
-          expect(repo.calls, hasLength(6));
-        });
-      },
-    );
+        async.elapse(const Duration(minutes: 1));
+        expect(server.sends, hasLength(2));
+        expect(server.endAt, _start.add(const Duration(minutes: 90)));
+        expect(host.contents, <String>['成功 +30 分', '成功 +30 分']);
+      });
+    });
 
     test('disable cancels any scheduled timer', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        expect(controller.hasScheduledTimerForTesting, isTrue);
+        host.update();
+        expect(host.controller.hasScheduledTimerForTesting, isTrue);
 
-        controller.update(
-          enabled: false,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        host.update(enabled: false);
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
-        // No firing even after the original threshold time.
         async.elapse(const Duration(hours: 1));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
+        expect(server.sends, isEmpty);
       });
     });
 
@@ -284,267 +114,590 @@ void main() {
       // Mimics the manual-extend feedback loop: host updates endAt,
       // controller re-schedules.
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-
-        // Host extends manually → endAt pushed forward to now + 60min.
+        host.update();
         async.elapse(const Duration(minutes: 10));
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 60)),
-        );
+        server.endAt = _start.add(const Duration(minutes: 60));
+        host.update(endAt: server.endAt);
 
-        // Original fire time (now + 25min) is in 15min from "now+10".
-        // It must NOT fire because the timer was rescheduled to
-        // (now+60 - 5min) = now + 55 min, which is 45 min from "now+10".
-        async.elapse(const Duration(minutes: 16));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
+        async.elapse(const Duration(minutes: 45));
+        expect(server.reads, 0);
 
-        // Reach the new fire time.
-        async.elapse(const Duration(minutes: 30));
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(1));
+        async.elapse(const Duration(minutes: 1));
+        expect(server.sends, hasLength(1));
       });
     });
 
-    test('past threshold endAt fires immediately', () {
+    test('past threshold endAt checks immediately', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async)
+          ..endAt = _start.add(const Duration(minutes: 1));
+        final _Host host = _Host(async, server);
 
-        // endAt is 1 minute away — already past the 5-min threshold.
-        // Fire is dispatched as a zero-delay Timer.
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 1)),
-        );
-        async.flushMicrotasks();
+        host.update();
         async.elapse(Duration.zero);
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(1));
+
+        expect(server.sends, hasLength(1));
       });
     });
 
     test('pause cancels timer; resume re-schedules', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        expect(controller.hasScheduledTimerForTesting, isTrue);
+        host.update();
+        host.controller.pause();
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
-        controller.pause();
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        async.elapse(const Duration(minutes: 27));
+        expect(server.reads, 0);
+        expect(server.sends, isEmpty);
 
-        // Even past the threshold, paused controller does not fire.
-        async.elapse(const Duration(minutes: 30));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
-
-        // Resume — already past threshold so it fires immediately.
-        controller.resume();
+        host.controller.resume();
         async.elapse(Duration.zero);
-        async.flushMicrotasks();
-        expect(repo.calls, hasLength(1));
+        expect(server.sends, hasLength(1));
       });
     });
 
     test('dispose cancels in-flight timer and prevents future calls', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        controller.dispose();
-
-        async.elapse(const Duration(hours: 1));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
-
-        // Re-call after dispose is silently ignored — no scheduling.
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 1)),
-        );
+        host.update();
+        host.controller.dispose();
+        async.elapse(const Duration(minutes: 27));
+        host.update();
         async.elapse(Duration.zero);
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
+
+        expect(server.reads, 0);
+        expect(server.sends, isEmpty);
       });
     });
 
     test('null endAt or empty programId/userSession skips scheduling', () {
       fakeAsync((FakeAsync async) {
-        final _RecordingRepository repo = _RecordingRepository();
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: (_) {},
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
-            );
-        addTearDown(controller.dispose);
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server);
 
         // No endAt yet (FollowProgram still loading).
-        controller.update(
+        host.controller.update(
           enabled: true,
           programId: 'lv1',
           userSession: 'sess',
           endAt: null,
         );
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
         // No session yet.
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: '',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        host.update(userSession: '');
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
         // No programId.
-        controller.update(
-          enabled: true,
-          programId: '',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        expect(controller.hasScheduledTimerForTesting, isFalse);
+        host.update(programId: '');
+        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
         async.elapse(const Duration(hours: 1));
-        async.flushMicrotasks();
-        expect(repo.calls, isEmpty);
+        expect(server.sends, isEmpty);
       });
     });
 
-    test('repository throwing is treated as a failed attempt', () {
-      // Defensive: anything escaping the repository (Error subtypes,
-      // host-side state mutation throwing in tests) must not crash the
-      // retry chain — it should retry like any other failure.
-      fakeAsync((FakeAsync async) {
-        int callCount = 0;
-        final _RecordingRepository repo = _RecordingRepository(
-          responder: (_, _, _) async {
-            callCount += 1;
-            throw StateError('boom #$callCount');
-          },
-        );
-        final List<AppMessage> emitted = <AppMessage>[];
-        final DateTime now = DateTime.utc(2026, 1, 1, 12);
-        final AutoExtendBroadcastController controller =
-            AutoExtendBroadcastController(
-              repository: repo,
-              emitMessage: emitted.add,
-              onEndTimeUpdated: (_) {},
-              successMessageBuilder: (int m) => '自動延長が成功しました（+$m 分）',
-              failureMessage: '自動延長に失敗しました',
-              clock: () => async.getClock(now).now(),
+    group('checks the program before sending (Issue #888)', () {
+      test('does not send when the server says it was extended already', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          server.endAt = _start.add(const Duration(minutes: 60));
+          async.elapse(const Duration(minutes: 55));
+
+          expect(server.reads, 1);
+          expect(server.sends, isEmpty);
+          expect(host.messages, isEmpty);
+
+          // The next one is due before the end the server reported.
+          async.elapse(const Duration(minutes: 1));
+          expect(server.sends, hasLength(1));
+        });
+      });
+
+      test('does not send for a program that is not on air', () {
+        for (final ProgramStatus? status in <ProgramStatus?>[
+          ProgramStatus.ended,
+          ProgramStatus.reserved,
+          null,
+        ]) {
+          fakeAsync((FakeAsync async) {
+            final _Server server = _Server(async)..status = status;
+            final _Host host = _Host(async, server);
+
+            host.update();
+            async.elapse(const Duration(hours: 1));
+
+            expect(server.reads, greaterThan(0), reason: '$status');
+            expect(server.sends, isEmpty, reason: '$status');
+            // An ended program needs no notice; the others were not extended.
+            expect(
+              host.contents,
+              status == ProgramStatus.ended ? isEmpty : <String>['失敗'],
+              reason: '$status',
             );
-        addTearDown(controller.dispose);
+          });
+        }
+      });
 
-        controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: now.add(const Duration(minutes: 30)),
-        );
-        async.elapse(const Duration(minutes: 30));
-        async.flushMicrotasks();
+      test('keeps reading when it fails, and tells 1 min before the end', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)..isReadable = false;
+          final _Host host = _Host(async, server);
 
-        // All 6 attempts ran; failure message emitted.
-        expect(repo.calls, hasLength(6));
-        expect(emitted, hasLength(1));
-        expect(
-          emitted.single.id.startsWith(kSystemAutoExtendFailureMessageIdPrefix),
-          isTrue,
-        );
+          host.update();
+          async.elapse(const Duration(minutes: 28, seconds: 49));
+          expect(server.reads, 7);
+          expect(host.messages, isEmpty);
+
+          async.elapse(const Duration(seconds: 31));
+          expect(server.reads, 9);
+          expect(host.contents, <String>['失敗']);
+          expect(
+            host.messages.single.id.startsWith(
+              kSystemAutoExtendFailureMessageIdPrefix,
+            ),
+            isTrue,
+          );
+
+          async.elapse(const Duration(hours: 1));
+          expect(server.sends, isEmpty);
+          expect(host.messages, hasLength(1));
+        });
+      });
+
+      test('sends once the program can be read again', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)..isReadable = false;
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 26));
+          server.isReadable = true;
+          async.elapse(const Duration(minutes: 1));
+
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('does not rely on missing or odd times', () {
+        final Map<String, void Function(_Server server)> cases =
+            <String, void Function(_Server server)>{
+              'no end time': (_Server s) => s.reportsEndAt = false,
+              'no server time': (_Server s) => s.reportsServerTime = false,
+              'end before begin': (_Server s) =>
+                  s.beginAt = _start.add(const Duration(hours: 2)),
+              'more than a day left': (_Server s) =>
+                  s.endAt = _start.add(const Duration(days: 3)),
+            };
+        cases.forEach((String name, void Function(_Server server) breakIt) {
+          fakeAsync((FakeAsync async) {
+            final _Server server = _Server(async);
+            final _Host host = _Host(async, server);
+
+            host.update();
+            breakIt(server);
+            async.elapse(const Duration(hours: 1));
+
+            expect(server.sends, isEmpty, reason: name);
+            expect(host.contents, <String>['失敗'], reason: name);
+          });
+        });
+      });
+
+      test('a device clock that is 10 min fast does not send early', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          final _Host host = _Host(
+            async,
+            server,
+            clockError: const Duration(minutes: 10),
+          );
+
+          host.update();
+          async.elapse(const Duration(minutes: 25, seconds: 19));
+          expect(server.reads, 1);
+          expect(server.sends, isEmpty);
+
+          async.elapse(const Duration(seconds: 1));
+          expect(server.sends, hasLength(1));
+        });
+      });
+    });
+
+    group('does not extend twice (Issue #888)', () {
+      test('lost response, but extended: sends once', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) {
+              s.extend();
+              return _unknown;
+            };
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 26));
+          expect(host.contents, <String>['成功 +30 分']);
+          expect(host.updatedEnds, <DateTime>[server.endAt]);
+
+          async.elapse(const Duration(minutes: 29));
+          expect(server.sends, hasLength(1));
+        });
+      });
+
+      test('extended, but the server shows it only on the second read', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) {
+              Timer(const Duration(seconds: 45), s.extend);
+              return _unknown;
+            };
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 55));
+
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('unknown and not extended: sends once more after two reads', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          server.respond = (_Server s) =>
+              s.sends.length == 1 ? _unknown : s.extendAndAccept();
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 26, seconds: 19));
+          expect(server.sends, hasLength(1));
+          expect(server.reads, 2);
+
+          async.elapse(const Duration(seconds: 1));
+          expect(server.reads, 3);
+          expect(server.sends, hasLength(2));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('unknown every time: sends twice at most, then says so', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) => _unknown;
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 29));
+
+          expect(server.sends, hasLength(2));
+          expect(host.contents, <String>['確認できません']);
+
+          // Neither toggling the Switch nor coming back sends it again.
+          host.update(enabled: false);
+          host.update();
+          host.controller.pause();
+          host.controller.resume();
+          async.elapse(const Duration(seconds: 30));
+          expect(server.sends, hasLength(2));
+          expect(host.contents, hasLength(1));
+        });
+      });
+
+      test('an exception from the repository counts as unknown', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) {
+              s.extend();
+              throw StateError('boom');
+            };
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 55));
+
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('accepted without an end time is never sent again', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) =>
+                const BroadcastControlResult(success: true);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 26));
+          expect(host.messages, isEmpty);
+
+          async.elapse(const Duration(minutes: 3));
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['確認できません']);
+        });
+      });
+
+      test('a refusal is reported without trying again', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) => _refused;
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 29));
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['失敗']);
+
+          // Nothing was applied, so the user may try again.
+          host.update(enabled: false);
+          host.update();
+          async.elapse(Duration.zero);
+          expect(server.sends, hasLength(2));
+        });
+      });
+
+      test('a refusal after an unknown result does not count as failed', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          server.respond = (_Server s) =>
+              s.sends.length == 1 ? _unknown : _refused;
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 29));
+
+          expect(server.sends, hasLength(2));
+          expect(host.contents, <String>['確認できません']);
+        });
+      });
+
+      test('a request that never left the device is sent again', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          server.respond = (_Server s) => s.sends.length <= 3
+              ? const BroadcastControlResult(
+                  success: false,
+                  outcome: BroadcastControlOutcome.notSent,
+                )
+              : s.extendAndAccept();
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 27));
+
+          expect(server.sends, hasLength(4));
+          expect(server.reads, 4);
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('an out-of-date end time after a success does not send', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 26));
+          expect(server.sends, hasLength(1));
+
+          // Both the host and the server go back to the time before it.
+          server.endAt = _start.add(_thirtyMinutes);
+          host.update();
+          host.controller.pause();
+          host.controller.resume();
+          async.elapse(const Duration(minutes: 3));
+
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('a manual extension the server does not show yet is respected', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 25));
+          host.update(endAt: _start.add(const Duration(minutes: 60)));
+          host.update(endAt: _start.add(_thirtyMinutes));
+          host.controller.pause();
+          host.controller.resume();
+          async.elapse(const Duration(minutes: 4));
+
+          expect(server.sends, isEmpty);
+        });
+      });
+
+      test('opening the screen again while the result is unknown', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..respond = (_Server s) {
+              Timer(const Duration(seconds: 45), s.extend);
+              return _unknown;
+            };
+          final _Host first = _Host(async, server);
+          first.update();
+          async.elapse(const Duration(minutes: 25, seconds: 21));
+          expect(server.sends, hasLength(1));
+
+          // Opened again and again: reads right after the sending must not
+          // add up to "not extended".
+          _Host current = first;
+          for (int i = 0; i < 5; i++) {
+            current.controller.dispose();
+            current = _Host(async, server, guard: first.controller.guard);
+            current.update();
+            async.elapse(const Duration(seconds: 1));
+          }
+          expect(server.sends, hasLength(1));
+
+          async.elapse(const Duration(minutes: 5));
+          expect(server.sends, hasLength(1));
+          expect(first.messages, isEmpty);
+          expect(current.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('a response that arrives after the screen was closed', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..latency = const Duration(seconds: 90);
+          final _Host first = _Host(async, server);
+          first.update();
+          async.elapse(const Duration(minutes: 25, seconds: 21));
+          first.controller.dispose();
+
+          final _Host second = _Host(
+            async,
+            server,
+            guard: first.controller.guard,
+          );
+          second.update();
+          async.elapse(const Duration(minutes: 3));
+
+          expect(server.sends, hasLength(1));
+          expect(first.messages, isEmpty);
+          expect(second.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('a result that arrives while paused is told on return', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..latency = const Duration(seconds: 5);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 25, seconds: 21));
+          host.controller.pause();
+          async.elapse(const Duration(minutes: 1));
+          expect(host.messages, isEmpty);
+
+          host.controller.resume();
+          async.elapse(Duration.zero);
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('switching the program drops the answer for the old one', () {
+        fakeAsync((FakeAsync async) {
+          final _Server server = _Server(async)
+            ..readLatency = const Duration(seconds: 5);
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 25, seconds: 21));
+          expect(server.reads, 1);
+          host.update(
+            programId: 'lv2',
+            endAt: _start.add(const Duration(hours: 3)),
+          );
+          async.elapse(const Duration(minutes: 1));
+
+          expect(server.sends, isEmpty);
+        });
       });
     });
   });
 }
 
-/// Records every `extendBroadcast` invocation and lets tests pre-seed a
-/// [responder] to control the result. Other inherited HTTP methods stay
-/// at their base-class implementations because we only exercise
-/// `extendBroadcast` from this controller.
-class _RecordingRepository extends BroadcastControlRepository {
-  _RecordingRepository({this.responder});
+const BroadcastControlResult _unknown = BroadcastControlResult(
+  success: false,
+  errorCode: BroadcastControlErrorCode.networkError,
+);
 
-  final Future<BroadcastControlResult> Function(
-    String programId,
-    String userSession,
-    int minutes,
-  )?
-  responder;
+const BroadcastControlResult _refused = BroadcastControlResult(
+  success: false,
+  errorCode: BroadcastControlErrorCode.forbidden,
+  outcome: BroadcastControlOutcome.rejected,
+);
 
-  final List<({String programId, String userSession, int minutes})> calls =
+/// A program on a fake server: answers both the reading of the program and
+/// the extension.
+class _Server extends BroadcastControlRepository {
+  _Server(this._async);
+
+  final FakeAsync _async;
+
+  DateTime endAt = _start.add(_thirtyMinutes);
+  DateTime beginAt = _start.subtract(_thirtyMinutes);
+  ProgramStatus? status = ProgramStatus.onAir;
+  bool isReadable = true;
+  bool reportsEndAt = true;
+  bool reportsServerTime = true;
+  Duration readLatency = Duration.zero;
+  Duration latency = Duration.zero;
+
+  BroadcastControlResult Function(_Server server) respond = (_Server s) =>
+      s.extendAndAccept();
+
+  int reads = 0;
+  final List<({String programId, String userSession, int minutes})> sends =
       <({String programId, String userSession, int minutes})>[];
+
+  void extend() => endAt = endAt.add(_thirtyMinutes);
+
+  BroadcastControlResult extendAndAccept() {
+    extend();
+    return BroadcastControlResult(
+      success: true,
+      endTime: endAt.millisecondsSinceEpoch ~/ 1000,
+    );
+  }
+
+  Future<ProgramInfo> read({
+    required String programId,
+    required String userSession,
+  }) async {
+    reads += 1;
+    if (readLatency > Duration.zero) {
+      await Future<void>.delayed(readLatency);
+    }
+    if (!isReadable) {
+      throw TimeoutException('unreadable');
+    }
+    return ProgramInfo(
+      viewUri: Uri.parse('https://example.invalid/view'),
+      programStatus: status,
+      beginAt: beginAt,
+      endAt: reportsEndAt ? endAt : null,
+      serverTime: reportsServerTime ? _start.add(_async.elapsed) : null,
+    );
+  }
 
   @override
   Future<BroadcastControlResult> extendBroadcast({
@@ -552,12 +705,61 @@ class _RecordingRepository extends BroadcastControlRepository {
     required String userSession,
     int minutes = 30,
   }) async {
-    calls.add((
+    sends.add((
       programId: programId,
       userSession: userSession,
       minutes: minutes,
     ));
-    return responder?.call(programId, userSession, minutes) ??
-        const BroadcastControlResult(success: true);
+    if (latency > Duration.zero) {
+      await Future<void>.delayed(latency);
+    }
+    return respond(this);
+  }
+}
+
+/// The comment screen's side: owns a controller and records what it reports.
+class _Host {
+  _Host(
+    FakeAsync async,
+    _Server server, {
+    BroadcastExtensionGuard? guard,
+    Duration clockError = Duration.zero,
+  }) {
+    controller = AutoExtendBroadcastController(
+      repository: server,
+      guard: guard ?? BroadcastExtensionGuard(readProgramInfo: server.read),
+      emitMessage: messages.add,
+      onEndTimeUpdated: updatedEnds.add,
+      successMessageBuilder: (int minutes) => '成功 +$minutes 分',
+      failureMessage: '失敗',
+      unconfirmedMessage: '確認できません',
+      clock: () => _start.add(async.elapsed).add(clockError),
+    );
+    addTearDown(controller.dispose);
+    _endAt = server.endAt;
+  }
+
+  late final AutoExtendBroadcastController controller;
+  late final DateTime _endAt;
+  final List<AppMessage> messages = <AppMessage>[];
+  final List<DateTime> updatedEnds = <DateTime>[];
+
+  List<String> get contents =>
+      messages.map((AppMessage message) => message.content).toList();
+
+  /// Without [endAt], passes the end time from before any extension, as a host
+  /// that refreshes late would.
+  void update({
+    bool enabled = true,
+    String programId = 'lv1',
+    String userSession = 'sess',
+    DateTime? endAt,
+  }) {
+    controller.update(
+      enabled: enabled,
+      programId: programId,
+      userSession: userSession,
+      endAt: endAt ?? _endAt,
+    );
   }
 }
