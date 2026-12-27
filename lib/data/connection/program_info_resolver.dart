@@ -631,8 +631,9 @@ class ProgramInfo {
   /// only as fresh as this response (Issue #888).
   final DateTime? endAt;
 
-  /// The server clock when it answered, or `null` when it did not say. Compare
-  /// [endAt] with this rather than with the device clock, which may be wrong.
+  /// The server clock when it answered, or `null` when it did not say. The
+  /// device clock may be wrong, so use this to work out the time left until
+  /// [endAt]. It does not advance: do so right after the response arrives.
   final DateTime? serverTime;
 
   /// Authoritative vpos base time (Issue #465), extracted from
