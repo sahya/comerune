@@ -61,6 +61,7 @@ class CommentPostWsConnector {
   /// [adoptClient] receives the new client before it connects, so the
   /// caller can keep it as its active client (and dispose it on
   /// disconnect) even while the connection is being opened.
+  /// If it throws, the client is never connected and nothing is sent.
   Future<CommentPostResult> post({
     required String lv,
     required String text,

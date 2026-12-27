@@ -1344,6 +1344,154 @@ void main() {
       );
     });
 
+    group('ping timeout (Issue #1036)', () {
+      String message(String type) => jsonEncode(<String, Object>{'type': type});
+
+      for (final SessionWsStartWatchingMode mode
+          in <SessionWsStartWatchingMode>[
+            SessionWsStartWatchingMode.full,
+            SessionWsStartWatchingMode.commentOnly,
+          ]) {
+        test('reports disconnected when pings stop in ${mode.name} mode', () {
+          fakeAsync((FakeAsync async) {
+            final FakeSessionWsChannel channel = FakeSessionWsChannel();
+            final SessionWsClient client = SessionWsClient(
+              lv: 'lv123456789',
+              channelFactory: (_, _) => channel,
+              startWatchingMode: mode,
+              endpointResolveTimeout: const Duration(days: 1),
+            );
+            final List<SessionWsEventType> events = <SessionWsEventType>[];
+            client.events.listen((SessionWsEvent e) => events.add(e.type));
+            unawaited(client.connect());
+            async.flushMicrotasks();
+
+            async.elapse(const Duration(seconds: 30));
+            channel.pushIncoming(message('ping'));
+            async.elapse(
+              SessionWsClient.defaultPingTimeout - const Duration(seconds: 1),
+            );
+            expect(client.isConnected, isTrue);
+
+            async.elapse(const Duration(seconds: 1));
+
+            expect(client.isConnected, isFalse);
+            expect(
+              events.where(
+                (SessionWsEventType e) => e == SessionWsEventType.disconnected,
+              ),
+              hasLength(1),
+            );
+            expect(channel.closeCount, 1);
+
+            unawaited(client.dispose());
+            async.flushMicrotasks();
+          });
+        });
+      }
+
+      test('reports disconnected when no ping ever arrives', () {
+        fakeAsync((FakeAsync async) {
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            channelFactory: (_, _) => FakeSessionWsChannel(),
+            startWatchingMode: SessionWsStartWatchingMode.commentOnly,
+          );
+          unawaited(client.connect());
+          async.flushMicrotasks();
+          expect(client.isConnected, isTrue);
+
+          async.elapse(SessionWsClient.defaultPingTimeout);
+
+          expect(client.isConnected, isFalse);
+          unawaited(client.dispose());
+          async.flushMicrotasks();
+        });
+      });
+
+      test('keeps a connection that pings every 30 seconds', () {
+        fakeAsync((FakeAsync async) {
+          final FakeSessionWsChannel channel = FakeSessionWsChannel();
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            channelFactory: (_, _) => channel,
+            endpointResolveTimeout: const Duration(days: 1),
+          );
+          final List<SessionWsEventType> events = <SessionWsEventType>[];
+          client.events.listen((SessionWsEvent e) => events.add(e.type));
+          unawaited(client.connect());
+          async.flushMicrotasks();
+
+          for (int i = 0; i < 20; i += 1) {
+            async.elapse(const Duration(seconds: 30));
+            channel.pushIncoming(message(i.isEven ? 'ping' : 'PING'));
+          }
+          async.flushMicrotasks();
+
+          expect(client.isConnected, isTrue);
+          expect(channel.closeCount, 0);
+          expect(events, isNot(contains(SessionWsEventType.disconnected)));
+
+          unawaited(client.dispose());
+          async.flushMicrotasks();
+        });
+      });
+
+      test('fails the waiting post and still reports disconnected when '
+          'closing the dead socket fails', () {
+        fakeAsync((FakeAsync async) {
+          final FakeSessionWsChannel channel = FakeSessionWsChannel(
+            failOnClose: true,
+          );
+          final SessionWsClient client = SessionWsClient(
+            lv: 'lv123456789',
+            channelFactory: (_, _) => channel,
+            endpointResolveTimeout: const Duration(days: 1),
+            postCommentTimeout: const Duration(days: 1),
+          );
+          final List<SessionWsEventType> events = <SessionWsEventType>[];
+          client.events.listen((SessionWsEvent e) => events.add(e.type));
+          unawaited(client.connect());
+          async.flushMicrotasks();
+          CommentPostResult? result;
+          client
+              .postComment(text: 'a', vpos: 0, isAnonymous: false)
+              .then((CommentPostResult r) => result = r);
+
+          async.elapse(SessionWsClient.defaultPingTimeout);
+
+          expect(result?.errorCode, CommentPostErrorCode.networkError);
+          expect(channel.closeCount, 1);
+          expect(events.last, SessionWsEventType.disconnected);
+
+          unawaited(client.dispose());
+          async.flushMicrotasks();
+        });
+      });
+
+      test('stops waiting for pings once disconnected', () async {
+        final SessionWsClient client = SessionWsClient(
+          lv: 'lv123456789',
+          channelFactory: (_, _) => FakeSessionWsChannel(),
+          pingTimeout: const Duration(milliseconds: 20),
+        );
+        final List<SessionWsEventType> events = <SessionWsEventType>[];
+        client.events.listen((SessionWsEvent e) => events.add(e.type));
+        await client.connect();
+
+        await client.disconnect();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+
+        expect(
+          events.where(
+            (SessionWsEventType e) => e == SessionWsEventType.disconnected,
+          ),
+          hasLength(1),
+        );
+        await client.dispose();
+      });
+    });
+
     test(
       'default channel factory gives up on a silent server (Issue #1029)',
       () async {
