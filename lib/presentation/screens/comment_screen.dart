@@ -15,6 +15,7 @@ import '../../app_logging.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
+import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
 import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
@@ -54,6 +55,7 @@ import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
 import 'tts_settings_screen.dart';
 import '../widgets/timeshift_fetch_panel.dart';
+import '../widgets/timeshift_notice_area.dart';
 import 'user_detail_sheet.dart';
 
 const String kLegacyUnsupportedFormatMessage = 'legacy: 未対応フォーマット';
@@ -613,6 +615,7 @@ class CommentScreen extends StatefulWidget {
     this.commentPostController,
     this.userSessionLoader,
     this.timeshiftFetchController,
+    this.timeshiftUnavailableReason,
     this.broadcastControlRepository,
     this.clock,
     this.recentBroadcastStats,
@@ -713,6 +716,10 @@ class CommentScreen extends StatefulWidget {
   /// panel, and tells this screen when a fetch finishes so it can count the
   /// open stats again (Issue #1071). When `null`, both are skipped.
   final TimeshiftFetchController? timeshiftFetchController;
+
+  /// Why this ended program's comments could not be fetched, shown above the
+  /// comment list while it is non-null.
+  final TimeshiftUnavailableReason? timeshiftUnavailableReason;
 
   /// Optional repository used to end the user's own broadcast from the
   /// AppBar overflow menu. When `null`, the "配信を終了" menu entry is
@@ -3721,7 +3728,8 @@ class _CommentScreenState extends State<CommentScreen>
                   child: LayoutBuilder(
                     builder: (BuildContext context, BoxConstraints area) => Column(
                       children: <Widget>[
-                        Expanded(
+                        TimeshiftNoticeArea(
+                          reason: widget.timeshiftUnavailableReason,
                           child: Stack(
                             children: <Widget>[
                               if (showSearchEmptyState)

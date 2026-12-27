@@ -800,6 +800,335 @@ void main() {
       },
     );
 
+    group('NDGR URL lookup after repeated failures (#1038)', () {
+      final Uri url = Uri.parse('https://example.com/api/view/v4/1');
+      final Uri newUrl = Uri.parse('https://example.com/api/view/v4/2');
+      const NdgrResumeCursor cursor = NdgrResumeCursor(at: '100', next: '100');
+
+      ConnectionSupervisor build(
+        FakeSessionWsClient session,
+        FakeNdgrClient ndgr, {
+        FakeLegacyCommentClient? legacy,
+        int threshold = 3,
+        List<int>? delaySeconds,
+      }) {
+        Future<void> delay(Duration duration) async {
+          delaySeconds?.add(duration.inSeconds);
+        }
+
+        final ConnectionSupervisor supervisor = ConnectionSupervisor(
+          sessionWsClient: session,
+          ndgrClient: ndgr,
+          legacyCommentClient: legacy ?? FakeLegacyCommentClient(),
+          ndgrSameUrlFailureThreshold: threshold,
+          delayExecutor: delay,
+          jitterProvider: (_) => Duration.zero,
+        );
+        addTearDown(supervisor.dispose);
+        return supervisor;
+      }
+
+      for (final (String name, Uri lookedUp, NdgrResumeCursor? resumeFrom)
+          in <(String, Uri, NdgrResumeCursor?)>[
+            ('a new URL without the old position', newUrl, null),
+            ('the same URL from the last position', url, cursor),
+          ]) {
+        test(
+          '3 failed connects look the URL up, and connect to $name',
+          () async {
+            final FakeSessionWsClient session = FakeSessionWsClient(
+              endpointsQueue: <SessionEndpoints>[
+                SessionEndpoints(ndgrViewApiUri: url),
+                SessionEndpoints(ndgrViewApiUri: lookedUp),
+              ],
+            );
+            final FakeNdgrClient ndgr = FakeNdgrClient(
+              connectResults: <bool>[true, false, false, false, true],
+            );
+            final List<int> delaySeconds = <int>[];
+            final ConnectionSupervisor supervisor = build(
+              session,
+              ndgr,
+              delaySeconds: delaySeconds,
+            );
+            await _startAndDrain(supervisor);
+
+            expect(
+              await supervisor.onNdgrStreamStalled(resumeCursor: cursor),
+              isTrue,
+            );
+
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            expect(session.connectCalls, 2);
+            expect(ndgr.connectedUris, <Uri>[url, url, url, url, lookedUp]);
+            expect(ndgr.connectedResumeCursors, <NdgrResumeCursor?>[
+              null,
+              cursor,
+              cursor,
+              cursor,
+              resumeFrom,
+            ]);
+            // The lookup is one more attempt, not a fresh start.
+            expect(supervisor.reconnectCount, 4);
+            expect(delaySeconds, <int>[1, 2, 4, 6]);
+          },
+        );
+      }
+
+      test('the threshold can be changed', () async {
+        final FakeSessionWsClient session = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[
+            SessionEndpoints(ndgrViewApiUri: url),
+            SessionEndpoints(ndgrViewApiUri: newUrl),
+          ],
+        );
+        final FakeNdgrClient ndgr = FakeNdgrClient(
+          connectResults: <bool>[true, false, true],
+        );
+        final ConnectionSupervisor supervisor = build(
+          session,
+          ndgr,
+          threshold: 1,
+        );
+        await _startAndDrain(supervisor);
+
+        expect(await supervisor.onNdgrStreamStalled(), isTrue);
+
+        expect(ndgr.connectedUris, <Uri>[url, url, newUrl]);
+      });
+
+      test('streams that drop before they are stable count as failures, and '
+          'lookups do not extend the 9 attempts', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+          final List<int> attemptsWithLookup = <int>[];
+          for (int attempt = 1; attempt <= 9; attempt += 1) {
+            final int before = h.session.connectCalls;
+            h.dropAndReconnect(h.ndgr.emitDisconnected);
+            if (h.session.connectCalls > before) {
+              attemptsWithLookup.add(attempt);
+            }
+          }
+          expect(attemptsWithLookup, <int>[4, 7]);
+          expect(h.delaySeconds, <int>[1, 2, 4, 6, 8, 10, 15, 20, 30]);
+
+          h.ndgr.emitDisconnected();
+          async.elapse(const Duration(minutes: 5));
+          expect(h.supervisor.status, ConnectionStatus.failed);
+          expect(h.delaySeconds, hasLength(9));
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a stable stream clears the failures', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+
+          for (int round = 0; round < 3; round += 1) {
+            for (int i = 0; i < 3; i += 1) {
+              h.dropAndReconnect(h.ndgr.emitDisconnected);
+            }
+            async.elapse(ConnectionSupervisor.quietStreamStableDuration);
+          }
+
+          expect(h.session.connectCalls, 1);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a lookup that never answers counts as failed after the attempt '
+          'limit, and its late result is dropped', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+          for (int i = 0; i < 3; i += 1) {
+            h.dropAndReconnect(h.ndgr.emitDisconnected);
+          }
+          final Completer<SessionEndpoints> hanging =
+              Completer<SessionEndpoints>();
+          h.session.resolveOverride = (int call) => call == 2
+              ? hanging.future
+              : Future<SessionEndpoints>.value(
+                  SessionEndpoints(ndgrViewApiUri: newUrl),
+                );
+
+          h.ndgr.emitDisconnected();
+          async.elapse(
+            const Duration(seconds: 6 - 1) +
+                ConnectionAttemptTimeBudget.overall,
+          );
+          expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
+          final int disconnects = h.session.disconnectCalls;
+          async.elapse(const Duration(seconds: 1));
+          expect(h.session.disconnectCalls, disconnects + 1);
+          expect(h.supervisor.status, ConnectionStatus.reconnecting);
+          expect(h.supervisor.lastError, ConnectionErrorCode.ndgrStreamFailed);
+          hanging.complete(SessionEndpoints(ndgrViewApiUri: url));
+          async.elapse(const Duration(seconds: 8));
+
+          expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(h.supervisor.reconnectCount, 5);
+          expect(h.ndgr.connectedUris, isNot(contains(url)));
+          expect(h.ndgr.connectedUris.last, newUrl);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a lookup that never answers leaves the next program alone', () {
+        fakeAsync((FakeAsync async) {
+          final _StabilityHarness h = _StabilityHarness(async, _ndgrEndpoints);
+          for (int i = 0; i < 3; i += 1) {
+            h.dropAndReconnect(h.ndgr.emitDisconnected);
+          }
+          h.session.resolveOverride = (int call) => call == 2
+              ? Completer<SessionEndpoints>().future
+              : Future<SessionEndpoints>.value(_ndgrEndpoints);
+          h.ndgr.emitDisconnected();
+          async.elapse(const Duration(seconds: 10));
+          expect(h.supervisor.status, ConnectionStatus.connectingSessionWs);
+
+          h.supervisor.stopByUser();
+          h.supervisor.startConnection();
+          async.flushMicrotasks();
+          final int disconnects = h.session.disconnectCalls;
+          async.elapse(const Duration(minutes: 2));
+
+          expect(h.supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(h.session.disconnectCalls, disconnects);
+          expect(h.supervisor.lastError, isNull);
+          h.disposeAndExpectNoTimers();
+        });
+      });
+
+      test('a failed lookup is repeated on the next attempt', () async {
+        final FakeSessionWsClient session = FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[
+            SessionEndpoints(ndgrViewApiUri: url),
+            SessionEndpoints(ndgrViewApiUri: newUrl),
+          ],
+        );
+        final FakeNdgrClient ndgr = FakeNdgrClient(
+          connectResults: <bool>[true, false, false, false, true],
+        );
+        final ConnectionSupervisor supervisor = build(session, ndgr);
+        await _startAndDrain(supervisor);
+        session.queueConnectException(
+          const SessionWsConnectException(
+            SessionWsConnectFailureKind.connectFailed,
+          ),
+        );
+
+        expect(await supervisor.onNdgrStreamStalled(), isTrue);
+
+        expect(session.connectCalls, 3);
+        expect(ndgr.connectedUris, <Uri>[url, url, url, url, newUrl]);
+        expect(supervisor.reconnectCount, 5);
+      });
+
+      test(
+        'a lookup that switches to a legacy URL that fails is repeated',
+        () async {
+          final FakeSessionWsClient session = FakeSessionWsClient(
+            endpointsQueue: <SessionEndpoints>[
+              SessionEndpoints(ndgrViewApiUri: url),
+              _legacyEndpoints,
+              SessionEndpoints(ndgrViewApiUri: newUrl),
+            ],
+          );
+          final FakeNdgrClient ndgr = FakeNdgrClient(
+            connectResults: <bool>[true, false, false, false, true],
+          );
+          final ConnectionSupervisor supervisor = build(
+            session,
+            ndgr,
+            legacy: FakeLegacyCommentClient(connectResults: <bool>[false]),
+          );
+          await _startAndDrain(supervisor);
+
+          expect(await supervisor.onNdgrStreamStalled(), isTrue);
+
+          expect(supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(ndgr.connectedUris.last, newUrl);
+        },
+      );
+
+      test(
+        'a lookup that finds the broadcast over ends the connection',
+        () async {
+          final FakeSessionWsClient session = FakeSessionWsClient(
+            endpointsQueue: <SessionEndpoints>[
+              SessionEndpoints(ndgrViewApiUri: url),
+            ],
+          );
+          final FakeNdgrClient ndgr = FakeNdgrClient(
+            connectResults: <bool>[true, false, false, false],
+          );
+          final ConnectionSupervisor supervisor = build(session, ndgr);
+          await _startAndDrain(supervisor);
+          session.queueConnectException(
+            const SessionWsConnectException(
+              SessionWsConnectFailureKind.broadcastEnded,
+            ),
+          );
+
+          expect(await supervisor.onNdgrStreamStalled(), isFalse);
+
+          expect(supervisor.status, ConnectionStatus.ended);
+          expect(supervisor.hasStreamedSinceConnectionStart, isTrue);
+          expect(session.connectCalls, 2);
+          expect(ndgr.connectCalls, 4);
+        },
+      );
+
+      for (final bool startsNextProgram in <bool>[false, true]) {
+        test('a lookup that finishes after the user stopped'
+            '${startsNextProgram ? ' and opened another program' : ''} '
+            'connects to nothing', () async {
+          final Uri nextProgramUrl = Uri.parse(
+            'https://example.com/api/view/v4/next-program',
+          );
+          final Completer<SessionEndpoints> lookup =
+              Completer<SessionEndpoints>();
+          final FakeSessionWsClient session =
+              FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+                ..resolveOverride = (int call) => switch (call) {
+                  1 => Future<SessionEndpoints>.value(
+                    SessionEndpoints(ndgrViewApiUri: url),
+                  ),
+                  2 => lookup.future,
+                  _ => Future<SessionEndpoints>.value(
+                    SessionEndpoints(ndgrViewApiUri: nextProgramUrl),
+                  ),
+                };
+          final FakeNdgrClient ndgr = FakeNdgrClient(
+            connectResults: <bool>[true, false, false, false],
+          );
+          final ConnectionSupervisor supervisor = build(session, ndgr);
+          await _startAndDrain(supervisor);
+          final Future<bool> reconnect = supervisor.onNdgrStreamStalled();
+          await _drainEventLoop();
+          expect(session.connectCalls, 2);
+
+          expect(supervisor.stopByUser(), isTrue);
+          if (startsNextProgram) {
+            await _startAndDrain(supervisor);
+          }
+          lookup.complete(SessionEndpoints(ndgrViewApiUri: newUrl));
+
+          expect(await reconnect, isFalse);
+          await _drainEventLoop();
+          expect(ndgr.connectedUris, isNot(contains(newUrl)));
+          expect(
+            supervisor.status,
+            startsNextProgram
+                ? ConnectionStatus.streamingNdgr
+                : ConnectionStatus.stopped,
+          );
+          expect(supervisor.reconnectCount, startsNextProgram ? 0 : 4);
+        });
+      }
+    });
+
     test('counts connect failures of the real legacy client, falls back to '
         'session and finally fails (Issue #1032)', () async {
       final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
