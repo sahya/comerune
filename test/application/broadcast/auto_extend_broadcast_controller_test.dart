@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/broadcast/auto_extend_broadcast_controller.dart';
+import 'package:comerune/application/broadcast/auto_extend_status.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/domain/models/app_message.dart';
@@ -719,6 +720,193 @@ void main() {
         });
       });
     });
+
+    group('tells what it is doing (Issue #888)', () {
+      test('from waiting to extended', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..readLatency = const Duration(seconds: 2)
+            ..latency = const Duration(seconds: 2);
+          final _Host host = _Host(async, server);
+          int changes = 0;
+          host.controller.statusChanges.addListener(() => changes += 1);
+          expect(host.phase, AutoExtendPhase.off);
+
+          host.update();
+          expect(changes, 0, reason: 'the host may be building');
+          async.flushMicrotasks();
+          expect(changes, 1);
+          expect(host.phase, AutoExtendPhase.scheduled);
+          expect(
+            host.controller.status.extendAt,
+            server.endAt.subtract(const Duration(minutes: 4, seconds: 40)),
+          );
+
+          async.elapse(const Duration(minutes: 25, seconds: 21));
+          expect(host.phase, AutoExtendPhase.checking);
+          async.elapse(const Duration(seconds: 2));
+          expect(host.phase, AutoExtendPhase.confirming);
+          changes = 0;
+          async.elapse(const Duration(seconds: 2));
+          expect(host.phase, AutoExtendPhase.scheduled);
+          expect(changes, isPositive);
+
+          host.update(enabled: false);
+          expect(host.phase, AutoExtendPhase.off);
+        });
+      });
+
+      test('why it cannot plan', () {
+        fakeAsync((FakeAsync async) {
+          final _Host host = _Host(async, FakeBroadcastServer(async));
+
+          host.update(userSession: '');
+          expect(host.phase, AutoExtendPhase.loginRequired);
+
+          host.controller.update(
+            enabled: true,
+            programId: 'lv2',
+            userSession: 'sess',
+            endAt: null,
+          );
+          expect(host.phase, AutoExtendPhase.endTimeUnknown);
+        });
+      });
+
+      test('how it ended without an extension', () {
+        final Map<AutoExtendPhase, void Function(FakeBroadcastServer)> cases =
+            <AutoExtendPhase, void Function(FakeBroadcastServer)>{
+              AutoExtendPhase.failed: (FakeBroadcastServer s) =>
+                  s.respond = (_) => _refused,
+              AutoExtendPhase.unconfirmed: (FakeBroadcastServer s) =>
+                  s.respond = (_) => _unknown,
+              AutoExtendPhase.ended: (FakeBroadcastServer s) =>
+                  s.status = ProgramStatus.ended,
+            };
+        cases.forEach((
+          AutoExtendPhase phase,
+          void Function(FakeBroadcastServer) prepare,
+        ) {
+          fakeAsync((FakeAsync async) {
+            final FakeBroadcastServer server = FakeBroadcastServer(async);
+            prepare(server);
+            final _Host host = _Host(async, server);
+            host.update();
+            async.elapse(const Duration(minutes: 28));
+            expect(host.phase, phase);
+
+            // Extended by hand: back to waiting.
+            host.update(endAt: server.endAt.add(const Duration(minutes: 30)));
+            expect(host.phase, AutoExtendPhase.scheduled);
+          });
+        });
+      });
+
+      test('gives up on a program that cannot be read', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..isReadable = false;
+          final _Host host = _Host(async, server);
+          host.update();
+
+          async.elapse(const Duration(minutes: 28));
+          expect(host.phase, AutoExtendPhase.checking);
+          async.elapse(const Duration(minutes: 1, seconds: 30));
+          expect(host.phase, AutoExtendPhase.failed);
+          expect(host.controller.status.endAt, server.endAt);
+
+          // Extended by hand, but the response does not tell the new end time.
+          // Calling it a failure would make the user extend it again.
+          final BroadcastExtensionGuard guard = host.controller.guard;
+          final BroadcastExtensionRecord record = guard.startSending(
+            'lv1',
+            null,
+            isManual: true,
+          );
+          guard
+            ..finishSending(record, const BroadcastControlResult(success: true))
+            ..markReported(record);
+          expect(host.phase, AutoExtendPhase.confirming);
+        });
+      });
+    });
+
+    group('tells once per program that it is ON (Issue #888)', () {
+      test('with the time, and not again from another screen', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async);
+          final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+            readProgramInfo: server.read,
+          );
+          for (int i = 0; i < 2; i++) {
+            final _Host host = _Host(
+              async,
+              server,
+              guard: guard,
+              tellsStart: true,
+            );
+            host.update();
+            expect(host.messages, isEmpty, reason: 'the host may be building');
+            async.elapse(const Duration(minutes: 1));
+            expect(host.contents, <String>[if (i == 0) 'ON 1520']);
+            host.controller.dispose();
+          }
+        });
+      });
+
+      test('without an end time, only after waiting for it', () {
+        fakeAsync((FakeAsync async) {
+          for (final bool arrives in <bool>[true, false]) {
+            final FakeBroadcastServer server = FakeBroadcastServer(async);
+            final _Host host = _Host(async, server, tellsStart: true);
+            void update(DateTime? endAt) => host.controller.update(
+              enabled: true,
+              programId: 'lv1',
+              userSession: 'sess',
+              endAt: endAt,
+            );
+
+            update(null);
+            async.elapse(const Duration(seconds: 29));
+            expect(host.messages, isEmpty);
+            if (arrives) {
+              update(server.endAt);
+            }
+            async.elapse(const Duration(seconds: 1));
+            expect(host.contents, <String>[arrives ? 'ON 1520' : 'ON null']);
+            host.controller.dispose();
+          }
+        });
+      });
+
+      test('not when OFF, already told, or about to extend', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async);
+          final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+            readProgramInfo: server.read,
+          );
+          final _Host host = _Host(
+            async,
+            server,
+            guard: guard,
+            tellsStart: true,
+          );
+          host.update(enabled: false);
+          async.elapse(const Duration(minutes: 1));
+          guard.markStartMessageDone('lv1');
+          host.update();
+          async.elapse(const Duration(minutes: 1));
+          expect(host.messages, isEmpty);
+          host.controller.dispose();
+
+          final _Host late = _Host(async, server, tellsStart: true);
+          async.elapse(const Duration(minutes: 23, seconds: 30));
+          late.update();
+          async.elapse(const Duration(seconds: 1));
+          expect(late.contents, <String>['成功 +30 分']);
+        });
+      });
+    });
   });
 }
 
@@ -740,6 +928,7 @@ class _Host {
     FakeBroadcastServer server, {
     BroadcastExtensionGuard? guard,
     Duration clockError = Duration.zero,
+    bool tellsStart = false,
   }) {
     controller = AutoExtendBroadcastController(
       repository: server,
@@ -751,9 +940,13 @@ class _Host {
         messages.add(message);
       },
       onEndTimeUpdated: updatedEnds.add,
-      successMessageBuilder: (int minutes) => '成功 +$minutes 分',
-      failureMessage: '失敗',
+      successMessageBuilder: (int minutes, _) => '成功 +$minutes 分',
+      failureMessageBuilder: (_) => '失敗',
       unconfirmedMessage: '確認できません',
+      startMessageBuilder: tellsStart
+          ? (DateTime? extendAt) =>
+                'ON ${extendAt?.difference(fakeBroadcastStart).inSeconds}'
+          : null,
       clock: () => fakeBroadcastStart.add(async.elapsed).add(clockError),
     );
     addTearDown(controller.dispose);
@@ -765,6 +958,8 @@ class _Host {
   bool throwsOnMessage = false;
   final List<AppMessage> messages = <AppMessage>[];
   final List<DateTime> updatedEnds = <DateTime>[];
+
+  AutoExtendPhase get phase => controller.status.phase;
 
   List<String> get contents =>
       messages.map((AppMessage message) => message.content).toList();

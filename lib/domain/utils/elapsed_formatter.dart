@@ -52,6 +52,10 @@ String formatWallClockHms(DateTime value) {
   return '$hh:$mm:$ss';
 }
 
+/// Formats a [DateTime] as a wall-clock `HH:MM` string in local time.
+String formatWallClockHm(DateTime value) =>
+    formatWallClockHms(value).substring(0, 5);
+
 /// Formats [value] as elapsed time from [beginAt] when available,
 /// otherwise falls back to a wall-clock `HH:MM:SS` string.
 String formatCommentTime(DateTime value, {DateTime? beginAt}) {

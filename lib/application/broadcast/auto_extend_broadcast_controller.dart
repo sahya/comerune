@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../../app_logging.dart';
 import '../../data/broadcast/broadcast_control_repository.dart';
 import '../../data/connection/program_info_resolver.dart';
 import '../../domain/models/app_message.dart';
 import '../../domain/models/follow_program.dart';
+import 'auto_extend_status.dart';
 import 'broadcast_extension_guard.dart';
 
 /// Issue #876: a clock abstraction so the controller can be tested with
@@ -76,8 +79,9 @@ class AutoExtendBroadcastController {
     required this.emitMessage,
     required this.onEndTimeUpdated,
     required this.successMessageBuilder,
-    required this.failureMessage,
+    required this.failureMessageBuilder,
     required this.unconfirmedMessage,
+    this.startMessageBuilder,
     AutoExtendBroadcastConfig config = const AutoExtendBroadcastConfig(),
     AutoExtendClock? clock,
   }) : _config = config,
@@ -96,17 +100,22 @@ class AutoExtendBroadcastController {
   final void Function(DateTime newEndAt) onEndTimeUpdated;
 
   /// 成功時にコメ欄へ流すシステムメッセージの文字列ビルダー。引数は
-  /// 終了時刻が実際に延びた分数。
+  /// 終了時刻が実際に延びた分数と、新しい終了時刻。
   /// 文字列の所有・i18n 責務は host (presentation 層) に残し、本
   /// application 層は文字列リテラルを持たない設計。
-  final String Function(int minutes) successMessageBuilder;
+  final String Function(int minutes, DateTime newEndAt) successMessageBuilder;
 
-  /// 失敗時にコメ欄へ流すシステムメッセージ。i18n 済の表示文字列を
-  /// host から渡す（理由は [successMessageBuilder] と同じ）。
-  final String failureMessage;
+  /// 失敗時にコメ欄へ流すシステムメッセージの文字列ビルダー。引数は、延びな
+  /// かった終了時刻。
+  final String Function(DateTime endAt) failureMessageBuilder;
 
   /// 延長を送ったが、延びたかどうかを確かめられなかったときのメッセージ。
   final String unconfirmedMessage;
+
+  /// ON のまま番組を開いたときに、番組ごとに 1 回だけコメ欄へ流すメッセージ。
+  /// 引数は延長する時刻で、終了時刻が分からないときは null。渡さなければ流さ
+  /// ない。
+  final String Function(DateTime? extendAt)? startMessageBuilder;
 
   static const String _logName = 'AutoExtendBroadcastController';
 
@@ -115,6 +124,18 @@ class AutoExtendBroadcastController {
 
   /// Waits for the next check: near the end time, or one recheck interval.
   Timer? _timer;
+
+  /// Waits for telling that the Switch is ON; see [startMessageBuilder].
+  Timer? _startMessageTimer;
+
+  /// Why nothing more happens for the current end time, unless the record in
+  /// [guard] says so.
+  bool _hasGivenUp = false;
+  bool _hasProgramEnded = false;
+
+  final _StatusChanges _statusChanges = _StatusChanges();
+  bool _isStatusChangePending = false;
+
   bool _disposed = false;
   bool _paused = false;
 
@@ -138,6 +159,49 @@ class AutoExtendBroadcastController {
 
   /// Server clock minus device clock, as of the last read.
   Duration _clockOffset = Duration.zero;
+
+  /// Notifies when [status] may have changed. Never during a build of the host,
+  /// which calls [update] from there.
+  Listenable get statusChanges => _statusChanges;
+
+  /// What to tell the user now.
+  AutoExtendStatus get status {
+    if (!_enabled) {
+      return const AutoExtendStatus(AutoExtendPhase.off);
+    }
+    if (_programId.isEmpty || _userSession.isEmpty) {
+      return const AutoExtendStatus(AutoExtendPhase.loginRequired);
+    }
+    final DateTime? endAt = guard.latestEndAt(_programId);
+    if (endAt == null) {
+      return const AutoExtendStatus(AutoExtendPhase.endTimeUnknown);
+    }
+    final DateTime extendAt = endAt.subtract(_config.checkBeforeEnd);
+    final bool isDue = !_now().isBefore(extendAt);
+    final BroadcastExtensionRecord? record = guard.recordOf(_programId);
+    if (record != null && !guard.isSettled(_programId, record)) {
+      if (record.state == BroadcastExtensionState.refused) {
+        return AutoExtendStatus(AutoExtendPhase.failed, endAt: endAt);
+      }
+      if (record.state == BroadcastExtensionState.unconfirmed) {
+        return const AutoExtendStatus(AutoExtendPhase.unconfirmed);
+      }
+      // An accepted one that the user knows of matters only as long as the new
+      // end time does not show.
+      if (!record.isReported || isDue) {
+        return const AutoExtendStatus(AutoExtendPhase.confirming);
+      }
+    }
+    if (_hasProgramEnded) {
+      return const AutoExtendStatus(AutoExtendPhase.ended);
+    }
+    if (_hasGivenUp) {
+      return AutoExtendStatus(AutoExtendPhase.failed, endAt: endAt);
+    }
+    return isDue
+        ? const AutoExtendStatus(AutoExtendPhase.checking)
+        : AutoExtendStatus(AutoExtendPhase.scheduled, extendAt: extendAt);
+  }
 
   /// Test-only accessor for white-box assertions. Returns whether the
   /// controller currently has a scheduled Timer waiting to fire.
@@ -188,6 +252,7 @@ class AutoExtendBroadcastController {
     } else if (guard.latestEndAt(programId) != _scheduledEndAt) {
       _reschedule();
     }
+    _notifyStatus();
   }
 
   /// Cancels the Timer without forgetting the desired state. Call when the app
@@ -217,6 +282,7 @@ class AutoExtendBroadcastController {
     }
     _disposed = true;
     _cancelCheck();
+    _statusChanges.dispose();
   }
 
   // ---- Internal ----
@@ -224,6 +290,8 @@ class AutoExtendBroadcastController {
   void _cancelTimer() {
     _timer?.cancel();
     _timer = null;
+    _startMessageTimer?.cancel();
+    _startMessageTimer = null;
   }
 
   /// Also stops a check that is waiting for the server from acting on the
@@ -248,6 +316,9 @@ class AutoExtendBroadcastController {
     _unchangedReads = -1;
     final DateTime? endAt = guard.latestEndAt(_programId);
     _scheduledEndAt = endAt;
+    _hasGivenUp = false;
+    _hasProgramEnded = false;
+    _armStartMessage(endAt);
     if (!_isActive || endAt == null) {
       return;
     }
@@ -264,6 +335,7 @@ class AutoExtendBroadcastController {
   Future<void> _check() async {
     _timer = null;
     _isChecking = true;
+    _notifyStatus();
     final int generation = _generation;
     final DateTime? endAtBefore = guard.latestEndAt(_programId);
     _NextStep next;
@@ -292,6 +364,7 @@ class AutoExtendBroadcastController {
           _reschedule();
         }
     }
+    _notifyStatus();
   }
 
   /// Reads the program once and extends it if that is due. Whether to send is
@@ -306,6 +379,7 @@ class AutoExtendBroadcastController {
       return _NextStep.stop;
     }
     if (info?.programStatus == ProgramStatus.ended) {
+      _hasProgramEnded = true;
       return _NextStep.stop;
     }
     final Duration? remaining = _noteReading(info);
@@ -383,7 +457,8 @@ class AutoExtendBroadcastController {
       }
       return _NextStep.stop;
     }
-    _emitFailure(failureMessage);
+    _hasGivenUp = true;
+    _emitFailure(failureMessageBuilder(endAt));
     return _NextStep.stop;
   }
 
@@ -393,6 +468,7 @@ class AutoExtendBroadcastController {
       programId,
       guard.latestEndAt(programId)!,
     );
+    _notifyStatus();
     BroadcastControlResult result;
     try {
       result = await repository.extendBroadcast(
@@ -411,6 +487,7 @@ class AutoExtendBroadcastController {
     // Noted even when this check was cancelled, so that the next one, maybe
     // from another screen, knows about it.
     guard.finishSending(record, result);
+    _notifyStatus();
     if (generation != _generation) {
       // The Switch was turned OFF or the app was hidden meanwhile. What the
       // extension did still has to be told; a check that started since then
@@ -470,7 +547,9 @@ class AutoExtendBroadcastController {
     final BroadcastExtensionRecord record = guard.recordOf(_programId)!;
     guard.markReported(record);
     if (record.state == BroadcastExtensionState.refused) {
-      _emitFailure(failureMessage);
+      _emitFailure(
+        failureMessageBuilder(guard.latestEndAt(_programId) ?? record.endAt!),
+      );
       return _NextStep.stop;
     }
     if (!guard.hasMoved(_programId, record)) {
@@ -479,11 +558,11 @@ class AutoExtendBroadcastController {
     }
     final DateTime endAt = guard.latestEndAt(_programId)!;
     onEndTimeUpdated(endAt);
-    _emitSuccess(extendedMinutes(record.endAt!, endAt));
+    _emitSuccess(extendedMinutes(record.endAt!, endAt), endAt);
     return _NextStep.reschedule;
   }
 
-  void _emitSuccess(int minutes) {
+  void _emitSuccess(int minutes, DateTime newEndAt) {
     final DateTime now = _clock();
     emitMessage(
       AppMessage(
@@ -492,7 +571,7 @@ class AutoExtendBroadcastController {
           sequence: _nextSequence(),
         ),
         timestamp: now,
-        content: successMessageBuilder(minutes),
+        content: successMessageBuilder(minutes, newEndAt),
         type: AppMessageType.notification,
       ),
     );
@@ -513,8 +592,64 @@ class AutoExtendBroadcastController {
     );
   }
 
+  /// Prepares to tell that the Switch is ON. It stays ON for the next
+  /// broadcast, so the user may have forgotten about it.
+  void _armStartMessage(DateTime? endAt) {
+    if (startMessageBuilder == null ||
+        !_isActive ||
+        guard.isStartMessageDone(_programId)) {
+      return;
+    }
+    // The end time often arrives a little later. A Timer even when it is known,
+    // because the host may be building.
+    _startMessageTimer = Timer(
+      endAt == null ? _config.recheckInterval : Duration.zero,
+      _emitStartMessage,
+    );
+  }
+
+  void _emitStartMessage() {
+    _startMessageTimer = null;
+    guard.markStartMessageDone(_programId);
+    final AutoExtendStatus status = this.status;
+    if (status.phase != AutoExtendPhase.scheduled &&
+        status.phase != AutoExtendPhase.endTimeUnknown) {
+      // About to extend. The result will be told in a moment.
+      return;
+    }
+    final DateTime now = _clock();
+    emitMessage(
+      AppMessage(
+        id: buildAutoExtendStartNotificationId(
+          epochMilliseconds: now.millisecondsSinceEpoch,
+          sequence: _nextSequence(),
+        ),
+        timestamp: now,
+        content: startMessageBuilder!(status.extendAt),
+        type: AppMessageType.notification,
+      ),
+    );
+  }
+
+  void _notifyStatus() {
+    if (_isStatusChangePending) {
+      return;
+    }
+    _isStatusChangePending = true;
+    scheduleMicrotask(() {
+      _isStatusChangePending = false;
+      if (!_disposed) {
+        _statusChanges.notify();
+      }
+    });
+  }
+
   int _sequence = 0;
   int _nextSequence() => _sequence++;
+}
+
+class _StatusChanges extends ChangeNotifier {
+  void notify() => notifyListeners();
 }
 
 /// What the controller does after one check.

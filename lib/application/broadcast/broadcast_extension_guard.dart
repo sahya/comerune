@@ -217,6 +217,15 @@ class BroadcastExtensionGuard {
     record._isDoubtTold = true;
   }
 
+  final Set<String> _startMessageDone = <String>{};
+
+  /// Whether the user knows that the automatic extension is ON for this program.
+  bool isStartMessageDone(String programId) =>
+      _startMessageDone.contains(programId);
+
+  void markStartMessageDone(String programId) =>
+      _startMessageDone.add(programId);
+
   /// Allows another try after a refusal. Nothing was applied, and the user may
   /// have removed the cause, for example by logging in again.
   void forgetRefusal(String programId) {

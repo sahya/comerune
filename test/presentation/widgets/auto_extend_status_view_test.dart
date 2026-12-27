@@ -1,0 +1,162 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:comerune/application/broadcast/auto_extend_status.dart';
+import 'package:comerune/domain/models/app_settings.dart';
+import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/auto_extend_status_view.dart';
+
+void main() {
+  final DateTime endAt = DateTime(2026, 1, 1, 22);
+
+  AutoExtendStatus statusOf(AutoExtendPhase phase) => AutoExtendStatus(
+    phase,
+    extendAt: phase == AutoExtendPhase.scheduled
+        ? endAt.subtract(const Duration(minutes: 4, seconds: 40))
+        : null,
+    endAt: phase == AutoExtendPhase.failed ? endAt : null,
+  );
+
+  group('AutoExtendMenuStatus', () {
+    const Map<AutoExtendPhase, (String, bool)> expected =
+        <AutoExtendPhase, (String, bool)>{
+          AutoExtendPhase.off: ('接続を止めているか、放送が終わったため、延長しません', false),
+          AutoExtendPhase.loginRequired: ('ログインが必要なため、延長できません', true),
+          AutoExtendPhase.endTimeUnknown: ('終了時刻を確認できません。延長されないことがあります', true),
+          AutoExtendPhase.scheduled: ('21:55 ごろに 30 分延長します', false),
+          AutoExtendPhase.checking: ('放送の状態を確認しています', false),
+          AutoExtendPhase.confirming: ('延長できたか確認しています', false),
+          AutoExtendPhase.unconfirmed: ('延長できたか確認できません。放送の終了時刻を確かめてください', true),
+          AutoExtendPhase.failed: ('延長できませんでした。放送を続けるときは「放送を延長」を押してください', true),
+          AutoExtendPhase.ended: ('放送が終わったため、延長しません', false),
+        };
+
+    testWidgets('tells every phase, and marks problems with an icon', (
+      WidgetTester tester,
+    ) async {
+      for (final AutoExtendPhase phase in AutoExtendPhase.values) {
+        final (String text, bool isProblem) = expected[phase]!;
+        await tester.pumpWidget(
+          _wrap(
+            AutoExtendMenuStatus(isSwitchedOn: true, status: statusOf(phase)),
+          ),
+        );
+        expect(find.text(text), findsOneWidget, reason: phase.name);
+        expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+        expect(
+          find.byIcon(Icons.warning_amber_rounded),
+          isProblem ? findsOneWidget : findsNothing,
+          reason: phase.name,
+        );
+      }
+    });
+
+    testWidgets('explains the switch while it is OFF', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          AutoExtendMenuStatus(
+            isSwitchedOn: false,
+            status: statusOf(AutoExtendPhase.off),
+          ),
+        ),
+      );
+      expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
+    });
+  });
+
+  group('AutoExtendProblemNotice', () {
+    testWidgets('offers to extend by hand only after a certain failure', (
+      WidgetTester tester,
+    ) async {
+      int taps = 0;
+      for (final AutoExtendPhase phase in AutoExtendPhase.values) {
+        await tester.pumpWidget(
+          _wrap(_notice(statusOf(phase), onExtend: () => taps += 1)),
+        );
+        final bool isShown =
+            phase == AutoExtendPhase.failed ||
+            phase == AutoExtendPhase.unconfirmed;
+        expect(
+          find.byIcon(Icons.warning_amber_rounded),
+          isShown ? findsOneWidget : findsNothing,
+          reason: phase.name,
+        );
+        expect(
+          find.text('放送を延長'),
+          phase == AutoExtendPhase.failed ? findsOneWidget : findsNothing,
+          reason: phase.name,
+        );
+      }
+
+      await tester.pumpWidget(
+        _wrap(
+          _notice(statusOf(AutoExtendPhase.failed), onExtend: () => taps += 1),
+        ),
+      );
+      expect(find.text('自動延長できませんでした。放送は 22:00 に終わる予定です'), findsOneWidget);
+      await tester.tap(find.text('放送を延長'));
+      expect(taps, 1);
+    });
+
+    testWidgets('fits a narrow screen with large text and reads well in every '
+        'theme', (WidgetTester tester) async {
+      tester.view
+        ..physicalSize = const Size(320, 640)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final AppThemeMode mode in AppThemeMode.values) {
+        for (final AutoExtendPhase phase in <AutoExtendPhase>[
+          AutoExtendPhase.failed,
+          AutoExtendPhase.unconfirmed,
+        ]) {
+          await tester.pumpWidget(
+            _wrap(
+              Column(
+                children: <Widget>[
+                  _notice(statusOf(phase), mode: mode),
+                  AutoExtendMenuStatus(
+                    isSwitchedOn: true,
+                    status: statusOf(phase),
+                  ),
+                ],
+              ),
+              mode: mode,
+              textScale: 2,
+            ),
+          );
+          expect(tester.takeException(), isNull, reason: '$mode $phase');
+          await expectLater(tester, meetsGuideline(textContrastGuideline));
+          await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+        }
+      }
+    });
+  });
+}
+
+Widget _notice(
+  AutoExtendStatus status, {
+  AppThemeMode mode = AppThemeMode.light,
+  VoidCallback? onExtend,
+}) => AutoExtendProblemNotice(
+  status: status,
+  backgroundColor: AppTheme.colorsFor(mode).autoExtendFailureBackground,
+  onExtend: onExtend ?? () {},
+);
+
+Widget _wrap(
+  Widget child, {
+  AppThemeMode mode = AppThemeMode.light,
+  double textScale = 1,
+}) => MaterialApp(
+  theme: AppTheme.themeDataFor(mode),
+  themeAnimationDuration: Duration.zero,
+  builder: (BuildContext context, Widget? child) => MediaQuery(
+    data: MediaQuery.of(
+      context,
+    ).copyWith(textScaler: TextScaler.linear(textScale)),
+    child: child!,
+  ),
+  home: Scaffold(body: child),
+);

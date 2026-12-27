@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
@@ -436,6 +437,64 @@ void main() {
         expect(switchWidget.value, isTrue);
       },
     );
+
+    testWidgets('tells below the switch what will happen (Issue #888)', (
+      WidgetTester tester,
+    ) async {
+      final DateTime endAt = DateTime.now().add(const Duration(hours: 1));
+      final List<AppMessage> messages = <AppMessage>[];
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: _buildStreamingSupervisor(),
+          broadcastControlRepository: _NoOpBroadcastControlRepository(),
+          broadcastExtensionGuard: BroadcastExtensionGuard(
+            readProgramInfo:
+                ({
+                  required String programId,
+                  required String userSession,
+                }) async => throw StateError('not due'),
+          ),
+          endAt: endAt,
+          onAutoExtendSystemMessage: messages.add,
+        ),
+      );
+      await tester.pumpAndSettle();
+      (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+              as CommentScreenTestAccess)
+          .setBroadcasterForTesting(
+            isBroadcaster: true,
+            userSession: 'session-xyz',
+          );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+      await tester.pumpAndSettle();
+      final Finder toggle = find.byKey(
+        const Key('auto-extend-broadcast-toggle'),
+      );
+      expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
+      expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+      // Read out together with the switch.
+      expect(
+        tester.getSemantics(toggle),
+        isSemantics(hasToggledState: true, isToggled: true),
+      );
+      expect(
+        tester.getSemantics(toggle).getSemanticsData().label,
+        allOf(
+          startsWith('自動延長'),
+          contains('ごろに 30 分延長します'),
+          contains('この画面の表示中だけ動きます'),
+        ),
+      );
+      // The user switched it ON just now, so the comment list does not tell.
+      expect(messages, isEmpty);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 }
 
@@ -443,12 +502,15 @@ Widget _buildScreen({
   required ConnectionSupervisor supervisor,
   String lv = 'lv345678901',
   BroadcastControlRepository? broadcastControlRepository,
+  BroadcastExtensionGuard? broadcastExtensionGuard,
+  DateTime? endAt,
+  void Function(AppMessage message)? onAutoExtendSystemMessage,
   bool autoExtendBroadcastEnabled = false,
   void Function(bool enabled)? onAutoExtendBroadcastChanged,
 }) {
   return MaterialApp(
     home: CommentScreen(
-      programInfo: CommentProgramInfo(lv: lv),
+      programInfo: CommentProgramInfo(lv: lv, endAt: endAt),
       connectionSupervisor: supervisor,
       messages: const <AppMessage>[],
       callbacks: CommentCallbacks(
@@ -456,9 +518,11 @@ Widget _buildScreen({
         onReconnectSameLv: () async {},
         onDifferentLvConnected: (_, _) async {},
         onAutoExtendBroadcastChanged: onAutoExtendBroadcastChanged,
+        onAutoExtendSystemMessage: onAutoExtendSystemMessage,
       ),
       themeMode: AppThemeMode.light,
       broadcastControlRepository: broadcastControlRepository,
+      broadcastExtensionGuard: broadcastExtensionGuard,
       autoExtendBroadcastEnabled: autoExtendBroadcastEnabled,
     ),
   );

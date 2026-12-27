@@ -1,3 +1,5 @@
+import '../../domain/utils/elapsed_formatter.dart';
+
 /// UI 文字列を集約する定数クラス（i18n 対応準備）。
 ///
 /// 本クラスは将来の多言語対応を見据え、UI にハードコードされていた
@@ -811,15 +813,37 @@ final class AutoExtendBroadcastStrings {
   String get menuItem => '自動延長';
 
   /// 自動延長 API 成功時にコメ欄へ流すシステムメッセージ文言。
-  /// `{minutes}` は終了時刻が実際に延びた分数。
-  String successMessage(int minutes) => '自動延長が成功しました（+$minutes 分）';
+  /// [minutes] は終了時刻が実際に延びた分数。
+  String successMessage(int minutes, DateTime newEndAt) =>
+      '自動延長しました（+$minutes 分）。放送は ${formatWallClockHm(newEndAt)} に終わります';
 
   /// 自動延長を断られたか、番組情報を確かめられず送らなかった時にコメ欄へ
   /// 流すメッセージ。
-  /// 個別の理由（上限到達 / ネットワーク等）は付記せず簡潔に通知する
-  /// ことで、ユーザーが「自分で対処すべきこと」（手動延長／放送終了）
-  /// に集中できるようにする。
-  String get failureMessage => '自動延長に失敗しました';
+  /// 個別の理由（上限到達 / ネットワーク等）は付記せず、いつ放送が終わるかを
+  /// 伝える。残り時間は、読むころには変わっているので出さない。
+  String failureMessage(DateTime endAt) =>
+      '自動延長できませんでした。放送は ${formatWallClockHm(endAt)} に終わる予定です';
+
+  /// ON のまま番組を開いたときに、番組ごとに 1 回だけコメ欄へ流すメッセージ
+  /// （Issue #888）。終了時刻が分からないとき [extendAt] は null。
+  String startMessage(DateTime? extendAt) => extendAt == null
+      ? '自動延長は ON ですが、$menuEndTimeUnknown'
+      : '自動延長は ON です。${menuScheduled(extendAt)}（$foregroundOnly）';
+
+  // メニューの「自動延長」の下に出す、いまの状態（Issue #888）。
+
+  String get menuDescription => '終了の約 5 分前に 30 分延長';
+  String get foregroundOnly => 'この画面の表示中だけ動きます';
+  String get menuNotRunning => '接続を止めているか、放送が終わったため、延長しません';
+  String get menuLoginRequired => 'ログインが必要なため、延長できません';
+  String get menuEndTimeUnknown => '終了時刻を確認できません。延長されないことがあります';
+  String menuScheduled(DateTime extendAt) =>
+      '${formatWallClockHm(extendAt)} ごろに 30 分延長します';
+  String get menuChecking => '放送の状態を確認しています';
+  String get menuConfirming => '延長できたか確認しています';
+  String get menuUnconfirmed => '延長できたか確認できません。放送の終了時刻を確かめてください';
+  String get menuFailed => '延長できませんでした。放送を続けるときは「放送を延長」を押してください';
+  String get menuEnded => '放送が終わったため、延長しません';
 
   /// 延長を送ったが、延びたかどうかを確かめられなかった時にコメ欄へ流す
   /// メッセージ。延びている場合もあるので、失敗とは言わない（Issue #888）。

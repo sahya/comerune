@@ -1,0 +1,141 @@
+import 'package:flutter/material.dart';
+
+import '../../application/broadcast/auto_extend_status.dart';
+import '../strings/app_strings.dart';
+
+/// Tells below the "自動延長" switch in the menu what will happen (Issue #888).
+class AutoExtendMenuStatus extends StatelessWidget {
+  const AutoExtendMenuStatus({
+    super.key,
+    required this.isSwitchedOn,
+    required this.status,
+  });
+
+  final bool isSwitchedOn;
+
+  /// `null` when the host wires no automatic extension.
+  final AutoExtendStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final TextStyle? style = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final (IconData? icon, String text) = _describe();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (icon != null) ...<Widget>[
+              Icon(icon, size: 16, color: theme.colorScheme.onSurface),
+              const SizedBox(width: 4),
+            ],
+            Expanded(
+              child: Text(
+                text,
+                style: icon == null
+                    ? style
+                    : style?.copyWith(color: theme.colorScheme.onSurface),
+              ),
+            ),
+          ],
+        ),
+        Text(AppStrings.autoExtendBroadcast.foregroundOnly, style: style),
+      ],
+    );
+  }
+
+  /// The icon marks what the user may have to act on.
+  (IconData?, String) _describe() {
+    final AutoExtendBroadcastStrings strings = AppStrings.autoExtendBroadcast;
+    final AutoExtendStatus? status = this.status;
+    if (!isSwitchedOn || status == null) {
+      return (null, strings.menuDescription);
+    }
+    const IconData warning = Icons.warning_amber_rounded;
+    return switch (status.phase) {
+      AutoExtendPhase.off => (null, strings.menuNotRunning),
+      AutoExtendPhase.loginRequired => (warning, strings.menuLoginRequired),
+      AutoExtendPhase.endTimeUnknown => (warning, strings.menuEndTimeUnknown),
+      AutoExtendPhase.scheduled => (
+        null,
+        strings.menuScheduled(status.extendAt!),
+      ),
+      AutoExtendPhase.checking => (null, strings.menuChecking),
+      AutoExtendPhase.confirming => (null, strings.menuConfirming),
+      AutoExtendPhase.unconfirmed => (warning, strings.menuUnconfirmed),
+      AutoExtendPhase.failed => (warning, strings.menuFailed),
+      AutoExtendPhase.ended => (null, strings.menuEnded),
+    };
+  }
+}
+
+/// Stays on the comment screen while the broadcast is about to end because the
+/// automatic extension failed, or may have failed (Issue #888). Takes no space
+/// otherwise.
+class AutoExtendProblemNotice extends StatelessWidget {
+  const AutoExtendProblemNotice({
+    super.key,
+    required this.status,
+    required this.backgroundColor,
+    required this.onExtend,
+  });
+
+  final AutoExtendStatus status;
+  final Color backgroundColor;
+
+  /// Opens the dialog for extending by hand.
+  final VoidCallback onExtend;
+
+  @override
+  Widget build(BuildContext context) {
+    final AutoExtendBroadcastStrings strings = AppStrings.autoExtendBroadcast;
+    final bool hasFailed = status.phase == AutoExtendPhase.failed;
+    if (!hasFailed && status.phase != AutoExtendPhase.unconfirmed) {
+      return const SizedBox.shrink();
+    }
+    final ThemeData theme = Theme.of(context);
+    final Color color = theme.colorScheme.onSurface;
+    return Container(
+      width: double.infinity,
+      color: backgroundColor,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          Semantics(
+            container: true,
+            liveRegion: true,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.warning_amber_rounded, size: 20, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    hasFailed
+                        ? strings.failureMessage(status.endAt!)
+                        : strings.unconfirmedMessage,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: color),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Not while the result is unknown: it might extend the broadcast
+          // twice before the user looked at the end time.
+          if (hasFailed)
+            OutlinedButton(
+              key: const Key('auto-extend-problem-extend-button'),
+              style: OutlinedButton.styleFrom(foregroundColor: color),
+              onPressed: onExtend,
+              child: Text(AppStrings.extendBroadcast.menuItem),
+            ),
+        ],
+      ),
+    );
+  }
+}
