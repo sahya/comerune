@@ -1819,6 +1819,26 @@ void main() {
         expect(logWriter.saveCallCount, 2);
       });
 
+      testWidgets('tries again on the next return when the reconnect did not '
+          'start', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async => reconnectCalls += 1,
+          ),
+        );
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+
+        await leaveAndReturn(tester);
+        await leaveAndReturn(tester);
+
+        expect(reconnectCalls, 2);
+      });
+
       testWidgets('waits for a comment that is being posted', (
         WidgetTester tester,
       ) async {

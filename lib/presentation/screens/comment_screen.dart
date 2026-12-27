@@ -5219,7 +5219,6 @@ class _CommentScreenState extends State<CommentScreen>
     }
     _isReturnReconnectPending = false;
     if (_isAutoReconnecting ||
-        _isStoppingForExit ||
         !widget.connectionSupervisor.canReconnectAutomatically) {
       return;
     }
