@@ -786,8 +786,20 @@ final class ExtendBroadcastStrings {
   /// 延長 API 成功時の SnackBar 文言。
   String success(int minutes) => '放送を $minutes 分延長しました';
 
-  /// 延長 API 失敗時の SnackBar 文言（成功 / 失敗の 2 値のみ表示）。
+  /// 延長されなかったことが確かなときの SnackBar 文言。
   String get failure => '放送を延長できませんでした';
+
+  /// ユーザーが知らないうちに延びていたため、送らなかったときの SnackBar 文言
+  /// （Issue #888）。
+  String alreadyExtended(int minutes) =>
+      '放送はすでに $minutes 分延びています。足りないときは、もう一度延長してください';
+
+  /// 延長が通ったかどうか分からないときの SnackBar 文言（Issue #888）。
+  String get unconfirmed => '延長できたか確認できません。放送の終了時刻を確かめてください';
+
+  /// 前の延長の結果がまだ分からないため、送らなかったときの SnackBar 文言
+  /// （Issue #888）。
+  String get stillChecking => '前の延長の結果を確認しています。1 分ほど待ってから、もう一度延長してください';
 }
 
 /// Issue #875: 自動延長機能のメニュー項目で使う文字列。

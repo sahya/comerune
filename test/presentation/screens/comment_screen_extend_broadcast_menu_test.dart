@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
@@ -268,7 +269,7 @@ void main() {
           _RecordingBroadcastControlRepository(
             responder: (_, _, _) async => const BroadcastControlResult(
               success: false,
-              errorCode: BroadcastControlErrorCode.networkError,
+              outcome: BroadcastControlOutcome.rejected,
             ),
           );
 
@@ -296,6 +297,71 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('放送を延長できませんでした'), findsOneWidget);
+    });
+
+    testWidgets('an unknown result is not called a failure (Issue #888)', (
+      WidgetTester tester,
+    ) async {
+      final _RecordingBroadcastControlRepository repo =
+          _RecordingBroadcastControlRepository(
+            responder: (_, _, _) async => const BroadcastControlResult(
+              success: false,
+              errorCode: BroadcastControlErrorCode.networkError,
+            ),
+          );
+      await _openExtendDialog(tester, repo);
+      await _confirmExtension(tester);
+
+      expect(
+        find.byKey(const Key('extend-broadcast-unconfirmed-snackbar')),
+        findsOneWidget,
+      );
+      expect(find.text('延長できたか確認できません。放送の終了時刻を確かめてください'), findsOneWidget);
+      expect(find.text('放送を延長できませんでした'), findsNothing);
+
+      // Again at once: the first one may still go through.
+      await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('extend-broadcast-button')));
+      await tester.pumpAndSettle();
+      await _confirmExtension(tester);
+
+      expect(repo.calls, hasLength(1));
+      expect(
+        find.text('前の延長の結果を確認しています。1 分ほど待ってから、もう一度延長してください'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('extended while choosing: sends nothing (Issue #888)', (
+      WidgetTester tester,
+    ) async {
+      final DateTime endAt = DateTime.utc(2026, 1, 1, 13);
+      final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+        readProgramInfo:
+            ({required String programId, required String userSession}) async =>
+                throw StateError('unreadable'),
+      )..noteEndAt('lv345678901', endAt);
+      final _RecordingBroadcastControlRepository repo =
+          _RecordingBroadcastControlRepository();
+      final List<DateTime> reportedEndAts = <DateTime>[];
+      await _openExtendDialog(
+        tester,
+        repo,
+        guard: guard,
+        onBroadcastEndTimeExtended: reportedEndAts.add,
+      );
+
+      final DateTime newEndAt = endAt.add(const Duration(minutes: 30));
+      guard.noteEndAt('lv345678901', newEndAt);
+      await _confirmExtension(tester);
+
+      expect(repo.calls, isEmpty);
+      expect(
+        find.text('放送はすでに 30 分延びています。足りないときは、もう一度延長してください'),
+        findsOneWidget,
+      );
+      expect(reportedEndAts, <DateTime>[newEndAt]);
     });
 
     testWidgets('empty session surfaces the session-required SnackBar', (
@@ -410,10 +476,43 @@ void main() {
   // `_autoExtendUiVisible` を直接読む別観点のテストで行う余地あり。
 }
 
+/// Opens the dialog as the broadcaster of the program.
+Future<void> _openExtendDialog(
+  WidgetTester tester,
+  BroadcastControlRepository repo, {
+  BroadcastExtensionGuard? guard,
+  void Function(DateTime newEndAt)? onBroadcastEndTimeExtended,
+}) async {
+  await tester.pumpWidget(
+    _buildScreen(
+      supervisor: _buildStreamingSupervisor(),
+      broadcastControlRepository: repo,
+      broadcastExtensionGuard: guard,
+      onBroadcastEndTimeExtended: onBroadcastEndTimeExtended,
+    ),
+  );
+  await tester.pumpAndSettle();
+  (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+          as CommentScreenTestAccess)
+      .setBroadcasterForTesting(isBroadcaster: true);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('extend-broadcast-button')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _confirmExtension(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('extend-broadcast-confirm-button')));
+  await tester.pumpAndSettle();
+}
+
 Widget _buildScreen({
   required ConnectionSupervisor supervisor,
   String lv = 'lv345678901',
   BroadcastControlRepository? broadcastControlRepository,
+  BroadcastExtensionGuard? broadcastExtensionGuard,
+  void Function(DateTime newEndAt)? onBroadcastEndTimeExtended,
 }) {
   return MaterialApp(
     home: CommentScreen(
@@ -424,9 +523,11 @@ Widget _buildScreen({
         onStopAllConnections: () async {},
         onReconnectSameLv: () async {},
         onDifferentLvConnected: (_, _) async {},
+        onBroadcastEndTimeExtended: onBroadcastEndTimeExtended,
       ),
       themeMode: AppThemeMode.light,
       broadcastControlRepository: broadcastControlRepository,
+      broadcastExtensionGuard: broadcastExtensionGuard,
     ),
   );
 }
