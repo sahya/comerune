@@ -1490,24 +1490,33 @@ void main() {
       expect(find.text('コメントサーバーの取得に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
     });
 
-    for (final (ConnectionErrorCode code, String message)
-        in <(ConnectionErrorCode, String)>[
+    for (final (ConnectionErrorCode code, String message, int seconds)
+        in <(ConnectionErrorCode, String, int)>[
           (
             ConnectionErrorCode.programNotFound,
             '番組が見つかりません 番組 ID や URL が正しいか確認してください。',
+            8,
           ),
           (
             ConnectionErrorCode.loginRequired,
             'コメントを受信できませんでした '
                 '設定からニコニコにログインして、もう一度接続してください。',
+            8,
           ),
           (
             ConnectionErrorCode.notWatchable,
             'この番組は視聴できません 視聴に必要な条件を番組ページで確認してください。',
+            8,
+          ),
+          // The notice covers the reconnect button that it asks to press.
+          (
+            ConnectionErrorCode.unknownDisconnectReason,
+            'サーバーから切断されました（理由不明） 再接続ボタンで再試行できます。',
+            4,
           ),
         ]) {
-      testWidgets('${code.code} says why and what to do, and stays longer '
-          '(#1035)', (WidgetTester tester) async {
+      testWidgets('${code.code} says why and what to do for $seconds seconds '
+          '(#1035, #1037)', (WidgetTester tester) async {
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
         await tester.pumpWidget(
           _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
@@ -1519,7 +1528,7 @@ void main() {
 
         expect(find.text(message), findsOneWidget);
         final SnackBar snackBar = tester.widget(find.byType(SnackBar));
-        expect(snackBar.duration, const Duration(seconds: 8));
+        expect(snackBar.duration, Duration(seconds: seconds));
       });
     }
 
@@ -1764,6 +1773,40 @@ void main() {
           );
         });
       }
+
+      testWidgets('leaves a disconnect for an unknown reason to the reconnect '
+          'button (#1037)', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async {
+              reconnectCalls += 1;
+              supervisor.retryConnectionFromTerminal();
+            },
+          ),
+        );
+
+        await leaveAndReturn(
+          tester,
+          whileAway: () =>
+              supervisor.fail(ConnectionErrorCode.unknownDisconnectReason),
+        );
+        expect(find.textContaining('再接続ボタンで再試行できます。'), findsOneWidget);
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 0);
+        expect(supervisor.status, ConnectionStatus.failed);
+
+        // The notice covers the button until it goes away.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reconnect-button')));
+        await tester.pump();
+        expect(reconnectCalls, 1);
+        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      });
 
       testWidgets('does nothing when the app only lost the focus, as when the '
           'notification shade opens', (WidgetTester tester) async {

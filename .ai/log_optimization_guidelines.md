@@ -55,6 +55,11 @@ Never log raw session tokens, user IDs, or credentials. Mask or omit values
 that could identify a user (see `_maskUserIdForLog` in
 `favorite_user_live_checker.dart` for the established pattern).
 
+`appErrorLog` prints the text of `error` in debug builds. A `FormatException`
+can hold part of a response body or a header value, so when the failing call
+sends the session or parses a response, log only `error.runtimeType` in the
+message (see `follow_program_repository.dart`).
+
 ### 6. Cache operation labels
 
 Repository-level caches that suppress redundant network requests should include
@@ -73,9 +78,20 @@ appDebugLogLazy(
 );
 ```
 
+### 7. Error logs
+
+`appErrorLog` puts `[name]` in front of the message; do not write it yourself.
+For what `error` may hold, see rule 5.
+
+### 8. Kotlin logs
+
+Wrap debug logs in `if (BuildConfig.DEBUG)`: `Log.d` alone also prints in
+release builds. Do not log comment text, in any build.
+
 ## Enforcement
 
 The `test/logging/debug_log_policy_test.dart` file contains regression tests
 that verify high-frequency files do not use `appDebugLog` with interpolated
 strings. When adding a new data-layer file with debug logging, consider adding
-it to the test target list.
+it to the test target list. The same file checks that the keywords in
+`docs/logcat-guide.md` still exist in the code.

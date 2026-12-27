@@ -2,7 +2,14 @@ import '../models/comment_post_result.dart';
 
 export '../models/comment_post_result.dart';
 
-enum SessionWsEventType { disconnected, broadcastEnded }
+enum SessionWsEventType {
+  disconnected,
+  broadcastEnded,
+
+  /// The server closed the connection and gave no reason that the app knows
+  /// (Issue #1037).
+  unknownDisconnectReason,
+}
 
 class SessionWsEvent {
   const SessionWsEvent(this.type);
@@ -15,6 +22,9 @@ enum SessionWsConnectFailureKind {
   endpointResolveTimeout,
   endpointParseFailed,
   broadcastEnded,
+
+  /// See [SessionWsEventType.unknownDisconnectReason].
+  unknownDisconnectReason,
 
   /// No program has this ID.
   programNotFound,
