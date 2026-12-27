@@ -3516,9 +3516,12 @@ class _CommentScreenState extends State<CommentScreen>
             searchedMessages,
           );
           // Search results are a list of their own, and newest-first lists
-          // get older comments at the end, so neither needs an anchor.
+          // get older comments at the end, so neither needs an anchor. Until
+          // something is typed, search shows the same list as before.
+          final bool showsSearchResults =
+              _isSearching && _normalizedSearchQuery.isNotEmpty;
           _listAnchorIndex =
-              _isSearching || _sortOrder == CommentSortOrder.descending
+              showsSearchResults || _sortOrder == CommentSortOrder.descending
               ? 0
               : _listAnchor.resolve(sortedMessages);
           final bool showSearchEmptyState =
@@ -6075,13 +6078,16 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    // Estimate position: each comment row is roughly commentFontSize * 2.5.
-    final double estimatedRowHeight = widget.commentFontSize * 2.5;
+    // Rows are measured only when shown, so go by their average height. A
+    // fixed guess would add up over the thousands of rows that can be between
+    // the anchor and the target.
+    final ScrollPosition position = _scrollController.position;
+    final double averageRowHeight = position.extentTotal / sorted.length;
     // Rows above the anchor have negative offsets.
     final double targetOffset =
-        ((targetIndex - _listAnchorIndex) * estimatedRowHeight).clamp(
-          _scrollController.position.minScrollExtent,
-          _scrollController.position.maxScrollExtent,
+        ((targetIndex - _listAnchorIndex) * averageRowHeight).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
         );
 
     _scrollController.animateTo(

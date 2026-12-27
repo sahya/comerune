@@ -5566,6 +5566,66 @@ void main() {
         );
       });
 
+      testWidgets('stay out of the way when search is opened and closed '
+          'without a query', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 100, 900);
+        final double before = tester.getRect(row(reading)).top;
+
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('comment-search-button')));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+
+        await tester.tap(find.byKey(const Key('search-close-button')));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+      });
+
+      testWidgets('do not move the comment being read when the oldest are '
+          'dropped for new ones, or some above it are hidden', (
+        WidgetTester tester,
+      ) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 600, 900);
+        final double before = tester.getRect(row(reading)).top;
+
+        // A full timeline: each new comment drops the oldest one.
+        for (int added = 1; added <= 5; added++) {
+          host.replaceMessages(messages(100 + added, 900 + added));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(row(reading)).top, before);
+        }
+
+        host.replaceMessages(<AppMessage>[
+          for (final AppMessage message in messages(105, 600))
+            if (message.timestamp.second.isEven) message,
+          ...messages(600, 905),
+        ]);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+
+        // Back to where no older comments were added.
+        host.replaceMessages(messages(600, 905));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)).top, before);
+      });
+
       testWidgets('do not move the comment being read in a newest-first list, '
           'and sorting back shows the latest', (WidgetTester tester) async {
         final _CommentScreenHostState host = await pumpHost(
@@ -6019,6 +6079,58 @@ void main() {
           expect(find.byKey(const Key('stats-panel')), findsNothing);
         }
         expect(statsButtonSaying('統計を見る'), findsOneWidget);
+      });
+
+      testWidgets('the chart goes to a minute above and below where older '
+          'comments were added (#1068)', (WidgetTester tester) async {
+        // One comment per second, oldest first.
+        List<AppMessage> messages(int from, int to) => <AppMessage>[
+          for (int i = from; i < to; i++)
+            AppMessage(
+              id: 'minute-$i',
+              timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i)),
+              userId: 'user-1',
+              content: 'comment-$i.',
+              type: AppMessageType.chat,
+            ),
+        ];
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        for (final int from in <int>[600, 0]) {
+          await tester.pumpWidget(
+            _buildScreen(
+              supervisor: supervisor,
+              messages: messages(from, 900),
+              timeshiftFetchController: controller,
+            ),
+          );
+          await tester.pump();
+        }
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+
+        Future<void> goToMinute(int minute) async {
+          await tester.tap(statsButton);
+          await tester.pump();
+          tester
+              .widget<CommentLogStatsPanel>(
+                find.byKey(const Key('stats-panel')),
+              )
+              .onBarTapped!(minute);
+          await tester.pumpAndSettle();
+        }
+
+        for (final int minute in <int>[0, 2, 8, 12]) {
+          await goToMinute(minute);
+          expect(
+            find.textContaining('comment-${minute * 60}.').hitTestable(),
+            findsOneWidget,
+            reason: 'minute $minute',
+          );
+        }
       });
 
       testWidgets('the stats count the comments of a later fetch, whether '
