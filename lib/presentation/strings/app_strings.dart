@@ -544,6 +544,9 @@ final class TimeshiftStrings {
   String fetchLimitReached(int limit) =>
       'タイムシフト 表示の上限に達しました ${_grouped(limit)}件';
 
+  /// [fetchLimitReached] の下に出す説明。取得ボタンが消えた理由を伝える。
+  String get limitReachedNotice => 'これより古いコメントは表示できません。';
+
   /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
   String get showStats => '統計を見る';
 

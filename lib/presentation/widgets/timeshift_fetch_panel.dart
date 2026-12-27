@@ -66,6 +66,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
         (status == TimeshiftFetchStatus.paused ||
             status == TimeshiftFetchStatus.completed ||
             status == TimeshiftFetchStatus.limitReached);
+    final bool showsLimitNotice = status == TimeshiftFetchStatus.limitReached;
 
     return Container(
       // The stats button is tall enough by itself, so the row it is in needs
@@ -74,7 +75,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
         12,
         showsStatsButton ? 0 : 6,
         12,
-        showsStatsButton && !showsFetchButtons ? 0 : 6,
+        showsStatsButton && !showsFetchButtons && !showsLimitNotice ? 0 : 6,
       ),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -103,6 +104,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
               padding: EdgeInsets.only(top: 4),
               child: LinearProgressIndicator(),
             ),
+          if (showsLimitNotice) _buildLimitNotice(context),
           if (status == TimeshiftFetchStatus.error) _buildErrorRow(context),
           if (showsFetchButtons) _buildFetchButtons(context),
           if (isFetching) _buildCancelButton(context),
@@ -244,6 +246,20 @@ class TimeshiftFetchPanel extends StatelessWidget {
           key: const Key('timeshift-cancel'),
           onPressed: onCancel,
           child: Text(AppStrings.timeshift.cancel),
+        ),
+      ),
+    );
+  }
+
+  /// Says why the fetch buttons are gone. On its own line, because beside
+  /// the stats button it would wrap to several lines on a narrow screen.
+  Widget _buildLimitNotice(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Text(
+        AppStrings.timeshift.limitReachedNotice,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );
