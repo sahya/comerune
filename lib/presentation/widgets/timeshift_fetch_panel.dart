@@ -12,7 +12,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
     required this.onFetchAll,
     required this.onCancel,
     required this.onRetry,
-    this.onShowStats,
+    this.isStatsOpen = false,
+    this.onToggleStats,
   });
 
   final TimeshiftFetchController controller;
@@ -22,9 +23,14 @@ class TimeshiftFetchPanel extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onRetry;
 
-  /// Opens the stats of the fetched comments. Null when there is nothing to
-  /// count; the button is then hidden.
-  final VoidCallback? onShowStats;
+  /// Whether the stats of the fetched comments are open. Decides what the
+  /// stats button says.
+  final bool isStatsOpen;
+
+  /// Opens the stats of the fetched comments, or closes them when
+  /// [isStatsOpen]. Null when there is nothing to count; the button is then
+  /// hidden.
+  final VoidCallback? onToggleStats;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +55,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
     final bool showsFetchButtons =
         hasMore && !isFetching && status != TimeshiftFetchStatus.error;
     final bool showsStatsButton =
-        onShowStats != null &&
+        onToggleStats != null &&
         (status == TimeshiftFetchStatus.paused ||
             status == TimeshiftFetchStatus.completed);
 
@@ -150,14 +156,18 @@ class TimeshiftFetchPanel extends StatelessWidget {
     }
 
     final Widget statsButton = TextButton.icon(
-      key: const Key('timeshift-show-stats'),
+      key: const Key('timeshift-toggle-stats'),
       style: TextButton.styleFrom(
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
-      onPressed: onShowStats,
+      onPressed: onToggleStats,
       icon: const Icon(Icons.bar_chart, size: 18),
-      label: Text(AppStrings.timeshift.showStats),
+      label: Text(
+        isStatsOpen
+            ? AppStrings.timeshift.closeStats
+            : AppStrings.timeshift.showStats,
+      ),
     );
     // Beside the button, large text would break in the middle of a word.
     if (MediaQuery.textScalerOf(context).scale(10) > 15) {

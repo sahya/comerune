@@ -5103,7 +5103,11 @@ void main() {
         await tester.pump();
       }
 
-      final Finder showStats = find.byKey(const Key('timeshift-show-stats'));
+      final Finder statsButton = find.byKey(
+        const Key('timeshift-toggle-stats'),
+      );
+      Finder statsButtonSaying(String label) =>
+          find.descendant(of: statsButton, matching: find.text(label));
       int totalComments(WidgetTester tester) => tester
           .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
           .stats
@@ -5148,7 +5152,7 @@ void main() {
         expect(find.byType(SnackBar), findsNothing);
         expect(find.byKey(const Key('stats-panel')), findsNothing);
 
-        await tester.tap(showStats);
+        await tester.tap(statsButton);
         await tester.pump();
         expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
         // The panel is far from the button, so screen readers announce it.
@@ -5163,7 +5167,43 @@ void main() {
         await tester.tap(find.byTooltip('閉じる'));
         await tester.pump();
         expect(find.byKey(const Key('stats-panel')), findsNothing);
-        expect(showStats, findsOneWidget);
+        expect(statsButton, findsOneWidget);
+      });
+
+      testWidgets('the button on the strip also closes the stats, and says '
+          'what it does however they were closed', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+
+        for (final Finder closeButton in <Finder>[
+          statsButton,
+          find.byKey(const Key('stats-close-button')),
+        ]) {
+          expect(statsButtonSaying('統計を見る'), findsOneWidget);
+
+          await tester.tap(statsButton);
+          await tester.pump();
+          expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+          expect(statsButtonSaying('統計を閉じる'), findsOneWidget);
+
+          await tester.tap(closeButton);
+          await tester.pump();
+          expect(find.byKey(const Key('stats-panel')), findsNothing);
+        }
+        expect(statsButtonSaying('統計を見る'), findsOneWidget);
       });
 
       testWidgets('the stats count the comments of a later fetch, whether '
@@ -5196,7 +5236,7 @@ void main() {
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pump();
         await fetchUpTo(2);
-        await tester.tap(showStats);
+        await tester.tap(statsButton);
         await tester.pump();
         expect(totalComments(tester), 2);
 
@@ -5207,7 +5247,7 @@ void main() {
         await tester.pump();
         await fetchUpTo(4);
         expect(find.byKey(const Key('stats-panel')), findsNothing);
-        await tester.tap(showStats);
+        await tester.tap(statsButton);
         await tester.pump();
         expect(totalComments(tester), 4);
       });
@@ -5234,7 +5274,7 @@ void main() {
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pump();
         await finishFetch(tester, controller);
-        await tester.tap(showStats);
+        await tester.tap(statsButton);
         await tester.pump();
 
         // A RenderFlex overflow would fail the test here.
@@ -5243,7 +5283,7 @@ void main() {
         expect(panel.bottom, lessThanOrEqualTo(568));
         expect(
           panel.top,
-          greaterThanOrEqualTo(tester.getRect(showStats).bottom),
+          greaterThanOrEqualTo(tester.getRect(statsButton).bottom),
         );
       });
 
@@ -5272,16 +5312,16 @@ void main() {
           controller,
           result: TimeshiftFetchStatus.completed,
         );
-        expect(showStats, findsNothing);
+        expect(statsButton, findsNothing);
 
         await tester.pumpWidget(screenWith(fetched));
-        expect(showStats, findsOneWidget);
+        expect(statsButton, findsOneWidget);
 
         // Every sender is blocked.
         await tester.pumpWidget(
           screenWith(fetched, ngUserIds: const <String>{'user-1'}),
         );
-        expect(showStats, findsNothing);
+        expect(statsButton, findsNothing);
       });
 
       testWidgets('a broadcast watched live keeps "放送が終了しました" even when '

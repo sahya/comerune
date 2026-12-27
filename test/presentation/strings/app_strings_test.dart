@@ -182,6 +182,7 @@ void main() {
       );
       expect(AppStrings.timeshift.fetchError, 'タイムシフト 取得に失敗しました');
       expect(AppStrings.timeshift.showStats, '統計を見る');
+      expect(AppStrings.timeshift.closeStats, '統計を閉じる');
     });
   });
 

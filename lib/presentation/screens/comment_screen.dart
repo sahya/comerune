@@ -3676,8 +3676,9 @@ class _CommentScreenState extends State<CommentScreen>
                     onCancel: () => widget.timeshiftFetchController!.cancel(),
                     onRetry: () =>
                         widget.timeshiftFetchController!.fetchMore(500),
-                    onShowStats: _hasTimeshiftStats
-                        ? _showTimeshiftStats
+                    isStatsOpen: _statsPanelExpanded,
+                    onToggleStats: _hasTimeshiftStats
+                        ? _toggleTimeshiftStats
                         : null,
                   ),
                 if (_pinnedMessageIds.isNotEmpty)
@@ -5788,6 +5789,14 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
     _expandStatsPanel(_messagesForStatsAndLogs());
+  }
+
+  void _toggleTimeshiftStats() {
+    if (_statsPanelExpanded) {
+      _closeStatsPanel();
+    } else {
+      _showTimeshiftStats();
+    }
   }
 
   /// Minimizes the stats of a broadcast watched live. The stats of a timeshift

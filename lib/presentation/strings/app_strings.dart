@@ -528,6 +528,9 @@ final class TimeshiftStrings {
   /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
   String get showStats => '統計を見る';
 
+  /// 統計を開いている間、[showStats] の代わりに出す文言。
+  String get closeStats => '統計を閉じる';
+
   String get fetchError => 'タイムシフト 取得に失敗しました';
   String get retry => '再試行';
 

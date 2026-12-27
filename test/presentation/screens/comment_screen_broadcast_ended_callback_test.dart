@@ -178,7 +178,7 @@ void main() {
       controller.setStatus(TimeshiftFetchStatus.completed);
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.byKey(const Key('timeshift-show-stats')));
+      await tester.tap(find.byKey(const Key('timeshift-toggle-stats')));
       await tester.pump();
 
       expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);

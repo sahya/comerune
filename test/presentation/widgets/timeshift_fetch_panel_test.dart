@@ -161,20 +161,20 @@ void main() {
           status == TimeshiftFetchStatus.completed;
       testWidgets('${shows ? 'shows' : 'hides'} the stats button when '
           '${status.name}', (WidgetTester tester) async {
-        int opened = 0;
+        int toggled = 0;
         final FakeTimeshiftFetchController controller =
             FakeTimeshiftFetchController(status: status, totalFetched: 10);
 
         await tester.pumpWidget(
-          _wrap(controller, onShowStats: () => opened += 1),
+          _wrap(controller, onToggleStats: () => toggled += 1),
         );
 
-        final Finder button = find.byKey(const Key('timeshift-show-stats'));
+        final Finder button = find.byKey(const Key('timeshift-toggle-stats'));
         expect(button, shows ? findsOneWidget : findsNothing);
         if (shows) {
           expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
           await tester.tap(button);
-          expect(opened, 1);
+          expect(toggled, 1);
         }
       });
     }
@@ -190,7 +190,33 @@ void main() {
           ),
         ),
       );
-      expect(find.byKey(const Key('timeshift-show-stats')), findsNothing);
+      expect(find.byKey(const Key('timeshift-toggle-stats')), findsNothing);
+    });
+
+    testWidgets('the stats button says what it does to the stats', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      for (final (bool isStatsOpen, String label) in <(bool, String)>[
+        (false, '統計を見る'),
+        (true, '統計を閉じる'),
+      ]) {
+        await tester.pumpWidget(
+          _wrap(
+            FakeTimeshiftFetchController(
+              status: TimeshiftFetchStatus.completed,
+              totalFetched: 10,
+            ),
+            isStatsOpen: isStatsOpen,
+            onToggleStats: () {},
+          ),
+        );
+        expect(
+          tester.getSemantics(find.byKey(const Key('timeshift-toggle-stats'))),
+          isSemantics(label: label, isButton: true, hasTapAction: true),
+        );
+      }
+      semantics.dispose();
     });
 
     testWidgets('puts the stats button on the status line, or below it when '
@@ -199,8 +225,9 @@ void main() {
       addTearDown(tester.view.reset);
       Future<({Rect status, Rect button})> layout(
         double width,
-        double textScale,
-      ) async {
+        double textScale, {
+        required bool isStatsOpen,
+      }) async {
         tester.view.physicalSize = Size(width, 640);
         await tester.pumpWidget(
           MediaQuery(
@@ -210,7 +237,8 @@ void main() {
                 status: TimeshiftFetchStatus.completed,
                 totalFetched: 4058,
               ),
-              onShowStats: () {},
+              isStatsOpen: isStatsOpen,
+              onToggleStats: () {},
             ),
           ),
         );
@@ -218,23 +246,37 @@ void main() {
         expect(tester.takeException(), isNull);
         return (
           status: tester.getRect(find.text('タイムシフト 取得完了 4,058件')),
-          button: tester.getRect(find.byKey(const Key('timeshift-show-stats'))),
+          button: tester.getRect(
+            find.byKey(const Key('timeshift-toggle-stats')),
+          ),
         );
       }
 
-      // The text wraps before it pushes the button off the line.
-      for (final double textScale in <double>[1, 1.3]) {
-        final ({Rect status, Rect button}) beside = await layout(
-          320,
-          textScale,
-        );
-        expect(beside.button.center.dy, closeTo(beside.status.center.dy, 1));
-        expect(beside.button.right, closeTo(320 - 12, 1));
-      }
+      for (final double width in <double>[320, 360]) {
+        for (final bool isStatsOpen in <bool>[false, true]) {
+          // The text wraps before it pushes the button off the line.
+          for (final double textScale in <double>[1, 1.3]) {
+            final ({Rect status, Rect button}) beside = await layout(
+              width,
+              textScale,
+              isStatsOpen: isStatsOpen,
+            );
+            expect(
+              beside.button.center.dy,
+              closeTo(beside.status.center.dy, 1),
+            );
+            expect(beside.button.right, closeTo(width - 12, 1));
+          }
 
-      final ({Rect status, Rect button}) below = await layout(320, 2);
-      expect(below.button.top, greaterThanOrEqualTo(below.status.bottom));
-      expect(below.button.right, closeTo(320 - 12, 1));
+          final ({Rect status, Rect button}) below = await layout(
+            width,
+            2,
+            isStatsOpen: isStatsOpen,
+          );
+          expect(below.button.top, greaterThanOrEqualTo(below.status.bottom));
+          expect(below.button.right, closeTo(width - 12, 1));
+        }
+      }
     });
 
     testWidgets('cancel callback is invoked', (WidgetTester tester) async {
@@ -291,7 +333,8 @@ void main() {
 
 Widget _wrap(
   FakeTimeshiftFetchController controller, {
-  VoidCallback? onShowStats,
+  bool isStatsOpen = false,
+  VoidCallback? onToggleStats,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -302,7 +345,8 @@ Widget _wrap(
         onFetchAll: () {},
         onCancel: () {},
         onRetry: () {},
-        onShowStats: onShowStats,
+        isStatsOpen: isStatsOpen,
+        onToggleStats: onToggleStats,
       ),
     ),
   );
