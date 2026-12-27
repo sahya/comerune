@@ -1,5 +1,8 @@
 const int _millisecondsEpochThreshold = 1000000000000;
 
+/// The largest distance from the epoch that [DateTime] can hold.
+const int _maxMillisecondsEpoch = 8640000000000000;
+
 /// Parses the `beginAt` field from a JSON map into a [DateTime].
 ///
 /// Thin wrapper over [parseDateTimeFlexible] that keeps the existing
@@ -18,9 +21,10 @@ DateTime? parseBeginAt(Map<String, dynamic> data) {
 ///   - integer milliseconds since Unix epoch (13+ digits)
 ///
 /// Returns `null` for any other shape (missing key, empty string, float,
-/// non-parseable string, map, list, etc.). This is deliberately strict so
-/// that unexpected server-side shapes fall back to whatever the caller
-/// uses for "no value" rather than producing garbage timestamps.
+/// non-parseable string, map, list, etc.) and for an integer outside the
+/// range of [DateTime]. This is deliberately strict so that unexpected
+/// server-side shapes fall back to whatever the caller uses for "no value"
+/// rather than producing garbage timestamps.
 DateTime? parseDateTimeFlexible(Object? raw) {
   if (raw is String && raw.isNotEmpty) {
     return DateTime.tryParse(raw);
@@ -28,6 +32,9 @@ DateTime? parseDateTimeFlexible(Object? raw) {
   if (raw is int) {
     final int absRaw = raw.abs();
     final bool isMillisecondsEpoch = absRaw >= _millisecondsEpochThreshold;
+    if (absRaw > _maxMillisecondsEpoch) {
+      return null;
+    }
     final int milliseconds = isMillisecondsEpoch ? raw : raw * 1000;
     return DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true);
   }
