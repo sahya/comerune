@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -44,9 +45,9 @@ class TimelineStore extends ChangeNotifier {
     return minimum != null && minimum > _capacity ? minimum : _capacity;
   }
 
-  /// Whether the timeline holds [capacity] messages, so the next older
-  /// message would be dropped right after it is added.
-  bool get isAtCapacity => _messages.length >= capacity;
+  /// How many more messages fit before the oldest ones are dropped. At 0,
+  /// the next older message would be dropped right after it is added.
+  int get remainingCapacity => math.max(0, capacity - _messages.length);
 
   /// Snapshot of the timeline at the time of the last mutation. The
   /// returned view is cheap (O(1)) and stable across reads — the inner

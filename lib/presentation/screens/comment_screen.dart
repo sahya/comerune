@@ -47,6 +47,7 @@ import '../../extension/slot_ids.dart';
 import '../errors/user_facing_error_messages.dart';
 import '../strings/app_strings.dart';
 import '../theme/app_theme.dart';
+import '../widgets/anchored_comment_list.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
 import '../widgets/extend_broadcast_dialog.dart';
@@ -764,6 +765,17 @@ class _CommentScreenState extends State<CommentScreen>
   static const int _kSearchMaxLength = 100;
 
   late final ScrollController _scrollController;
+
+  /// Issue #1068: keeps the comments on screen in place when older ones are
+  /// added above them.
+  final CommentListAnchor _listAnchor = CommentListAnchor();
+
+  /// The row scroll offset 0 belongs to, as of the last build.
+  int _listAnchorIndex = 0;
+
+  /// The oldest message seen by [initState] or the last [didUpdateWidget].
+  String? _lastObservedOldestMessageId;
+
   late ConnectionStatus _lastStatus;
   bool _autoScrollEnabled = true;
   bool _isStoppingForExit = false;
@@ -1286,6 +1298,7 @@ class _CommentScreenState extends State<CommentScreen>
     // message lands at the tail.
     if (widget.messages.isNotEmpty) {
       _lastAutoScrollObservedLastId = widget.messages.last.id;
+      _lastObservedOldestMessageId = widget.messages.first.id;
     }
 
     // Issue #670: seed the shared "did a new tail arrive?" cursor with the
@@ -1680,6 +1693,30 @@ class _CommentScreenState extends State<CommentScreen>
           }
         });
       }
+    }
+
+    // Issue #1068: a list this short has no anchor, so older comments push
+    // the newest one off the screen. Follow it when auto-scroll is on.
+    final String? currentOldestId = widget.messages.isNotEmpty
+        ? widget.messages.first.id
+        : null;
+    final bool hasOlderMessages =
+        _lastObservedOldestMessageId != null &&
+        currentOldestId != null &&
+        currentOldestId != _lastObservedOldestMessageId;
+    _lastObservedOldestMessageId = currentOldestId;
+    if (hasOlderMessages &&
+        !hasNewLatestMessage &&
+        _sortOrder == CommentSortOrder.ascending &&
+        _listAnchor.rowCount < CommentListAnchor.minimumRowsBelow &&
+        _autoScrollEnabled &&
+        !_touchActive &&
+        !_isSearching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _scrollToEdge(animated: false);
+        }
+      });
     }
   }
 
@@ -3478,6 +3515,12 @@ class _CommentScreenState extends State<CommentScreen>
           final List<AppMessage> sortedMessages = _applySortOrder(
             searchedMessages,
           );
+          // Search results are a list of their own, and newest-first lists
+          // get older comments at the end, so neither needs an anchor.
+          _listAnchorIndex =
+              _isSearching || _sortOrder == CommentSortOrder.descending
+              ? 0
+              : _listAnchor.resolve(sortedMessages);
           final bool showSearchEmptyState =
               _isSearching &&
               _normalizedSearchQuery.isNotEmpty &&
@@ -3713,15 +3756,13 @@ class _CommentScreenState extends State<CommentScreen>
                   TimeshiftFetchPanel(
                     key: const Key('timeshift-fetch-panel'),
                     controller: widget.timeshiftFetchController!,
-                    onFetch500: () =>
-                        widget.timeshiftFetchController!.fetchMore(500),
                     onFetch1000: () =>
                         widget.timeshiftFetchController!.fetchMore(1000),
-                    onFetchAll: () =>
-                        widget.timeshiftFetchController!.fetchAll(),
+                    onFetch5000: () =>
+                        widget.timeshiftFetchController!.fetchMore(5000),
                     onCancel: () => widget.timeshiftFetchController!.cancel(),
                     onRetry: () =>
-                        widget.timeshiftFetchController!.fetchMore(500),
+                        widget.timeshiftFetchController!.fetchMore(1000),
                     isStatsOpen: _statsPanelExpanded,
                     onToggleStats: _hasTimeshiftStats
                         ? _toggleTimeshiftStats
@@ -3812,9 +3853,10 @@ class _CommentScreenState extends State<CommentScreen>
                                     _touchActive = false;
                                     _checkAutoScrollResume();
                                   },
-                                  child: ListView.builder(
+                                  child: AnchoredCommentList(
                                     key: const Key('comment-list'),
                                     controller: _scrollController,
+                                    anchorIndex: _listAnchorIndex,
                                     itemCount: sortedMessages.length,
                                     itemBuilder:
                                         (BuildContext context, int index) {
@@ -3848,7 +3890,11 @@ class _CommentScreenState extends State<CommentScreen>
                                                 .contentFilter
                                                 .emphasizeGiftNicoadComment,
                                             showCommentNo: widget.showCommentNo,
-                                            commentIndex: index,
+                                            // From the anchor, so the stripes
+                                            // of the rows on screen do not
+                                            // swap when older ones are added.
+                                            commentIndex:
+                                                index - _listAnchorIndex,
                                             userColor: userColor != null
                                                 ? colorFromARGB32(userColor)
                                                 : null,
@@ -6031,10 +6077,12 @@ class _CommentScreenState extends State<CommentScreen>
 
     // Estimate position: each comment row is roughly commentFontSize * 2.5.
     final double estimatedRowHeight = widget.commentFontSize * 2.5;
-    final double targetOffset = (targetIndex * estimatedRowHeight).clamp(
-      0.0,
-      _scrollController.position.maxScrollExtent,
-    );
+    // Rows above the anchor have negative offsets.
+    final double targetOffset =
+        ((targetIndex - _listAnchorIndex) * estimatedRowHeight).clamp(
+          _scrollController.position.minScrollExtent,
+          _scrollController.position.maxScrollExtent,
+        );
 
     _scrollController.animateTo(
       targetOffset,

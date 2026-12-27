@@ -526,9 +526,8 @@ final class CommentDisplaySettingsStrings {
 final class TimeshiftStrings {
   const TimeshiftStrings._();
 
-  String get fetch500 => '500件取得';
-  String get fetch1000 => '1000件取得';
-  String get fetchAll => '全件取得';
+  String get fetch1000 => 'さらに1,000件';
+  String get fetch5000 => 'さらに5,000件';
   String get cancel => 'キャンセル';
 
   /// 取得の状態の行。終了番組を開くとこの行だけが残り続けるので、

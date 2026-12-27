@@ -413,7 +413,7 @@ void main() {
 
       expect(store.capacity, minimum);
       expect(store.messages.length, minimum);
-      expect(store.isAtCapacity, isTrue);
+      expect(store.remainingCapacity, 0);
       expect(store.messages.first.id, 'id-${fetched - minimum + 1}');
       expect(store.messages.last.id, 'id-$fetched');
     });
@@ -438,7 +438,7 @@ void main() {
         'id-5',
         'id-6',
       ]);
-      expect(store.isAtCapacity, isTrue);
+      expect(store.remainingCapacity, 0);
       expect(notifications, 1);
     });
 
@@ -456,7 +456,7 @@ void main() {
 
       expect(store.capacity, 5);
       expect(identical(store.messages, before), isTrue);
-      expect(store.isAtCapacity, isFalse);
+      expect(store.remainingCapacity, 3);
       expect(notifications, 0);
       expect(() => store.setMinimumCapacity(0), throwsArgumentError);
     });

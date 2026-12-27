@@ -26,6 +26,7 @@ import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
@@ -1006,10 +1007,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         expect(
           (controller.position.maxScrollExtent - controller.offset).abs() < 2,
@@ -1082,10 +1083,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
         expect(
           (controller.position.maxScrollExtent - controller.offset).abs() < 2,
           isTrue,
@@ -1160,10 +1161,10 @@ void main() {
         await tester.tap(find.byKey(const Key('sort-toggle-button')));
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         expect(
           controller.position.pixels,
@@ -1218,10 +1219,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final ListView listView = tester.widget(
+      final AnchoredCommentList listView = tester.widget(
         find.byKey(const Key('comment-list')),
       );
-      final ScrollController controller = listView.controller!;
+      final ScrollController controller = listView.controller;
 
       // Enter search mode via the overflow menu (same path as users).
       await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -1290,10 +1291,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         // empty → non-empty: first message should not trip on a null cursor
         // and the viewport must follow the edge.
@@ -1381,10 +1382,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final ListView listView = tester.widget(
+        final AnchoredCommentList listView = tester.widget(
           find.byKey(const Key('comment-list')),
         );
-        final ScrollController controller = listView.controller!;
+        final ScrollController controller = listView.controller;
 
         // Scroll up so that, if the lv change incorrectly reuses the old
         // cursor and treats the prefilled tail as "new", a spurious
@@ -5340,10 +5341,10 @@ void main() {
       expect(find.byKey(const Key('scroll-to-latest-button')), findsNothing);
 
       // Verify scrolled back to the bottom.
-      final ListView listView = tester.widget(
+      final AnchoredCommentList listView = tester.widget(
         find.byKey(const Key('comment-list')),
       );
-      final ScrollController controller = listView.controller!;
+      final ScrollController controller = listView.controller;
       expect(
         (controller.position.maxScrollExtent - controller.offset).abs() < 2,
         isTrue,
@@ -5434,6 +5435,158 @@ void main() {
         ),
       );
       expect(icon.icon, Icons.arrow_upward);
+    });
+
+    group('older comments added to the list (#1068)', () {
+      // One comment per second, oldest first.
+      List<AppMessage> messages(int from, int to) => <AppMessage>[
+        for (int i = from; i < to; i++)
+          AppMessage(
+            id: 'older-$i',
+            timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i)),
+            userId: 'user-1',
+            content: 'comment-$i.',
+            type: AppMessageType.chat,
+          ),
+      ];
+      final Finder list = find.byKey(const Key('comment-list'));
+      final Finder latestButton = find.byKey(
+        const Key('scroll-to-latest-button'),
+      );
+
+      Finder row(int i) => find.textContaining('comment-$i.');
+      ScrollController controllerOf(WidgetTester tester) =>
+          tester.widget<AnchoredCommentList>(list).controller;
+
+      Future<_CommentScreenHostState> pumpHost(
+        WidgetTester tester,
+        List<AppMessage> initial,
+      ) async {
+        final GlobalKey<_CommentScreenHostState> hostKey =
+            GlobalKey<_CommentScreenHostState>();
+        await tester.pumpWidget(
+          _CommentScreenHost(
+            key: hostKey,
+            supervisor: _buildStreamingSupervisor(),
+            initialLv: 'lv-older',
+            initialMessages: initial,
+          ),
+        );
+        await tester.pumpAndSettle();
+        return hostKey.currentState!;
+      }
+
+      /// The first of the comments [from] to [to] on the screen.
+      int firstVisible(WidgetTester tester, int from, int to) {
+        final Rect area = tester.getRect(list);
+        for (int i = from; i < to; i++) {
+          if (row(i).evaluate().isNotEmpty &&
+              tester.getRect(row(i)).top >= area.top) {
+            return i;
+          }
+        }
+        fail('no comment is on the screen');
+      }
+
+      testWidgets('do not move the comment being read', (
+        WidgetTester tester,
+      ) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(6000, 6300),
+        );
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        expect(latestButton, findsOneWidget);
+        final int reading = firstVisible(tester, 6000, 6300);
+        final Rect before = tester.getRect(row(reading));
+
+        // Two batches, as a fetch delivers them.
+        host.replaceMessages(messages(5500, 6300));
+        await tester.pumpAndSettle();
+        host.replaceMessages(messages(1000, 6300));
+        await tester.pumpAndSettle();
+
+        expect(tester.getRect(row(reading)), before);
+        expect(latestButton, findsOneWidget);
+
+        // The added comments are right above.
+        controllerOf(tester).jumpTo(0);
+        await tester.pump();
+        await tester.drag(list, const Offset(0, 200));
+        await tester.pumpAndSettle();
+        expect(row(5999), findsOneWidget);
+        expect(
+          tester.getRect(row(5999)).top,
+          lessThan(tester.getRect(row(6000)).top),
+        );
+      });
+
+      testWidgets('leave the latest comment on the screen, and new ones are '
+          'still followed', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(6000, 6300),
+        );
+        final Rect before = tester.getRect(row(6299));
+
+        host.replaceMessages(messages(1000, 6300));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(6299)), before);
+        expect(latestButton, findsNothing);
+
+        host.replaceMessages(messages(1000, 6305));
+        await tester.pumpAndSettle();
+        expect(row(6304), findsOneWidget);
+      });
+
+      testWidgets('keep the latest comment on the screen when the list was '
+          'still short', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 603),
+        );
+
+        host.replaceMessages(messages(550, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+        host.replaceMessages(messages(300, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+
+        host.replaceMessages(messages(0, 603));
+        await tester.pumpAndSettle();
+        expect(row(602), findsOneWidget);
+        final ScrollPosition position = controllerOf(tester).position;
+        expect(position.pixels, closeTo(position.maxScrollExtent, 1));
+        // No gap under it.
+        expect(
+          tester.getRect(row(602)).bottom,
+          greaterThan(tester.getRect(list).bottom - 40),
+        );
+      });
+
+      testWidgets('do not move the comment being read in a newest-first list, '
+          'and sorting back shows the latest', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(600, 900),
+        );
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, -1000));
+        await tester.pumpAndSettle();
+        final int reading = firstVisible(tester, 600, 900);
+        final Rect before = tester.getRect(row(reading));
+
+        host.replaceMessages(messages(100, 900));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(row(reading)), before);
+
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        expect(row(899), findsOneWidget);
+      });
     });
 
     group('floating buttons', () {
