@@ -162,6 +162,14 @@ void main() {
 
         async.elapse(const Duration(seconds: 1));
         expect(manager.isRunning, isFalse);
+
+        // Reconnecting by hand within that time keeps the FGS running.
+        supervisor.startConnection();
+        supervisor.fail(ConnectionErrorCode.unknownDisconnectReason);
+        async.elapse(const Duration(seconds: 10));
+        supervisor.startConnection();
+        async.elapse(const Duration(minutes: 1));
+        expect(manager.isRunning, isTrue);
       });
     });
 

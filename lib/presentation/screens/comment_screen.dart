@@ -4527,8 +4527,8 @@ class _CommentScreenState extends State<CommentScreen>
           widget.connectionSupervisor.lastError?.isRetryable ?? true;
       final SnackBar notice = SnackBar(
         content: Text(message),
-        // The reasons that a retry cannot help with also say what to do, so
-        // they take longer to read.
+        // The reasons that the app does not retry by itself also say what to
+        // do, so they take longer to read.
         duration: Duration(seconds: isRetryable ? 4 : 8),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -4536,15 +4536,12 @@ class _CommentScreenState extends State<CommentScreen>
           _showOrHoldFailedNotice(notice);
         }
       });
+      unawaited(_speakUnknownDisconnectReason());
     }
 
     if (_lastStatus != ConnectionStatus.connectingSessionWs &&
         currentStatus == ConnectionStatus.connectingSessionWs) {
       _recordConnectionStart();
-    }
-    if (_lastStatus != ConnectionStatus.failed &&
-        currentStatus == ConnectionStatus.failed) {
-      unawaited(_speakUnknownDisconnectReason());
     }
     _startSpeechOnLiveReception();
 
