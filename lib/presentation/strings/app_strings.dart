@@ -466,7 +466,7 @@ final class ConnectionStrings {
   String get programNotFound => '番組が見つかりません';
   String get programNotFoundGuidance => '番組 ID や URL が正しいか確認してください。';
   String get loginRequired => 'コメントを受信できませんでした';
-  String get loginRequiredGuidance => 'ニコニコにログインしてから、もう一度接続してください。';
+  String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
 

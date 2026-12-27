@@ -1496,7 +1496,7 @@ void main() {
           (
             ConnectionErrorCode.loginRequired,
             'コメントを受信できませんでした '
-                'ニコニコにログインしてから、もう一度接続してください。',
+                '設定からニコニコにログインして、もう一度接続してください。',
           ),
           (
             ConnectionErrorCode.notWatchable,
