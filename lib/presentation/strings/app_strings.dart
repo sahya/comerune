@@ -458,7 +458,7 @@ final class ConnectionStrings {
   String get nonRetryableNotice => '再接続しても解消しません。';
 
   /// 初回接続に失敗し、自動でやり直している間の表示（Issue #1035）。
-  String get retryingFirstConnect => '接続できませんでした。再試行しています';
+  String get retryingFirstConnect => '接続に失敗しました。再試行中';
   String retryingFirstConnectWithCount(int count, int max) =>
       '$retryingFirstConnect（$count/$max）';
 

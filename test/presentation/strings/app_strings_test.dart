@@ -118,7 +118,7 @@ void main() {
     test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
       expect(
         AppStrings.connection.retryingFirstConnectWithCount(2, 3),
-        '接続できませんでした。再試行しています（2/3）',
+        '接続に失敗しました。再試行中（2/3）',
       );
     });
   });

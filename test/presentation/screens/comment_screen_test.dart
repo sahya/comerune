@@ -1533,17 +1533,17 @@ void main() {
 
       supervisor.showRetry(1);
       await tester.pump();
-      expect(find.text('接続できませんでした。再試行しています（1/3）'), findsOneWidget);
+      expect(find.text('接続に失敗しました。再試行中（1/3）'), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       // Without the count, so that it is not read out on every retry.
       expect(
         tester.getSemantics(banner),
-        matchesSemantics(label: '接続できませんでした。再試行しています', isLiveRegion: true),
+        matchesSemantics(label: '接続に失敗しました。再試行中', isLiveRegion: true),
       );
 
       supervisor.showRetry(2);
       await tester.pump();
-      expect(find.text('接続できませんでした。再試行しています（2/3）'), findsOneWidget);
+      expect(find.text('接続に失敗しました。再試行中（2/3）'), findsOneWidget);
 
       supervisor.showRetry(0);
       await tester.pump();
