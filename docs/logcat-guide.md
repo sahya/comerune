@@ -139,7 +139,7 @@ adb logcat -d -v time -b crash
 | 任意 | `[MyProgramRepository]` | × | 自分の放送をどの経路で取得したか。`cache=Hit` / `cache=Miss` / `cache=Expire` は予備の経路のキャッシュの状態 |
 | 任意 | `[MyProgramRepository] Error fetching own program from` | × | 自分の放送の取得で例外が起きた |
 
-フォロー中の番組一覧は、失敗しても画面には何も表示されず、0 件のときと同じ見た目になります。`[FollowProgramRepository]` の行がなければ、取得に成功して 0 件だったか、ログインしていません。
+フォロー中の番組一覧の取得に失敗しても、画面には失敗の表示が出ず、0 件のときと同じ見た目になります。`[FollowProgramRepository]` の行がなければ、取得に成功して 0 件だったか、取得が終わっていないか、ログインしていません。一覧が空の間は 1 回の更新で最大 3 回試すので、同じ行が続くことがあります。
 
 ### お気に入りからの遷移
 

@@ -55,6 +55,16 @@ Never log raw session tokens, user IDs, or credentials. Mask or omit values
 that could identify a user (see `_maskUserIdForLog` in
 `favorite_user_live_checker.dart` for the established pattern).
 
+`appErrorLog` prints the text of `error` in debug builds. A `FormatException`
+can hold part of a response body or a header value, so when the failing call
+sends the session or parses a response, log only `error.runtimeType` in the
+message (see `follow_program_repository.dart`).
+
+`appErrorLog` puts `[name]` in front of the message; do not write it yourself.
+
+In Kotlin, wrap debug logs in `if (BuildConfig.DEBUG)`; `Log.d` alone also
+prints in release builds. Do not log comment text there.
+
 ### 6. Cache operation labels
 
 Repository-level caches that suppress redundant network requests should include
