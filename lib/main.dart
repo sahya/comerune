@@ -663,6 +663,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
           _timelineStore.addAll(messages);
         }
       },
+      // Issue #1068: stop once older comments would only be dropped.
+      isTimelineFull: () => _timelineStore.isAtCapacity,
     );
     _timeshiftFetchStarter = TimeshiftFetchStarter(
       enabled: kTimeshiftFetchEnabled,
@@ -674,6 +676,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
       fetchInitial: _timeshiftFetchController.fetchInitial,
       cancelAndReset: _timeshiftFetchController.cancelAndReset,
       cancel: _timeshiftFetchController.cancel,
+      // Issue #1068: a minimum, because the select screen sets the live
+      // capacity again on every connect and reconnect.
+      setMinimumTimelineCapacity: _timelineStore.setMinimumCapacity,
       lookUpViewUri: (String lv) async => _timeshiftViewUriResolver.resolve(
         lv: lv,
         userSession: await widget.userSessionStore.load(),
