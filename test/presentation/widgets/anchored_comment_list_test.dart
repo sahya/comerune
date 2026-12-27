@@ -97,6 +97,62 @@ void main() {
     });
   });
 
+  group('NewestFirstListAnchor', () {
+    List<AppMessage> newestFirst(int from, int to) =>
+        _messages(from, to).reversed.toList();
+
+    test('measures from the first row until moved, whatever arrives', () {
+      final NewestFirstListAnchor anchor = NewestFirstListAnchor();
+
+      expect(anchor.resolve(newestFirst(500, 700)), 0);
+      expect(anchor.resolve(newestFirst(500, 720)), 0);
+      expect(anchor.resolve(newestFirst(0, 720)), 0);
+    });
+
+    test('keeps the row it was moved to when comments arrive on either side, '
+        'and the next older one when it is hidden', () {
+      final NewestFirstListAnchor anchor = NewestFirstListAnchor();
+      expect(anchor.moveTo(newestFirst(0, 700), 299), 299);
+
+      expect(anchor.resolve(newestFirst(0, 710)), 309);
+      expect(anchor.resolve(newestFirst(5, 710)), 309);
+      expect(
+        anchor.resolve(newestFirst(0, 710)..removeAt(309)),
+        309,
+        reason: 'comment 400 is hidden, so 399 is there now',
+      );
+    });
+
+    test('leaves enough rows below it', () {
+      final NewestFirstListAnchor anchor = NewestFirstListAnchor();
+      const int enough = CommentListAnchor.minimumRowsBelow;
+      expect(anchor.moveTo(newestFirst(0, 700), 699), 700 - enough);
+      // Everything from the row down was dropped.
+      expect(anchor.resolve(newestFirst(400, 1000)), 600 - enough);
+      // Too short a list to measure from another row.
+      expect(anchor.moveTo(newestFirst(0, 50), 30), 0);
+      expect(anchor.resolve(newestFirst(0, 700)), 0);
+    });
+
+    test('goes back to the first row', () {
+      final NewestFirstListAnchor anchor = NewestFirstListAnchor();
+      final List<AppMessage> messages = newestFirst(0, 700);
+      final List<AppMessage> more = newestFirst(0, 710);
+
+      anchor.moveTo(messages, 300);
+      anchor.moveTo(messages, 0);
+      expect(anchor.resolve(more), 0);
+
+      anchor.moveTo(messages, 300);
+      anchor.clear();
+      expect(anchor.resolve(more), 0);
+
+      anchor.moveTo(messages, 300);
+      expect(anchor.resolve(const <AppMessage>[]), 0);
+      expect(anchor.resolve(more), 0);
+    });
+  });
+
   group('AnchoredCommentList', () {
     testWidgets('shows every row in order on both sides of the anchor, inside '
         'the screen padding', (WidgetTester tester) async {

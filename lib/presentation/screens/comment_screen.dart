@@ -770,6 +770,9 @@ class _CommentScreenState extends State<CommentScreen>
   /// added above them.
   final CommentListAnchor _listAnchor = CommentListAnchor();
 
+  /// The same for the newest-first list, after going to a minute of the chart.
+  final NewestFirstListAnchor _newestFirstListAnchor = NewestFirstListAnchor();
+
   /// The row scroll offset 0 belongs to, as of the last build.
   int _listAnchorIndex = 0;
 
@@ -1535,6 +1538,7 @@ class _CommentScreenState extends State<CommentScreen>
 
     if (oldWidget.programInfo.lv != widget.programInfo.lv) {
       _autoScrollEnabled = true;
+      _newestFirstListAnchor.clear();
       _pinnedMessageIds.clear();
       // Reset NG-protection state when switching to a different program so
       // that the AppBar badge / throttle window do not leak across lv
@@ -3495,13 +3499,17 @@ class _CommentScreenState extends State<CommentScreen>
           final List<AppMessage> sortedMessages = _applySortOrder(
             searchedMessages,
           );
-          // Search results are a list of their own, and newest-first lists
-          // get older comments at the end, so neither needs an anchor. Until
+          // Search results are a list of their own and need no anchor. Until
           // something is typed, search shows the same list as before.
-          _listAnchorIndex = _usesListAnchor
-              ? _listAnchor.resolve(sortedMessages)
-              : 0;
-          if (_usesListAnchor &&
+          final bool ascending = _sortOrder == CommentSortOrder.ascending;
+          if (_showsSearchResults) {
+            _listAnchorIndex = 0;
+          } else if (ascending) {
+            _listAnchorIndex = _listAnchor.resolve(sortedMessages);
+          } else {
+            _listAnchorIndex = _newestFirstListAnchor.resolve(sortedMessages);
+          }
+          if (ascending &&
               _listAnchor.wasLost &&
               _autoScrollEnabled &&
               !_isSearching) {
@@ -5532,7 +5540,11 @@ class _CommentScreenState extends State<CommentScreen>
       return true;
     }
 
-    return _scrollController.position.pixels <= _autoScrollResumeThreshold;
+    // The first row is above offset 0 while the list is measured from another.
+    final double distanceToTop =
+        _scrollController.position.pixels -
+        _scrollController.position.minScrollExtent;
+    return distanceToTop <= _autoScrollResumeThreshold;
   }
 
   Future<void> _loadPresetNgWordsFromAsset() async {
@@ -6091,24 +6103,24 @@ class _CommentScreenState extends State<CommentScreen>
     // Use the first message in chronological order (before sorting).
     final DateTime first = visibleMessages.first.timestamp;
 
-    int targetIndex = -1;
-    for (int i = 0; i < sorted.length; i++) {
-      final int minute = sorted[i].timestamp.difference(first).inMinutes;
-      if (minute >= minuteOffset) {
-        targetIndex = i;
-        break;
-      }
-    }
-
-    if (targetIndex < 0) {
+    // The first comment of the minute, or of the next one that has any.
+    final int chronologicalIndex = visibleMessages.indexWhere(
+      (AppMessage message) =>
+          message.timestamp.difference(first).inMinutes >= minuteOffset,
+    );
+    if (chronologicalIndex < 0) {
       return;
     }
+    final bool ascending = _sortOrder == CommentSortOrder.ascending;
+    final int targetIndex = ascending
+        ? chronologicalIndex
+        : sorted.length - 1 - chronologicalIndex;
 
     if (!_scrollController.hasClients) {
       return;
     }
 
-    if (!_usesListAnchor) {
+    if (_showsSearchResults) {
       // Estimate position: each comment row is roughly commentFontSize * 2.5.
       final double estimatedRowHeight = widget.commentFontSize * 2.5;
       final double targetOffset = (targetIndex * estimatedRowHeight).clamp(
@@ -6123,13 +6135,18 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    // Otherwise the next comment would take the reader back to the latest.
-    _autoScrollEnabled = false;
     _restartListAt(sorted, targetIndex);
+    // Otherwise the next comment would take the reader back to the latest.
+    // Set after the jump above, which can look like reaching the latest while
+    // the list has not been laid out again.
+    _autoScrollEnabled = false;
+    // The rest of the minute follows the first comment, so that one goes to the
+    // top, or to the bottom when later comments are above it.
     _settleAt(
       () => AnchoredCommentList.offsetOfRow(
         _listAnchorKey,
         targetIndex - _listAnchorIndex,
+        atBottom: !ascending,
       ),
     );
   }
@@ -6137,19 +6154,23 @@ class _CommentScreenState extends State<CommentScreen>
   bool get _showsSearchResults =>
       _isSearching && _normalizedSearchQuery.isNotEmpty;
 
-  bool get _usesListAnchor =>
-      _sortOrder == CommentSortOrder.ascending && !_showsSearchResults;
-
-  /// Shows [messages] from the row at [index], or from one a little before it
-  /// near the end of the list, without laying out the rows on the way.
-  void _restartListAt(List<AppMessage> messages, int index) {
+  /// Shows [messages], in the order of the list, from [offset] below the row at
+  /// [index], or below one a little before it near the end of the list, without
+  /// laying out the rows on the way. Not for search results.
+  void _restartListAt(
+    List<AppMessage> messages,
+    int index, {
+    double offset = 0,
+  }) {
     setState(() {
       _listAnchorKey = GlobalKey();
-      if (_usesListAnchor) {
+      if (_sortOrder == CommentSortOrder.ascending) {
         _listAnchor.moveTo(messages, index);
+      } else {
+        _newestFirstListAnchor.moveTo(messages, index);
       }
     });
-    _scrollController.jumpTo(0);
+    _scrollController.jumpTo(offset);
   }
 
   /// Jumps to [target] after the next frame, and again while laying out the
@@ -6457,18 +6478,27 @@ class _CommentScreenState extends State<CommentScreen>
     final bool ascending = _sortOrder == CommentSortOrder.ascending;
     double edge() => ascending ? position.maxScrollExtent : 0;
 
-    final double distance = (edge() - position.pixels).abs();
-    if (distance > position.viewportDimension * _maxAnimatedScreens &&
-        !_showsSearchResults) {
-      final List<AppMessage> messages = widget.messages
-          .where(_shouldDisplayMessage)
-          .toList(growable: false);
+    final double distance = ascending
+        ? (position.maxScrollExtent - position.pixels).abs()
+        : (position.pixels - position.minScrollExtent).abs();
+    final bool isFar =
+        distance > position.viewportDimension * _maxAnimatedScreens;
+    // The newest-first list goes back to being measured from its first row.
+    final bool leavesAnchor = !ascending && _listAnchorIndex > 0;
+    if ((isFar || leavesAnchor) && !_showsSearchResults) {
+      final List<AppMessage> messages = _applySortOrder(
+        widget.messages.where(_shouldDisplayMessage).toList(growable: false),
+      );
       if (messages.isNotEmpty) {
-        _restartListAt(messages, messages.length - 1);
-        if (ascending) {
+        _restartListAt(
+          messages,
+          ascending ? messages.length - 1 : 0,
+          offset: isFar ? 0 : distance,
+        );
+        if (isFar) {
           _settleAt(edge);
+          return;
         }
-        return;
       }
     }
 
