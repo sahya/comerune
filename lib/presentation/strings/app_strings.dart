@@ -209,7 +209,9 @@ final class SettingsStrings {
   // セクション: アカウント
   String get accountSectionTitle => 'ニコニコアカウント';
   String get accountLoggedInLabel => 'ログイン済み';
-  String get accountLoginRequired => 'コメント取得にはログインが必要です';
+  String get accountLoginNotRequired => '放送中の公開番組のコメントは、ログインしなくても見られます。';
+  String get accountLoginRequired =>
+      'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。';
   String get accountLoginButton => 'ニコニコにログイン';
   String get accountLogoutButton => 'ログアウト';
   String get logoutDialogTitle => 'ログアウト';
@@ -784,8 +786,20 @@ final class ExtendBroadcastStrings {
   /// 延長 API 成功時の SnackBar 文言。
   String success(int minutes) => '放送を $minutes 分延長しました';
 
-  /// 延長 API 失敗時の SnackBar 文言（成功 / 失敗の 2 値のみ表示）。
+  /// 延長されなかったことが確かなときの SnackBar 文言。
   String get failure => '放送を延長できませんでした';
+
+  /// ユーザーが知らないうちに延びていたため、送らなかったときの SnackBar 文言
+  /// （Issue #888）。
+  String alreadyExtended(int minutes) =>
+      '放送はすでに $minutes 分延びています。足りないときは、もう一度延長してください';
+
+  /// 延長が通ったかどうか分からないときの SnackBar 文言（Issue #888）。
+  String get unconfirmed => '延長できたか確認できません。放送の終了時刻を確かめてください';
+
+  /// 前の延長の結果がまだ分からないため、送らなかったときの SnackBar 文言
+  /// （Issue #888）。
+  String get stillChecking => '前の延長の結果を確認しています。1 分ほど待ってから、もう一度延長してください';
 }
 
 /// Issue #875: 自動延長機能のメニュー項目で使う文字列。
@@ -797,12 +811,17 @@ final class AutoExtendBroadcastStrings {
   String get menuItem => '自動延長';
 
   /// 自動延長 API 成功時にコメ欄へ流すシステムメッセージ文言。
-  /// `{minutes}` は実際に伸びた分数。
+  /// `{minutes}` は終了時刻が実際に延びた分数。
   String successMessage(int minutes) => '自動延長が成功しました（+$minutes 分）';
 
-  /// 自動延長 API がリトライ全失敗した時にコメ欄へ流すメッセージ。
+  /// 自動延長を断られたか、番組情報を確かめられず送らなかった時にコメ欄へ
+  /// 流すメッセージ。
   /// 個別の理由（上限到達 / ネットワーク等）は付記せず簡潔に通知する
   /// ことで、ユーザーが「自分で対処すべきこと」（手動延長／放送終了）
   /// に集中できるようにする。
   String get failureMessage => '自動延長に失敗しました';
+
+  /// 延長を送ったが、延びたかどうかを確かめられなかった時にコメ欄へ流す
+  /// メッセージ。延びている場合もあるので、失敗とは言わない（Issue #888）。
+  String get unconfirmedMessage => '自動延長できたか確認できません。放送の終了時刻を確かめてください';
 }

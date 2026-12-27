@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
@@ -135,6 +136,36 @@ void main() {
 
     expect(supervisor.status, ConnectionStatus.ended);
     expect(userStops, 1);
+  });
+
+  testWidgets('hands the extension guard to the comment screen (Issue #888)', (
+    WidgetTester tester,
+  ) async {
+    final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+      readProgramInfo:
+          ({required String programId, required String userSession}) async =>
+              throw UnimplementedError(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: ConnectionSupervisor(),
+          broadcastExtensionGuard: guard,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(inputField(), 'lv345678901');
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<CommentScreen>(find.byType(CommentScreen))
+          .broadcastExtensionGuard,
+      same(guard),
+    );
   });
 
   testWidgets('shows and removes the reason why an ended program cannot be '
@@ -1121,7 +1152,19 @@ void main() {
       find.byKey(const Key('login-status-banner-required')),
       findsOneWidget,
     );
-    expect(find.text('ログインが必要です。タップして設定を開く'), findsOneWidget);
+    expect(find.text('ログインすると、投稿やフォロー一覧を使えます'), findsOneWidget);
+    // Login is optional, so the banner must not look like a warning.
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    // One button that says once what it is and what a tap opens.
+    expect(
+      tester.getSemantics(find.text('ログインすると、投稿やフォロー一覧を使えます')),
+      isSemantics(
+        label: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
+        isButton: true,
+        hasTapAction: true,
+      ),
+    );
   });
 
   testWidgets('shows logged-in banner when session exists', (

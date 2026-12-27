@@ -13,6 +13,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../app_logging.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
+import '../../application/broadcast/broadcast_extension_guard.dart';
+import '../../application/broadcast/manual_broadcast_extender.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
@@ -51,6 +53,7 @@ import '../widgets/anchored_comment_list.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
 import '../widgets/extend_broadcast_dialog.dart';
+import '../widgets/extend_broadcast_result_snack_bar.dart';
 import '../widgets/first_connect_retry_banner.dart';
 import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
@@ -618,6 +621,7 @@ class CommentScreen extends StatefulWidget {
     this.timeshiftFetchController,
     this.timeshiftUnavailableReason,
     this.broadcastControlRepository,
+    this.broadcastExtensionGuard,
     this.clock,
     this.recentBroadcastStats,
   });
@@ -730,6 +734,11 @@ class CommentScreen extends StatefulWidget {
   /// slide-to-end control on the program list, so both entry points share
   /// the same niconico segment API client.
   final BroadcastControlRepository? broadcastControlRepository;
+
+  /// Issue #888: optional; without it the broadcast is never extended
+  /// automatically. Outlives the screen, so that opening it again does not
+  /// extend the same end time twice.
+  final BroadcastExtensionGuard? broadcastExtensionGuard;
 
   /// Clock abstraction used for the NG-protection snackbar throttle window.
   ///
@@ -845,9 +854,20 @@ class _CommentScreenState extends State<CommentScreen>
   late bool _autoExtendBroadcastEnabled = widget.autoExtendBroadcastEnabled;
 
   /// Issue #876: 自動延長 Timer 管理コントローラー。`broadcastControlRepository`
-  /// が wired な場合のみ生成される（未配線環境＝テスト/最小ホストでは
+  /// と `broadcastExtensionGuard` が wired な場合のみ生成される（未配線環境では
   /// `null`）。State から所有して initState で生成、dispose で解放。
   AutoExtendBroadcastController? _autoExtendController;
+
+  /// Issue #888: what is known about the extensions sent, shared by the manual
+  /// and the automatic one. Hosts that wire none get one for this screen, so
+  /// that the manual extension still works.
+  late final BroadcastExtensionGuard _extensionGuard =
+      widget.broadcastExtensionGuard ??
+      BroadcastExtensionGuard(
+        readProgramInfo:
+            ({required String programId, required String userSession}) async =>
+                throw UnsupportedError('no program information'),
+      );
 
   /// 自動延長 UI 一時非表示フラグ（Issue #876）。
   ///
@@ -1252,16 +1272,17 @@ class _CommentScreenState extends State<CommentScreen>
     WidgetsBinding.instance.addObserver(this);
 
     // Issue #876: instantiate the auto-extend controller only when a
-    // BroadcastControlRepository is wired. Test / minimal hosts that
-    // omit the repository skip the controller entirely; the Switch row
-    // is hidden in that case anyway (`canEndBroadcast` ガード).
+    // BroadcastControlRepository and a BroadcastExtensionGuard are wired.
+    // Test / minimal hosts that omit them skip the controller entirely.
     final BroadcastControlRepository? repo = widget.broadcastControlRepository;
-    if (repo != null) {
+    final BroadcastExtensionGuard? guard = widget.broadcastExtensionGuard;
+    if (repo != null && guard != null) {
       // i18n 済の表示文字列は presentation 層 (AppStrings) から取り、
       // controller 自体は presentation 層に依存しない設計にする
       // （application → presentation の逆方向 import を避ける）。
       _autoExtendController = AutoExtendBroadcastController(
         repository: repo,
+        guard: guard,
         emitMessage: (AppMessage message) {
           widget.callbacks.onAutoExtendSystemMessage?.call(message);
         },
@@ -1270,6 +1291,7 @@ class _CommentScreenState extends State<CommentScreen>
         },
         successMessageBuilder: AppStrings.autoExtendBroadcast.successMessage,
         failureMessage: AppStrings.autoExtendBroadcast.failureMessage,
+        unconfirmedMessage: AppStrings.autoExtendBroadcast.unconfirmedMessage,
       );
       _evaluateAutoExtendController();
     }
@@ -4601,11 +4623,8 @@ class _CommentScreenState extends State<CommentScreen>
     // Issue #876: re-evaluate the auto-extend Timer on every connection
     // status change so the `isOnAir` gate inside
     // [_evaluateAutoExtendController] correctly cancels the Timer for
-    // `ended` / `failed` / `stopped` transitions. Calling this on every
-    // status change is safe — the controller's internal diff-check
-    // turns redundant updates into no-ops, and we explicitly want the
-    // network-failure path to disable the Timer too (a Timer fired on
-    // a failed connection would burn 3 retries against a dead session).
+    // `ended` / `stopped` transitions. Calling this on every status change is
+    // safe: the controller turns redundant updates into no-ops.
     _evaluateAutoExtendController();
   }
 
@@ -5238,9 +5257,9 @@ class _CommentScreenState extends State<CommentScreen>
   /// `enabled` is gated on:
   /// - the user being the broadcaster of the active program
   /// - the user-facing Switch being ON (Issue #875)
-  /// - the connection currently being on-air (gates against ended /
-  ///   failed / stopped states so a Timer armed for `endAt - 5min`
-  ///   does not fire after the broadcast is already over).
+  /// - the connection not being ended or stopped by the user. A failed one
+  ///   does not count: the broadcast may well go on, and the controller asks
+  ///   the server before it extends (Issue #888).
   void _evaluateAutoExtendController() {
     final AutoExtendBroadcastController? controller = _autoExtendController;
     if (controller == null) {
@@ -5248,9 +5267,7 @@ class _CommentScreenState extends State<CommentScreen>
     }
     final ConnectionStatus status = widget.connectionSupervisor.status;
     final bool isOnAir =
-        status != ConnectionStatus.ended &&
-        status != ConnectionStatus.failed &&
-        status != ConnectionStatus.stopped;
+        status != ConnectionStatus.ended && status != ConnectionStatus.stopped;
     controller.update(
       enabled: _isBroadcaster && _autoExtendBroadcastEnabled && isOnAir,
       programId: widget.programInfo.lv,
@@ -5259,10 +5276,11 @@ class _CommentScreenState extends State<CommentScreen>
     );
   }
 
-  /// Issue #876: pause the Timer when the app goes to background and
-  /// resume on return. Without this, the OS may freeze background
-  /// timers (Android) or fire them with delayed semantics that leak
-  /// into the next foreground session.
+  /// Issue #876: pause the Timer when the app is no longer visible and
+  /// resume on return. `inactive` alone (notification shade, split screen)
+  /// leaves it running, since the app is still on the screen (Issue #888).
+  /// Without the pause, the OS may freeze background timers (Android) or fire
+  /// them with delayed semantics that leak into the next foreground session.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -5275,6 +5293,7 @@ class _CommentScreenState extends State<CommentScreen>
       case AppLifecycleState.resumed:
         controller.resume();
       case AppLifecycleState.inactive:
+        break;
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
@@ -5336,9 +5355,9 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Opens the "放送を延長" dialog and dispatches the extension API call
-  /// for the currently viewed program (Issue #872). Surfaces success /
-  /// failure as a 2-値 SnackBar; intentionally does not differentiate
-  /// error codes (kept as a follow-up scope).
+  /// for the currently viewed program (Issue #872), then tells the result in a
+  /// SnackBar. The error codes are intentionally not told apart, but an
+  /// extension that may have gone through is not called a failure (Issue #888).
   Future<void> _extendBroadcastFromMenu() async {
     if (_isExtendingBroadcast) {
       return;
@@ -5360,49 +5379,44 @@ class _CommentScreenState extends State<CommentScreen>
     setState(() {
       _isExtendingBroadcast = true;
     });
+    final String programId = widget.programInfo.lv;
+    final BroadcastExtensionGuard guard = _extensionGuard;
+    final DateTime? knownEndAt = guard.latestEndAt(programId);
+    ManualExtensionResult result = const ManualExtensionResult(
+      ManualExtensionStatus.unconfirmed,
+    );
     try {
       final ExtendBroadcastDialogResult? outcome =
           await showExtendBroadcastDialog(
             context,
             onConfirm: (int minutes) async {
-              final BroadcastControlResult result = await repo.extendBroadcast(
-                programId: widget.programInfo.lv,
-                userSession: _commentPostUserSession,
-                minutes: minutes,
-              );
-              // Issue #876: propagate the server-authoritative new
-              // end time upstream so `FollowProgram.endAt` updates and
-              // the auto-extend controller can re-schedule. Closes the
-              // #872 follow-up TODO.
-              final int? endTimeSec = result.endTime;
-              if (result.success && endTimeSec != null) {
-                final DateTime newEndAt = DateTime.fromMillisecondsSinceEpoch(
-                  endTimeSec * 1000,
-                );
-                widget.callbacks.onBroadcastEndTimeExtended?.call(newEndAt);
+              result =
+                  await ManualBroadcastExtender(
+                    repository: repo,
+                    guard: guard,
+                  ).extend(
+                    programId: programId,
+                    userSession: _commentPostUserSession,
+                    minutes: minutes,
+                    knownEndAt: knownEndAt,
+                  );
+              // Issue #876: hand the new end time to the host, so that
+              // `FollowProgram.endAt` updates and the auto-extend controller
+              // re-schedules.
+              final DateTime? endAt = guard.latestEndAt(programId);
+              if (mounted && endAt != null && endAt != knownEndAt) {
+                widget.callbacks.onBroadcastEndTimeExtended?.call(endAt);
               }
-              return result.success;
+              return result.status == ManualExtensionStatus.extended;
             },
           );
       if (!mounted || outcome == null) {
         // null = ユーザーがキャンセル。SnackBar は出さない。
         return;
       }
-      final ExtendBroadcastStrings strings = AppStrings.extendBroadcast;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            key: outcome.success
-                ? const Key('extend-broadcast-success-snackbar')
-                : const Key('extend-broadcast-failure-snackbar'),
-            content: Text(
-              outcome.success
-                  ? strings.success(outcome.minutes)
-                  : strings.failure,
-            ),
-          ),
-        );
+        ..showSnackBar(extendBroadcastResultSnackBar(result));
     } finally {
       if (mounted) {
         setState(() {

@@ -19,7 +19,14 @@ void main() {
 
     test('アカウントセクションのラベル・ボタンが既存の文言と一致する', () {
       expect(AppStrings.settings.accountLoggedInLabel, 'ログイン済み');
-      expect(AppStrings.settings.accountLoginRequired, 'コメント取得にはログインが必要です');
+      expect(
+        AppStrings.settings.accountLoginNotRequired,
+        '放送中の公開番組のコメントは、ログインしなくても見られます。',
+      );
+      expect(
+        AppStrings.settings.accountLoginRequired,
+        'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。',
+      );
       expect(AppStrings.settings.accountLoginButton, 'ニコニコにログイン');
       expect(AppStrings.settings.accountLogoutButton, 'ログアウト');
     });
