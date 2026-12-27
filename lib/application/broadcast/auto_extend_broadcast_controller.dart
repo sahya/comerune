@@ -263,7 +263,17 @@ class AutoExtendBroadcastController {
     _isChecking = true;
     final int generation = _generation;
     final DateTime? endAtBefore = guard.latestEndAt(_programId);
-    final _NextStep next = await _checkOnce(generation);
+    _NextStep next;
+    try {
+      next = await _checkOnce(generation);
+    } on Object catch (error) {
+      // Only a host callback can throw here. Go on, so that one failure does
+      // not stop the extension for the rest of the broadcast.
+      appDebugLogLazy(
+        () => '[$_logName] the check failed: ${error.runtimeType}',
+      );
+      next = _NextStep.recheck;
+    }
     if (generation != _generation) {
       return;
     }
@@ -410,6 +420,15 @@ class AutoExtendBroadcastController {
     guard.finishSending(record, result.outcome);
     _noteNewEndAt(record, result);
     if (generation != _generation) {
+      // The Switch was turned OFF or the app was hidden meanwhile. What the
+      // extension did still has to be told; a check that started since then
+      // does so itself.
+      if (!_disposed &&
+          !_isChecking &&
+          _programId == programId &&
+          _hasResultToReport()) {
+        _reportResult();
+      }
       return _NextStep.stop;
     }
     _unchangedReads = 0;

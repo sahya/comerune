@@ -94,6 +94,22 @@ void main() {
       });
     });
 
+    test('goes on when the host fails to take a message', () {
+      fakeAsync((FakeAsync async) {
+        final _Server server = _Server(async);
+        final _Host host = _Host(async, server)..throwsOnMessage = true;
+
+        host.update();
+        async.elapse(const Duration(minutes: 26));
+        expect(server.sends, hasLength(1));
+
+        host.throwsOnMessage = false;
+        async.elapse(const Duration(minutes: 30));
+        expect(server.sends, hasLength(2));
+        expect(host.contents, <String>['成功 +30 分']);
+      });
+    });
+
     test('disable cancels any scheduled timer', () {
       fakeAsync((FakeAsync async) {
         final _Server server = _Server(async);
@@ -594,10 +610,44 @@ void main() {
         });
       });
 
-      test('a result that arrives while paused is told on return', () {
+      test('a result is told even when paused or switched OFF meanwhile', () {
+        for (final bool isPause in <bool>[true, false]) {
+          fakeAsync((FakeAsync async) {
+            final _Server server = _Server(async)
+              ..latency = const Duration(seconds: 5);
+            final _Host host = _Host(async, server);
+
+            host.update();
+            async.elapse(const Duration(minutes: 25, seconds: 21));
+            if (isPause) {
+              host.controller.pause();
+            } else {
+              host.update(enabled: false);
+            }
+            async.elapse(const Duration(minutes: 1));
+            expect(host.contents, <String>['成功 +30 分']);
+            expect(host.updatedEnds, hasLength(1));
+
+            if (isPause) {
+              host.controller.resume();
+            } else {
+              host.update();
+            }
+            async.elapse(const Duration(minutes: 28));
+            expect(server.sends, hasLength(1));
+            expect(host.messages, hasLength(1));
+          });
+        }
+      });
+
+      test('an unknown result is looked up on return', () {
         fakeAsync((FakeAsync async) {
           final _Server server = _Server(async)
-            ..latency = const Duration(seconds: 5);
+            ..latency = const Duration(seconds: 5)
+            ..respond = (_Server s) {
+              s.extend();
+              return _unknown;
+            };
           final _Host host = _Host(async, server);
 
           host.update();
@@ -728,7 +778,12 @@ class _Host {
     controller = AutoExtendBroadcastController(
       repository: server,
       guard: guard ?? BroadcastExtensionGuard(readProgramInfo: server.read),
-      emitMessage: messages.add,
+      emitMessage: (AppMessage message) {
+        if (throwsOnMessage) {
+          throw StateError('no timeline');
+        }
+        messages.add(message);
+      },
       onEndTimeUpdated: updatedEnds.add,
       successMessageBuilder: (int minutes) => '成功 +$minutes 分',
       failureMessage: '失敗',
@@ -741,6 +796,7 @@ class _Host {
 
   late final AutoExtendBroadcastController controller;
   late final DateTime _endAt;
+  bool throwsOnMessage = false;
   final List<AppMessage> messages = <AppMessage>[];
   final List<DateTime> updatedEnds = <DateTime>[];
 
