@@ -599,6 +599,47 @@ void main() {
       expect(eventTypes, isEmpty);
     });
 
+    test('logs whether a failure came after the stream had started '
+        '(#334)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => server.close(force: true));
+      final Uri viewUri = Uri.parse(
+        'http://${server.address.host}:${server.port}/view',
+      );
+      server.listen((HttpRequest request) {
+        if (request.uri.path == '/view') {
+          request.response.add(
+            _delimit(
+              _encodeChunkedEntrySegment(
+                segmentUri: viewUri.replace(path: '/segment').toString(),
+              ),
+            ),
+          );
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+        request.response.close();
+      });
+      final NdgrClient client = NdgrClient();
+      addTearDown(client.dispose);
+
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        await expectLater(
+          client.connect(viewUri),
+          throwsA(isA<HttpException>()),
+        );
+      });
+
+      expect(logs, <String>[
+        '[NdgrClient] NDGR request failed: HTTP 404 (phase=segment)',
+        '[NdgrClient] NDGR stream failed: HttpException (connected=true)',
+      ]);
+    });
+
     test('logs a failure without the URL (#334)', () async {
       final HttpServer server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,

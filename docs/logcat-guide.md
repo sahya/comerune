@@ -145,6 +145,7 @@ adb logcat -d -v time -b crash
 
 | 状態 | 意味 |
 |---|---|
+| `IDLE` | 接続していない。止まった後に接続し直すと、いったんこの状態を通る |
 | `CONNECTING_SESSION_WS` | 接続先を調べている。番組情報の取得と、視聴 WebSocket への切り替えを含む |
 | `RESOLVING_ENDPOINTS` | 接続先がわかり、コメントサーバーにつないでいる |
 | `STREAMING_NDGR` / `STREAMING_LEGACY` | NDGR / 旧方式でコメントを受信している |
@@ -154,7 +155,7 @@ adb logcat -d -v time -b crash
 - `reconnects` は、受信を始めた後につなぎ直した回数です。接続が安定すると 0 に戻ります。`-> RECONNECTING` の行には、これから試す回を含みません。
 - `firstConnectRetries` は、受信を始める前の失敗をやり直した回数です（最大 3 回）。
 - つなぎ直しに失敗しても、`RECONNECTING` のまま次を試す間は、この行は出ません。1 回ごとの失敗は、`[NdgrClient]` と `[LegacyCommentClient]` の行で確かめます。
-- `error=NDGR_STREAM_FAILED` か `error=LEGACY_WS_FAILED` の直前に失敗の行がなければ、サーバーが接続を閉じたか、1 回の試行の制限時間を超えています。
+- `error=NDGR_STREAM_FAILED` か `error=LEGACY_WS_FAILED` の直前に `[NdgrClient]` か `[LegacyCommentClient]` の行がなければ、サーバーが接続を閉じたか、1 回の試行の制限時間を超えています。
 
 ### フォロー
 
@@ -227,6 +228,16 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | `NDGR_STREAM_FAILED` | NDGR の接続または受信 |
 | `LEGACY_WS_FAILED` | 旧方式の接続または受信 |
 | `UNKNOWN_DISCONNECT_REASON` | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。届いた理由は、logcat の `[SessionWsClient] disconnect: unknown reason=` で確認する |
+
+次のコードは、接続の失敗ではなく、つながなかった理由や終わった理由を表します。`[ConnectionSupervisor] status:` の `error=` にも出ます。
+
+| コード | 意味 |
+|---|---|
+| `USER_STOPPED` | 利用者が止めた |
+| `BROADCAST_ENDED` | 放送が終わった、または終わっていた |
+| `PROGRAM_NOT_FOUND` | その番組 ID の番組がない |
+| `LOGIN_REQUIRED` | 視聴にログインが必要 |
+| `NOT_WATCHABLE` | 視聴が許可されていない |
 
 ## 5. 再現時のチェックリスト
 
