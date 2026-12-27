@@ -1831,6 +1831,18 @@ class _CommentScreenState extends State<CommentScreen>
       _commentInputExpanded &&
       widget.commentPostController != null;
 
+  /// How far the floating buttons sit from the bottom of the comment list.
+  ///
+  /// Keeps them above the system navigation buttons. The stats panel and the
+  /// input bar reserve that space themselves when they are below the list.
+  double _floatingButtonBottom(BuildContext context) {
+    const double margin = 12;
+    if (_pendingStats != null || _isCommentInputBarShown) {
+      return margin;
+    }
+    return margin + MediaQuery.paddingOf(context).bottom;
+  }
+
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
   /// UX-1). Posted in a post-frame callback so callers from inside a
@@ -3839,10 +3851,11 @@ class _CommentScreenState extends State<CommentScreen>
                                 Positioned(
                                   right: 12,
                                   bottom:
-                                      _shouldShowCommentPostFab ||
-                                          _shouldShowReconnectFab(status)
-                                      ? 72
-                                      : 12,
+                                      _floatingButtonBottom(context) +
+                                      (_shouldShowCommentPostFab ||
+                                              _shouldShowReconnectFab(status)
+                                          ? 60
+                                          : 0),
                                   child: FloatingActionButton.small(
                                     key: const Key('scroll-to-latest-button'),
                                     onPressed: _scrollToLatest,
@@ -3857,15 +3870,17 @@ class _CommentScreenState extends State<CommentScreen>
                               if (_shouldShowCommentPostFab)
                                 Positioned(
                                   right: 12,
-                                  bottom: 12,
+                                  bottom: _floatingButtonBottom(context),
                                   child: CommentPostFab(
                                     onPressed: _expandCommentInput,
                                   ),
                                 ),
                               if (_shouldShowReconnectFab(status))
                                 Positioned(
-                                  right: 12,
-                                  bottom: 12,
+                                  // Beside the post button, not above it: the
+                                  // list is low while the stats panel is open.
+                                  right: _shouldShowCommentPostFab ? 72 : 12,
+                                  bottom: _floatingButtonBottom(context),
                                   child: _ReconnectFab(
                                     key: const Key('reconnect-button'),
                                     onPressed:
