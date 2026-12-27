@@ -1280,11 +1280,11 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         '[SessionWsClientAdapter] watch page for the fallback: '
         '${page.status.name}',
       );
-    }
-    if (webSocketUrl != null) {
-      // The page lets this user watch, so a failure from here on is not
-      // about the login or the right to watch.
-      permanentFailureKind = null;
+      if (webSocketUrl != null) {
+        // The page lets this user watch, so a failure from here on is not
+        // about the login or the right to watch.
+        permanentFailureKind = null;
+      }
     }
     final session_impl.SessionWsClient client = session_impl.SessionWsClient(
       lv: lv,

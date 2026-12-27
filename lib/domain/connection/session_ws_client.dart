@@ -1013,6 +1013,12 @@ class SessionWsMessageParser {
   };
 
   static SessionEndpointResolution extractEndpoints(Object? payload) {
+    // Names a server for on-screen games, which carries no comments. It comes
+    // next to `messageServer`, in an order that is not promised (Issue #1109).
+    if (payload is Map<String, dynamic> &&
+        payload['type'] == 'akashicMessageServer') {
+      return const SessionEndpointResolution();
+    }
     final List<String> texts = <String>[];
     _collectStrings(payload, texts);
 
