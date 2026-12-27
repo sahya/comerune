@@ -211,7 +211,7 @@ final class SettingsStrings {
   String get accountLoggedInLabel => 'ログイン済み';
   String get accountLoginNotRequired => '放送中の公開番組のコメントは、ログインしなくても見られます。';
   String get accountLoginRequired =>
-      'コメントの投稿、フォロー中の放送、終了した番組のコメントには、ログインが必要です。';
+      'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。';
   String get accountLoginButton => 'ニコニコにログイン';
   String get accountLogoutButton => 'ログアウト';
   String get logoutDialogTitle => 'ログアウト';

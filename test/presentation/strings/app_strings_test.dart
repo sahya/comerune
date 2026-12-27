@@ -25,7 +25,7 @@ void main() {
       );
       expect(
         AppStrings.settings.accountLoginRequired,
-        'コメントの投稿、フォロー中の放送、終了した番組のコメントには、ログインが必要です。',
+        'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。',
       );
       expect(AppStrings.settings.accountLoginButton, 'ニコニコにログイン');
       expect(AppStrings.settings.accountLogoutButton, 'ログアウト');
