@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../../app_logging.dart';
 import '../../data/connection/timeshift_view_uri_resolver.dart';
 import 'timeshift_fetch_controller.dart';
@@ -6,13 +8,26 @@ import 'timeshift_fetch_controller.dart';
 typedef TimeshiftViewUriLookup =
     Future<TimeshiftViewUriResult> Function(String lv);
 
+/// Why the comments of an ended program could not be fetched, as far as the
+/// user can act on it.
+enum TimeshiftUnavailableReason {
+  /// The user has to log in first.
+  notLoggedIn,
+
+  /// The user has no right to watch this timeshift right now.
+  notWatchable,
+
+  /// Anything else, such as a network failure or a timeout.
+  failed,
+}
+
 /// Decides when to start the timeshift (ended program) comment fetch.
 ///
 /// Sits between connection events and [TimeshiftFetchController]:
 ///
 /// - When the program info had no view URI (Issue #654), looks it up and
-///   reports a failure through [onUnavailable] (the caller shows it at most
-///   once per program).
+///   keeps the reason of a failure in [unavailableReason] until the next
+///   connection.
 /// - Runs at most one lookup per program switch, and drops a lookup result
 ///   when the user has switched to another program meanwhile (even when
 ///   they switched back to the same program).
@@ -34,7 +49,6 @@ class TimeshiftFetchStarter {
     required Future<void> Function() cancel,
     required TimeshiftViewUriLookup lookUpViewUri,
     required void Function() onUnsupported,
-    required void Function(TimeshiftViewUriFailure? failure) onUnavailable,
   }) : _enabled = enabled,
        _currentLv = currentLv,
        _hasStreamedLive = hasStreamedLive,
@@ -43,8 +57,7 @@ class TimeshiftFetchStarter {
        _cancelAndReset = cancelAndReset,
        _cancel = cancel,
        _lookUpViewUri = lookUpViewUri,
-       _onUnsupported = onUnsupported,
-       _onUnavailable = onUnavailable;
+       _onUnsupported = onUnsupported;
 
   final bool _enabled;
   final String Function() _currentLv;
@@ -55,7 +68,8 @@ class TimeshiftFetchStarter {
   final Future<void> Function() _cancel;
   final TimeshiftViewUriLookup _lookUpViewUri;
   final void Function() _onUnsupported;
-  final void Function(TimeshiftViewUriFailure? failure) _onUnavailable;
+  final ValueNotifier<TimeshiftUnavailableReason?> _unavailableReason =
+      ValueNotifier<TimeshiftUnavailableReason?>(null);
 
   String? _programLv;
   String? _resolvingLv;
@@ -67,10 +81,18 @@ class TimeshiftFetchStarter {
   int _generation = 0;
   bool _disposed = false;
 
+  /// Why the open program's comments could not be fetched, or `null` when
+  /// there is nothing to report. Cleared each time a connection is prepared
+  /// and when a fetch starts, so it never describes another program or an
+  /// earlier connection.
+  ValueListenable<TimeshiftUnavailableReason?> get unavailableReason =>
+      _unavailableReason;
+
   /// Stops acting on lookups and fetches that are still running.
   void dispose() {
     _disposed = true;
     _generation += 1;
+    _unavailableReason.dispose();
   }
 
   /// Whether messages from the timeshift fetch belong to the program that
@@ -78,10 +100,12 @@ class TimeshiftFetchStarter {
   bool get acceptsMessages =>
       _fetchingLv != null && _fetchingLv == _currentLv();
 
-  /// Call when a connection is prepared for [lv]. Resets the fetch state
-  /// when [lv] differs from the previous program; a reconnect to the same
-  /// program keeps what was already fetched.
+  /// Call when a connection is prepared for [lv]. Clears [unavailableReason],
+  /// also on a reconnect to the same program. Resets the fetch state when [lv]
+  /// differs from the previous program; a reconnect to the same program keeps
+  /// what was already fetched.
   Future<void> onProgramChanged(String lv) async {
+    _unavailableReason.value = null;
     if (_programLv == lv) {
       return;
     }
@@ -154,6 +178,19 @@ class TimeshiftFetchStarter {
     }
   }
 
+  /// Call when the open program has ended and its program info needs a login
+  /// (Issue #1064), so there is nothing to look up.
+  void onLoginRequired() {
+    if (_disposed || _currentLv().isEmpty || _hasStreamedLive()) {
+      return;
+    }
+    if (!_enabled) {
+      _onUnsupported();
+      return;
+    }
+    _unavailableReason.value = TimeshiftUnavailableReason.notLoggedIn;
+  }
+
   /// Call when the open program turned out to be an ended program.
   /// [viewApiUri] is the view URI from the program info, or `null` when it
   /// had none (Issue #654).
@@ -217,7 +254,13 @@ class TimeshiftFetchStarter {
           '[TimeshiftFetchStarter] Timeshift view URI unavailable: '
           '${result?.failure?.name}',
         );
-        _onUnavailable(result?.failure);
+        _unavailableReason.value = switch (result?.failure) {
+          TimeshiftViewUriFailure.notLoggedIn =>
+            TimeshiftUnavailableReason.notLoggedIn,
+          TimeshiftViewUriFailure.notWatchable =>
+            TimeshiftUnavailableReason.notWatchable,
+          _ => TimeshiftUnavailableReason.failed,
+        };
         return;
       }
       if (_status() != TimeshiftFetchStatus.idle) {
@@ -226,6 +269,7 @@ class TimeshiftFetchStarter {
     }
 
     _fetchingLv = lv;
+    _unavailableReason.value = null;
     try {
       await _fetchInitial(uri);
     } on Object catch (error, stackTrace) {

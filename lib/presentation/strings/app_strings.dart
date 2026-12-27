@@ -517,55 +517,58 @@ final class TimeshiftStrings {
   String get fetch1000 => '1000件取得';
   String get fetchAll => '全件取得';
   String get cancel => 'キャンセル';
-  String fetchedCount(int count) => '取得済み: $count件';
-  String get fetching => '取得中...';
-  String get fetchComplete => '取得完了';
-  String get fetchError => '取得に失敗しました';
+
+  /// 取得の状態の行。終了番組を開くとこの行だけが残り続けるので、
+  /// タイムシフトを見ていることと件数が、この行だけで分かるようにする。
+  String fetching(int count) =>
+      count > 0 ? 'タイムシフト 取得中... ${_grouped(count)}件' : 'タイムシフト 取得中...';
+  String fetchedCount(int count) => 'タイムシフト 取得済み ${_grouped(count)}件';
+  String fetchComplete(int count) => 'タイムシフト 取得完了 ${_grouped(count)}件';
+
+  /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
+  String get showStats => '統計を見る';
+
+  /// 統計を開いている間、[showStats] の代わりに出す文言。
+  String get closeStats => '統計を閉じる';
+
+  String get fetchError => 'タイムシフト 取得に失敗しました';
   String get retry => '再試行';
 
   /// 同じ URL の再試行で解消しない種別のエラー（権限不足など）時に、
   /// リトライボタンの代わりに表示する案内。Issue #639 cause 5。
   String get nonRetryableNotice => 'このタイムシフトは再試行しても取得できません。';
 
-  /// タイムシフトのコメントを取得できなかったときのダイアログのタイトル。
+  /// 終了番組のコメントを取得できないときに、コメント欄に出し続ける案内。
   ///
-  /// Issue #654: 終了放送の viewUri を視聴 WebSocket から取得する経路で、
-  /// 取得を始められなかったときに lv ごとに 1 回だけ表示する。
-  String get unavailableDialogTitle => 'タイムシフトのコメントを取得できません';
-
-  /// ログインしていないため取得できないときの本文。
+  /// 短い見出しで理由を、本文で次にすることを伝える。この案内が出る番組では
+  /// 再接続ボタンを出さない（Issue #646）ため、次の操作は「番組を開き直す」で
+  /// 案内する。
+  ///
+  /// ログインしていないとき。
+  String get unavailableNotLoggedInTitle => 'ログインが必要です';
   String get unavailableNotLoggedInBody =>
-      'タイムシフトのコメントを取得するには、ニコニコにログインしてください。';
-
-  /// 視聴権がないため取得できないときの本文。
-  ///
-  /// 視聴ページに WebSocket URL が無いケース。アプリは予約や視聴権の使用を
-  /// 代行しない（視聴権を消費するため）ので、考えられる理由を示し、予約や
-  /// 視聴開始で解消する場合に限って、ブラウザなどで済ませてから番組を開き直す
-  /// よう案内する。
-  String get unavailableNotWatchableBody =>
-      'このタイムシフトは現在視聴できません。\n'
-      'タイムシフト予約をしていない、予約後にまだ視聴を開始していない、'
-      '視聴期限が切れている、プレミアム会員限定またはチケットが必要、'
-      'などの理由が考えられます。\n'
-      'まだ予約や視聴開始をしていない場合は、ブラウザなどで行ってから'
+      'タイムシフトのコメントを見るには、設定からニコニコにログインして、'
       '番組を開き直してください。';
 
-  /// 通信・解析・タイムアウトで取得できないときの本文。
+  /// 視聴権がないとき。
   ///
-  /// このダイアログが出る終了番組では再接続ボタンを出さない（Issue #646）
-  /// ため、次の操作は「番組を開き直す」で案内する。
-  String get unavailableFailedBody =>
-      'タイムシフトのコメントの取得を開始できませんでした。\n'
-      '通信状況を確認してから、番組を開き直してください。';
+  /// 視聴ページに WebSocket URL が無いケース。アプリは予約や視聴権の使用を
+  /// 代行しない（視聴権を消費するため）。理由は特定できないので、利用者が
+  /// 解消できる場合の操作を先に書き、ほかの理由は可能性として示す。
+  String get unavailableNotWatchableTitle => 'このタイムシフトは視聴できません';
+  String get unavailableNotWatchableBody =>
+      '予約や視聴開始がまだなら、ブラウザで済ませてから番組を開き直してください。\n'
+      '視聴期限切れ、プレミアム会員限定、チケットが必要な番組の可能性もあります。';
 
-  /// 取得できないときのダイアログの確認ボタン。
-  String get unavailableDialogConfirm => 'OK';
+  /// 通信・解析・タイムアウトで取得できないとき。
+  String get unavailableFailedTitle => 'コメントを取得できませんでした';
+  String get unavailableFailedBody => '通信状況を確認してから、番組を開き直してください。';
 
   /// タイムシフト未対応ダイアログのタイトル。
   ///
   /// `kTimeshiftFetchEnabled` を `false`（緊急停止）にしたときだけ表示する。
-  /// 取得を有効にしたまま失敗したときは `unavailable*` の文言を使う。
+  /// 取得を有効にしたまま失敗したときは、コメント欄に `unavailable*` の文言を
+  /// 出す。
   String get unsupportedDialogTitle => 'タイムシフトは現在未対応です';
 
   /// タイムシフト未対応ダイアログの本文。
@@ -579,15 +582,9 @@ final class TimeshiftStrings {
   /// 未対応ダイアログの確認ボタン。
   String get unsupportedDialogConfirm => 'OK';
 
-  /// 終了番組を開き、タイムシフトのコメントを取得できたときのスナックバー。
-  ///
-  /// Issue #1071: ライブ視聴中に放送が終わったときの「放送が終了しました」
-  /// と区別する。すでに終わった番組を開いたので、いま終わったようには
-  /// 読めない文言にする。
-  String get commentsShownSnackbar => 'タイムシフトのコメントを表示しています';
-
-  /// [commentsShownSnackbar] の、取得済みのコメントの統計を開くボタン。
-  String get commentsShownStatsAction => '統計を見る';
+  /// 3 桁ごとにカンマで区切る。
+  static String _grouped(int count) =>
+      count.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 }
 
 /// `UserDetailSheet`（ユーザー詳細シート）で使用する文字列の集約。

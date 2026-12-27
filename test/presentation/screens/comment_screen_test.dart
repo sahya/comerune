@@ -6,9 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/comment_post/comment_post_controller.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
+import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/data/comment_log/comment_log_writer.dart';
+import 'package:comerune/data/comment/live_comment_repository.dart';
+import 'package:comerune/data/follow/my_program_repository.dart';
 import 'package:comerune/domain/matchers/ng_matcher.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
@@ -16,8 +20,10 @@ import 'package:comerune/domain/models/ng_display_subcategory.dart';
 import 'package:comerune/domain/models/ng_policy.dart';
 import 'package:comerune/domain/models/ng_preset_category.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
+import 'package:comerune/presentation/screens/comment_log_stats_sheet.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
+import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
@@ -751,6 +757,125 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const Key('reconnect-button')), findsNothing);
+    });
+
+    for (final (TimeshiftUnavailableReason reason, String title, String body)
+        in <(TimeshiftUnavailableReason, String, String)>[
+          (
+            TimeshiftUnavailableReason.notLoggedIn,
+            AppStrings.timeshift.unavailableNotLoggedInTitle,
+            AppStrings.timeshift.unavailableNotLoggedInBody,
+          ),
+          (
+            TimeshiftUnavailableReason.notWatchable,
+            AppStrings.timeshift.unavailableNotWatchableTitle,
+            AppStrings.timeshift.unavailableNotWatchableBody,
+          ),
+          (
+            TimeshiftUnavailableReason.failed,
+            AppStrings.timeshift.unavailableFailedTitle,
+            AppStrings.timeshift.unavailableFailedBody,
+          ),
+        ]) {
+      testWidgets('keeps the ${reason.name} notice above the comments of an '
+          'ended program (#654)', (WidgetTester tester) async {
+        final SemanticsHandle semantics = tester.ensureSemantics();
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildNeverStreamedSupervisor()..endBroadcast(),
+            messages: <AppMessage>[
+              _message(id: 'c1', type: AppMessageType.chat, content: '前のコメント'),
+            ],
+            timeshiftUnavailableReason: reason,
+          ),
+        );
+        await tester.pump(const Duration(minutes: 1));
+
+        final Finder notice = find.byKey(
+          const Key('timeshift-unavailable-notice'),
+        );
+        expect(find.text(title), findsOneWidget);
+        expect(find.text(body), findsOneWidget);
+        expect(
+          tester.getSemantics(notice),
+          isSemantics(label: '$title\n$body', isLiveRegion: true),
+        );
+        expect(
+          tester.getRect(notice).bottom,
+          lessThanOrEqualTo(
+            tester.getRect(find.byKey(const Key('comment-list'))).top,
+          ),
+        );
+        findRichTextContaining(tester, '前のコメント');
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the unavailable notice scrolls instead of overflowing with '
+        'large text on a low screen', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(640, 320);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: _buildNeverStreamedSupervisor()..endBroadcast(),
+          messages: const <AppMessage>[],
+          timeshiftUnavailableReason: TimeshiftUnavailableReason.notWatchable,
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byKey(const Key('comment-list'))).height,
+        greaterThan(0),
+      );
+      final Finder scrollable = find.ancestor(
+        of: find.byKey(const Key('timeshift-unavailable-notice')),
+        matching: find.byType(SingleChildScrollView),
+      );
+      // A line cut in half must not run into the first row of the list, and
+      // the user must see that there is more to read.
+      expect(
+        tester
+            .widget<Scrollbar>(
+              find.ancestor(of: scrollable, matching: find.byType(Scrollbar)),
+            )
+            .thumbVisibility,
+        isTrue,
+      );
+      final BoxDecoration decoration =
+          tester
+                  .widget<DecoratedBox>(
+                    find
+                        .ancestor(
+                          of: scrollable,
+                          matching: find.byType(DecoratedBox),
+                        )
+                        .first,
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(
+        decoration.color,
+        isNot(Theme.of(tester.element(scrollable)).scaffoldBackgroundColor),
+      );
+      expect(decoration.border, isNotNull);
+      final double noticeTop = tester
+          .getRect(find.byKey(const Key('timeshift-unavailable-notice')))
+          .top;
+      await tester.drag(scrollable, const Offset(0, -40));
+      await tester.pump();
+      expect(
+        tester
+            .getRect(find.byKey(const Key('timeshift-unavailable-notice')))
+            .top,
+        lessThan(noticeTop),
+      );
     });
 
     testWidgets('shows reconnect button on FAILED even when the connection '
@@ -4975,7 +5100,7 @@ void main() {
       expect(supervisor.endBroadcast(), isTrue);
       await tester.pumpAndSettle();
 
-      expect(find.text('コメント統計サマリ'), findsOneWidget);
+      expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
       expect(find.text('2'), findsOneWidget); // total comments
     });
 
@@ -4991,7 +5116,7 @@ void main() {
       expect(supervisor.endBroadcast(), isTrue);
       await tester.pumpAndSettle();
 
-      expect(find.text('コメント統計サマリ'), findsNothing);
+      expect(find.byKey(const Key('stats-panel')), findsNothing);
     });
 
     testWidgets('broadcast end without messages still freezes elapsed timer', (
@@ -5027,105 +5152,60 @@ void main() {
       expect((tester.widget(elapsedFinder) as Text).data, frozen);
     });
 
-    testWidgets('shows end-of-broadcast SnackBar with "statistics" action', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('the stats panel heading announces the end of the broadcast '
+        'without a SnackBar over it', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
       final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-      final List<AppMessage> messages = <AppMessage>[
-        _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
-      ];
-
       await tester.pumpWidget(
-        _buildScreen(supervisor: supervisor, messages: messages),
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+        ),
       );
 
       expect(supervisor.endBroadcast(), isTrue);
-      // Pump once to apply state change, once more to flush the post-frame
-      // callback that shows the SnackBar.
-      await tester.pump();
-      await tester.pump();
+      await tester.pumpAndSettle();
 
+      expect(find.byType(SnackBar), findsNothing);
       expect(
-        find.byKey(const Key('broadcast-ended-stats-snackbar')),
-        findsOneWidget,
+        tester.getSemantics(find.text('放送が終了しました')),
+        isSemantics(label: '放送が終了しました', isHeader: true, isLiveRegion: true),
       );
-      expect(find.text('放送が終了しました'), findsOneWidget);
-      expect(find.widgetWithText(SnackBarAction, '統計を見る'), findsOneWidget);
-    });
+      semantics.dispose();
 
-    testWidgets('SnackBar "統計を見る" action re-expands a minimized stats panel', (
-      WidgetTester tester,
-    ) async {
-      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-      final List<AppMessage> messages = <AppMessage>[
-        _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
-      ];
-
-      await tester.pumpWidget(
-        _buildScreen(supervisor: supervisor, messages: messages),
-      );
-
-      expect(supervisor.endBroadcast(), isTrue);
-      await tester.pump();
-      await tester.pump();
-
-      // Minimize the panel first.
+      // The minimized bar names what it opens.
       await tester.tap(find.byKey(const Key('stats-close-button')));
       await tester.pump();
-      expect(find.byKey(const Key('stats-panel-minimized')), findsOneWidget);
-
-      // Invoke the SnackBar action programmatically — tap via the
-      // finder can fall outside the 800x600 test view, so we drive the
-      // `onPressed` callback directly. This still exercises the wiring
-      // between the SnackBarAction and the screen's re-open handler.
-      final SnackBarAction action = tester.widget<SnackBarAction>(
-        find.widgetWithText(SnackBarAction, '統計を見る'),
-      );
-      action.onPressed();
-      await tester.pump();
-
-      expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
-      expect(find.byKey(const Key('stats-panel-minimized')), findsNothing);
+      expect(find.text('放送が終了しました'), findsNothing);
+      expect(find.text('コメント統計サマリ'), findsOneWidget);
     });
 
-    testWidgets(
-      'SnackBar action is a no-op after stats are cleared (reconnect)',
-      (WidgetTester tester) async {
-        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-        final List<AppMessage> messages = <AppMessage>[
-          _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
-        ];
+    testWidgets('a connection the user stopped does not say the broadcast '
+        'ended', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+        ),
+      );
 
-        await tester.pumpWidget(
-          _buildScreen(supervisor: supervisor, messages: messages),
-        );
+      expect(supervisor.stopByUser(), isTrue);
+      await tester.pumpAndSettle();
 
-        expect(supervisor.endBroadcast(), isTrue);
-        await tester.pump();
-        await tester.pump();
-
-        final SnackBarAction action = tester.widget<SnackBarAction>(
-          find.widgetWithText(SnackBarAction, '統計を見る'),
-        );
-
-        // Simulate a reconnect that clears pending stats before the user
-        // taps the SnackBar action. Since `endBroadcast()` is a terminal
-        // transition in the supervisor, we simply unmount the screen to
-        // trigger the `mounted == false` / `_pendingStats == null` guard.
-        await tester.pumpWidget(const SizedBox.shrink());
-
-        // Must not throw and must not attempt to show a panel on the
-        // detached screen.
-        action.onPressed();
-        await tester.pump();
-
-        expect(find.byKey(const Key('stats-panel-expanded')), findsNothing);
-      },
-    );
+      expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+      expect(find.text('コメント統計サマリ'), findsOneWidget);
+      expect(find.text('放送が終了しました'), findsNothing);
+    });
 
     // Issue #1071: opening a program that had already ended reaches `ended`
     // without streaming live. Its comments come from the timeshift fetch,
-    // so it gets its own SnackBar instead of "放送が終了しました".
+    // so it does not say "放送が終了しました", and the user opens the stats from
+    // the strip that shows the state of the fetch.
     group('opened ended program (Issue #1071)', () {
       final List<AppMessage> fetched = <AppMessage>[
         _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
@@ -5139,13 +5219,23 @@ void main() {
       }) async {
         controller.setStatus(TimeshiftFetchStatus.fetching);
         controller.setStatus(result);
-        // One frame for the post-frame check, one to show the SnackBar.
+        // One frame for the post-frame check, one to show its result.
         await tester.pump();
         await tester.pump();
       }
 
-      testWidgets('reconnecting with comments left shows no '
-          '"放送が終了しました" SnackBar or stats panel', (WidgetTester tester) async {
+      final Finder statsButton = find.byKey(
+        const Key('timeshift-toggle-stats'),
+      );
+      Finder statsButtonSaying(String label) =>
+          find.descendant(of: statsButton, matching: find.text(label));
+      int totalComments(WidgetTester tester) => tester
+          .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
+          .stats
+          .totalComments;
+
+      testWidgets('reconnecting with comments left shows no notice or stats '
+          'panel', (WidgetTester tester) async {
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
 
         await tester.pumpWidget(
@@ -5156,16 +5246,14 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        expect(
-          find.byKey(const Key('broadcast-ended-stats-snackbar')),
-          findsNothing,
-        );
+        expect(find.byType(SnackBar), findsNothing);
         expect(find.text('放送が終了しました'), findsNothing);
         expect(find.byKey(const Key('stats-panel')), findsNothing);
       });
 
-      testWidgets('the first finished fetch shows the timeshift SnackBar once '
-          'and leaves the stats panel closed', (WidgetTester tester) async {
+      testWidgets('the strip opens the stats, and closing them leaves '
+          'nothing at the bottom', (WidgetTester tester) async {
+        final SemanticsHandle semantics = tester.ensureSemantics();
         final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
         final FakeTimeshiftFetchController controller =
             FakeTimeshiftFetchController();
@@ -5174,17 +5262,42 @@ void main() {
         await tester.pumpWidget(
           _buildScreen(
             supervisor: supervisor,
-            messages: const <AppMessage>[],
+            messages: fetched,
             timeshiftFetchController: controller,
           ),
         );
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pump();
+        await finishFetch(tester, controller);
 
-        // As in the app, the fetch finishes first and the fetched comments
-        // reach the screen with the parent's rebuild in the next frame.
-        controller.setStatus(TimeshiftFetchStatus.fetching);
-        controller.setStatus(TimeshiftFetchStatus.paused);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(find.byKey(const Key('stats-panel')), findsNothing);
+
+        await tester.tap(statsButton);
+        await tester.pump();
+        expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+        // The panel is far from the button, so screen readers announce it.
+        expect(
+          tester.getSemantics(find.text('コメント統計サマリ')),
+          isSemantics(label: 'コメント統計サマリ', isHeader: true, isLiveRegion: true),
+        );
+        semantics.dispose();
+        expect(find.text('放送が終了しました'), findsNothing);
+        expect(totalComments(tester), 2);
+
+        await tester.tap(find.byTooltip('閉じる'));
+        await tester.pump();
+        expect(find.byKey(const Key('stats-panel')), findsNothing);
+        expect(statsButton, findsOneWidget);
+      });
+
+      testWidgets('the button on the strip also closes the stats, and says '
+          'what it does however they were closed', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+
         await tester.pumpWidget(
           _buildScreen(
             supervisor: supervisor,
@@ -5192,138 +5305,144 @@ void main() {
             timeshiftFetchController: controller,
           ),
         );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+
+        for (final Finder closeButton in <Finder>[
+          statsButton,
+          find.byKey(const Key('stats-close-button')),
+        ]) {
+          expect(statsButtonSaying('統計を見る'), findsOneWidget);
+
+          await tester.tap(statsButton);
+          await tester.pump();
+          expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+          expect(statsButtonSaying('統計を閉じる'), findsOneWidget);
+
+          await tester.tap(closeButton);
+          await tester.pump();
+          expect(find.byKey(const Key('stats-panel')), findsNothing);
+        }
+        expect(statsButtonSaying('統計を見る'), findsOneWidget);
+      });
+
+      testWidgets('the stats count the comments of a later fetch, whether '
+          'they are open or opened again', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+
+        List<AppMessage> comments(int count) => <AppMessage>[
+          for (int i = 0; i < count; i++)
+            _message(id: 'c$i', type: AppMessageType.chat, content: 'hello'),
+        ];
+        Widget screenWith(int count) => _buildScreen(
+          supervisor: supervisor,
+          messages: comments(count),
+          timeshiftFetchController: controller,
+        );
+        // As in the app, the fetch finishes first and the fetched comments
+        // reach the screen with the parent's rebuild in the next frame.
+        Future<void> fetchUpTo(int count) async {
+          controller.setStatus(TimeshiftFetchStatus.fetching);
+          await tester.pump();
+          controller.setStatus(TimeshiftFetchStatus.paused);
+          await tester.pumpWidget(screenWith(count));
+          await tester.pump();
+        }
+
+        await tester.pumpWidget(screenWith(0));
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await fetchUpTo(2);
+        await tester.tap(statsButton);
+        await tester.pump();
+        expect(totalComments(tester), 2);
+
+        await fetchUpTo(3);
+        expect(totalComments(tester), 3);
+
+        await tester.tap(find.byKey(const Key('stats-close-button')));
+        await tester.pump();
+        await fetchUpTo(4);
+        expect(find.byKey(const Key('stats-panel')), findsNothing);
+        await tester.tap(statsButton);
+        await tester.pump();
+        expect(totalComments(tester), 4);
+      });
+
+      testWidgets('the stats fit under the strip on a small screen with '
+          'large text', (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController(hasMore: true, totalFetched: 4058);
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        await tester.tap(statsButton);
         await tester.pump();
 
+        // A RenderFlex overflow would fail the test here.
+        expect(tester.takeException(), isNull);
+        final Rect panel = tester.getRect(find.byKey(const Key('stats-panel')));
+        expect(panel.bottom, lessThanOrEqualTo(568));
         expect(
-          find.byKey(const Key('timeshift-comments-shown-snackbar')),
-          findsOneWidget,
+          panel.top,
+          greaterThanOrEqualTo(tester.getRect(statsButton).bottom),
         );
-        expect(find.text('タイムシフトのコメントを表示しています'), findsOneWidget);
-        expect(find.widgetWithText(SnackBarAction, '統計を見る'), findsOneWidget);
-        expect(find.text('放送が終了しました'), findsNothing);
-        expect(find.byKey(const Key('stats-panel')), findsNothing);
+      });
 
-        // A later "500件取得" must not show it again.
+      testWidgets('no entry to the stats without comments to count', (
+        WidgetTester tester,
+      ) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        Widget screenWith(
+          List<AppMessage> messages, {
+          Set<String> ngUserIds = const <String>{},
+        }) => _buildScreen(
+          supervisor: supervisor,
+          messages: messages,
+          ngUserIds: ngUserIds,
+          timeshiftFetchController: controller,
+        );
+
+        await tester.pumpWidget(screenWith(const <AppMessage>[]));
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
         await finishFetch(
           tester,
           controller,
           result: TimeshiftFetchStatus.completed,
         );
-        // A SnackBar with an action stays until dismissed; a queued second
-        // one would appear once the first has animated out.
-        ScaffoldMessenger.of(
-          tester.element(find.byType(CommentScreen)),
-        ).hideCurrentSnackBar();
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('timeshift-comments-shown-snackbar')),
-          findsNothing,
-        );
-      });
+        expect(statsButton, findsNothing);
 
-      testWidgets('"統計を見る" opens the stats of the comments fetched so far', (
-        WidgetTester tester,
-      ) async {
-        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
-        final FakeTimeshiftFetchController controller =
-            FakeTimeshiftFetchController();
-        addTearDown(controller.dispose);
+        await tester.pumpWidget(screenWith(fetched));
+        expect(statsButton, findsOneWidget);
 
+        // Every sender is blocked.
         await tester.pumpWidget(
-          _buildScreen(
-            supervisor: supervisor,
-            messages: fetched,
-            timeshiftFetchController: controller,
-          ),
+          screenWith(fetched, ngUserIds: const <String>{'user-1'}),
         );
-        expect(supervisor.endBroadcast(), isTrue);
-        await tester.pump();
-        await finishFetch(tester, controller);
-
-        final SnackBarAction action = tester.widget<SnackBarAction>(
-          find.widgetWithText(SnackBarAction, '統計を見る'),
-        );
-        action.onPressed();
-        await tester.pump();
-
-        expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
-        expect(find.text('コメント統計サマリ'), findsOneWidget);
-        expect(find.text('2'), findsOneWidget); // total comments
-      });
-
-      for (final ({String label, List<AppMessage> messages, bool fails}) c
-          in <({String label, List<AppMessage> messages, bool fails})>[
-            (label: 'got no comments', messages: <AppMessage>[], fails: false),
-            (label: 'failed', messages: <AppMessage>[], fails: true),
-          ]) {
-        testWidgets('no timeshift SnackBar when the fetch ${c.label}', (
-          WidgetTester tester,
-        ) async {
-          final ConnectionSupervisor supervisor =
-              _buildNeverStreamedSupervisor();
-          final FakeTimeshiftFetchController controller =
-              FakeTimeshiftFetchController();
-          addTearDown(controller.dispose);
-
-          await tester.pumpWidget(
-            _buildScreen(
-              supervisor: supervisor,
-              messages: c.messages,
-              timeshiftFetchController: controller,
-            ),
-          );
-          expect(supervisor.endBroadcast(), isTrue);
-          await tester.pump();
-          await finishFetch(
-            tester,
-            controller,
-            result: c.fails
-                ? TimeshiftFetchStatus.error
-                : TimeshiftFetchStatus.completed,
-          );
-
-          expect(
-            find.byKey(const Key('timeshift-comments-shown-snackbar')),
-            findsNothing,
-          );
-        });
-      }
-
-      testWidgets('a fetch for another program shows the SnackBar again', (
-        WidgetTester tester,
-      ) async {
-        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
-        final FakeTimeshiftFetchController controller =
-            FakeTimeshiftFetchController();
-        addTearDown(controller.dispose);
-
-        await tester.pumpWidget(
-          _buildScreen(
-            supervisor: supervisor,
-            messages: fetched,
-            timeshiftFetchController: controller,
-          ),
-        );
-        expect(supervisor.endBroadcast(), isTrue);
-        await tester.pump();
-        await finishFetch(tester, controller);
-        expect(
-          find.byKey(const Key('timeshift-comments-shown-snackbar')),
-          findsOneWidget,
-        );
-        ScaffoldMessenger.of(
-          tester.element(find.byType(CommentScreen)),
-        ).removeCurrentSnackBar();
-        await tester.pump();
-
-        // A program switch resets the fetch to idle.
-        controller.reset();
-        await finishFetch(tester, controller);
-
-        expect(
-          find.byKey(const Key('timeshift-comments-shown-snackbar')),
-          findsOneWidget,
-        );
+        expect(statsButton, findsNothing);
       });
 
       testWidgets('a broadcast watched live keeps "放送が終了しました" even when '
@@ -5342,11 +5461,8 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        expect(
-          find.byKey(const Key('broadcast-ended-stats-snackbar')),
-          findsOneWidget,
-        );
         expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+        expect(find.text('放送が終了しました'), findsOneWidget);
       });
     });
 
@@ -5374,10 +5490,95 @@ void main() {
       expect(find.byKey(const Key('stats-panel-minimized')), findsOneWidget);
       expect(find.byKey(const Key('stats-panel-expanded')), findsNothing);
 
+      // A comment that arrives late is not counted: the stats of a broadcast
+      // watched live stay as they were when it ended.
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            ...messages,
+            _message(id: 'c2', type: AppMessageType.chat, content: 'late'),
+          ],
+        ),
+      );
+
       // Tap expand icon → expand again.
       await tester.tap(find.byKey(const Key('stats-panel-expand-button')));
       await tester.pump();
       expect(find.byKey(const Key('stats-panel-expanded')), findsOneWidget);
+      expect(
+        tester
+            .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
+            .stats
+            .totalComments,
+        1,
+      );
+    });
+
+    testWidgets('stats panel stays above the system navigation buttons', (
+      WidgetTester tester,
+    ) async {
+      const double navigationBarHeight = 48;
+      final double inset = navigationBarHeight * tester.view.devicePixelRatio;
+      tester.view.padding = FakeViewPadding(bottom: inset);
+      tester.view.viewPadding = FakeViewPadding(bottom: inset);
+      addTearDown(tester.view.reset);
+      final double navigationBarTop =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio -
+          navigationBarHeight;
+      double bottomOf(Finder finder) => tester.getRect(finder).bottom;
+
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: <AppMessage>[
+            _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+          ],
+          commentPostController: CommentPostController(
+            liveCommentRepository: LiveCommentRepository(),
+            myProgramRepository: MyProgramRepository(),
+          ),
+        ),
+      );
+      (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+              as CommentScreenTestAccess)
+          .setBroadcasterForTesting(isBroadcaster: false, userSession: 'test');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('comment-post-fab')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('comment-input-bar')), findsOneWidget);
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pumpAndSettle();
+
+      // The input bar below the panel already avoids the buttons, so the panel
+      // must not leave a second gap above it.
+      await tester.tap(find.byKey(const Key('stats-close-button')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const Key('stats-panel-minimized'))).height,
+        48,
+      );
+
+      await tester.tap(find.byKey(const Key('comment-post-close-button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('comment-input-bar')), findsNothing);
+      expect(
+        bottomOf(find.byKey(const Key('stats-panel-expand-button'))),
+        lessThanOrEqualTo(navigationBarTop),
+      );
+
+      await tester.tap(find.byKey(const Key('stats-panel-expand-button')));
+      await tester.pumpAndSettle();
+      expect(
+        bottomOf(
+          find.descendant(
+            of: find.byKey(const Key('stats-panel-expanded')),
+            matching: find.byType(ListView),
+          ),
+        ),
+        lessThanOrEqualTo(navigationBarTop),
+      );
     });
 
     testWidgets('status bar elapsed label freezes after broadcast ends', (
@@ -9119,6 +9320,7 @@ Widget _buildScreen({
   required ConnectionSupervisor supervisor,
   required List<AppMessage> messages,
   String lv = 'lv345678901',
+  TimeshiftUnavailableReason? timeshiftUnavailableReason,
   Future<void> Function()? onStopAllConnections,
   Future<void> Function()? onReconnectSameLv,
   Future<void> Function()? onOpenSettings,
@@ -9156,6 +9358,7 @@ Widget _buildScreen({
   CommentSortOrder commentSortOrder = CommentSortOrder.ascending,
   void Function(CommentSortOrder)? onSortOrderChanged,
   TimeshiftFetchController? timeshiftFetchController,
+  CommentPostController? commentPostController,
 }) {
   final UserNameResolution? userNameResolution = resolveUserName == null
       ? null
@@ -9175,6 +9378,7 @@ Widget _buildScreen({
         beginAt: beginAt,
       ),
       connectionSupervisor: supervisor,
+      timeshiftUnavailableReason: timeshiftUnavailableReason,
       messages: messages,
       callbacks: CommentCallbacks(
         onStopAllConnections: onStopAllConnections ?? () async {},
@@ -9220,6 +9424,7 @@ Widget _buildScreen({
         autoSaveCommentLogPath: autoSaveCommentLogPath,
       ),
       timeshiftFetchController: timeshiftFetchController,
+      commentPostController: commentPostController,
     ),
   );
 }
