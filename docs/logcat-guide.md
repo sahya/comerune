@@ -152,7 +152,7 @@ adb logcat -d -v time -b crash
 | `RECONNECTING` | つなぎ直しを待っているか、試している |
 | `STOPPED` / `ENDED` / `FAILED` | 利用者が止めた / 放送が終わった / 接続をあきらめた |
 
-- `reconnects` は、受信を始めた後につなぎ直した回数です。接続が安定すると 0 に戻ります。`-> RECONNECTING` の行には、これから試す回を含みません。
+- `reconnects` は、受信を始めた後に、つなぎ直しを試した回数です。画面の `再接続:` と同じ値で、9 回試してもつながらなければ `FAILED` になります。成功しただけでは 0 に戻りません。つなぎ直した後、新しいコメントなどが届いてから 5 秒か、何も届かなくても 60 秒、接続が続くと 0 に戻ります。`-> RECONNECTING` の行には、これから試す回を含みません。
 - `firstConnectRetries` は、受信を始める前の失敗をやり直した回数です（最大 3 回）。
 - つなぎ直しに失敗しても、`RECONNECTING` のまま次を試す間は、この行は出ません。1 回ごとの失敗は、`[NdgrClient]` と `[LegacyCommentClient]` の行で確かめます。
 - `error=NDGR_STREAM_FAILED` か `error=LEGACY_WS_FAILED` の直前に `[NdgrClient]` か `[LegacyCommentClient]` の行がなければ、サーバーが接続を閉じたか、1 回の試行の制限時間を超えています。
@@ -215,7 +215,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 
 設定画面の「デバッグ」にある「デバッグモード」をオンにすると、コメント画面に次の情報が出ます。
 
-- ステータスバーを開いたとき: `最終受信:` の時刻と、`再接続:` の回数（再接続に成功すると 0 に戻る）
+- ステータスバーを開いたとき: `最終受信:` の時刻と、`再接続:` の回数（つなぎ直した接続が安定すると 0 に戻る）
 - 接続に失敗したときのメッセージ: `[code: …]` のエラーコードと `原因:`
 
 エラーコードの意味は次のとおりです。
@@ -260,7 +260,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 - [ ] `Resolved NDGR endpoint via programinfo API` と `falling back to WebSocket` のどちらに進んだか
 - [ ] フォールバックしたなら、`[SessionWsClient] connect:` はどの段階で止まったか
 - [ ] `[ConnectionSupervisor] status:` は、どの状態で止まったか。`error=` は何か
-- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続:` の回数（つなぎ直している間だけ 1 以上になる）はどうか
+- [ ] `newComment:` が出ているか。途切れたなら、その時刻と、画面の `再接続:` の回数（1 以上なら、つなぎ直しているか、つなぎ直した直後）はどうか
 - [ ] `[FlutterError]` か `[PlatformDispatcher.onError]` が出ていないか
 
 ## 6. 共有する前に伏せるもの
