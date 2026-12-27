@@ -123,6 +123,23 @@ void main() {
       );
     });
 
+    test('keeps the row when others have the same time', () {
+      List<AppMessage> sameTime(int to) => <AppMessage>[
+        for (int i = to - 1; i >= 0; i--)
+          AppMessage(
+            id: 'id-$i',
+            timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i ~/ 4)),
+            content: 'comment-$i',
+            type: AppMessageType.chat,
+          ),
+      ];
+      for (int index = 200; index < 204; index++) {
+        final NewestFirstListAnchor anchor = NewestFirstListAnchor();
+        anchor.moveTo(sameTime(500), index);
+        expect(anchor.resolve(sameTime(503)), index + 3);
+      }
+    });
+
     test('leaves enough rows below it', () {
       final NewestFirstListAnchor anchor = NewestFirstListAnchor();
       const int enough = CommentListAnchor.minimumRowsBelow;

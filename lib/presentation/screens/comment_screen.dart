@@ -1392,6 +1392,7 @@ class _CommentScreenState extends State<CommentScreen>
     //     the opposite end of the timeline after a sort flip.
     if (oldWidget.commentSortOrder != widget.commentSortOrder) {
       _sortOrder = widget.commentSortOrder;
+      _newestFirstListAnchor.clear();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _scrollToEdge(animated: false);
@@ -4430,6 +4431,7 @@ class _CommentScreenState extends State<CommentScreen>
       _sortOrder = _sortOrder == CommentSortOrder.ascending
           ? CommentSortOrder.descending
           : CommentSortOrder.ascending;
+      _newestFirstListAnchor.clear();
     });
     // Issue #774: 永続化は上位レイヤー (SelectScreen) に委譲する。
     // ここでは UI 状態を確定させた後の新しい値を通知するだけにとどめ、
@@ -6135,7 +6137,10 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    _restartListAt(sorted, targetIndex);
+    final int anchorIndex = _restartListAt(sorted, targetIndex);
+    // Not from [_listAnchorIndex] later: a comment that arrives before the list
+    // is laid out again changes the index of both rows, but not this.
+    final int rowsBelowAnchor = targetIndex - anchorIndex;
     // Otherwise the next comment would take the reader back to the latest.
     // Set after the jump above, which can look like reaching the latest while
     // the list has not been laid out again.
@@ -6145,7 +6150,7 @@ class _CommentScreenState extends State<CommentScreen>
     _settleAt(
       () => AnchoredCommentList.offsetOfRow(
         _listAnchorKey,
-        targetIndex - _listAnchorIndex,
+        rowsBelowAnchor,
         atBottom: !ascending,
       ),
     );
@@ -6156,21 +6161,21 @@ class _CommentScreenState extends State<CommentScreen>
 
   /// Shows [messages], in the order of the list, from [offset] below the row at
   /// [index], or below one a little before it near the end of the list, without
-  /// laying out the rows on the way. Not for search results.
-  void _restartListAt(
+  /// laying out the rows on the way. Returns the index of the row it is
+  /// measured from. Not for search results.
+  int _restartListAt(
     List<AppMessage> messages,
     int index, {
     double offset = 0,
   }) {
+    final int anchorIndex = _sortOrder == CommentSortOrder.ascending
+        ? _listAnchor.moveTo(messages, index)
+        : _newestFirstListAnchor.moveTo(messages, index);
     setState(() {
       _listAnchorKey = GlobalKey();
-      if (_sortOrder == CommentSortOrder.ascending) {
-        _listAnchor.moveTo(messages, index);
-      } else {
-        _newestFirstListAnchor.moveTo(messages, index);
-      }
     });
     _scrollController.jumpTo(offset);
+    return anchorIndex;
   }
 
   /// Jumps to [target] after the next frame, and again while laying out the

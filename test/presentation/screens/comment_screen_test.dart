@@ -6258,33 +6258,39 @@ void main() {
       });
 
       group('in a newest-first list', () {
-        /// Shows comments 0 to [count] and returns how to show others.
-        Future<Future<void> Function(int from, int to)> pumpNewestFirst(
-          WidgetTester tester,
-          int count,
-        ) async {
-          final ConnectionSupervisor supervisor =
-              _buildNeverStreamedSupervisor();
-          final FakeTimeshiftFetchController controller =
-              FakeTimeshiftFetchController();
-          addTearDown(controller.dispose);
-          Future<void> show(int from, int to) async {
-            await tester.pumpWidget(
-              _buildScreen(
-                supervisor: supervisor,
-                messages: unevenComments(from, to),
-                timeshiftFetchController: controller,
-                commentSortOrder: CommentSortOrder.descending,
-              ),
-            );
-            await tester.pumpAndSettle();
-          }
+        late ConnectionSupervisor supervisor;
+        late FakeTimeshiftFetchController controller;
 
-          await show(0, count);
+        Future<void> show(
+          WidgetTester tester,
+          int from,
+          int to, {
+          String lv = 'lv345678901',
+          List<String> ngWords = const <String>[],
+          CommentSortOrder order = CommentSortOrder.descending,
+        }) async {
+          await tester.pumpWidget(
+            _buildScreen(
+              supervisor: supervisor,
+              messages: unevenComments(from, to),
+              lv: lv,
+              ngWords: ngWords,
+              timeshiftFetchController: controller,
+              commentSortOrder: order,
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        /// Shows comments 0 to [count] of an ended program.
+        Future<void> pumpNewestFirst(WidgetTester tester, int count) async {
+          supervisor = _buildNeverStreamedSupervisor();
+          controller = FakeTimeshiftFetchController();
+          addTearDown(controller.dispose);
+          await show(tester, 0, count);
           expect(supervisor.endBroadcast(), isTrue);
           await tester.pump();
           await finishFetch(tester, controller);
-          return show;
         }
 
         ScrollPosition positionOf(WidgetTester tester) =>
@@ -6338,18 +6344,15 @@ void main() {
             'followed again after scrolling to the latest', (
           WidgetTester tester,
         ) async {
-          final Future<void> Function(int, int) show = await pumpNewestFirst(
-            tester,
-            600,
-          );
+          await pumpNewestFirst(tester, 600);
           final double latestTop = topOfLatest(tester, 599);
           await goToMinute(tester, 4);
           final Rect before = tester.getRect(row(240));
 
-          await show(0, 603);
+          await show(tester, 0, 603);
           expect(tester.getRect(row(240)), before);
           // A full timeline: new comments drop the oldest ones.
-          await show(3, 606);
+          await show(tester, 3, 606);
           expect(tester.getRect(row(240)), before);
           expect(latestButton, findsOneWidget);
 
@@ -6364,7 +6367,7 @@ void main() {
           expect(latestButton, findsNothing);
 
           for (final int count in <int>[607, 610]) {
-            await show(3, count);
+            await show(tester, 3, count);
             expect(topOfLatest(tester, count - 1), latestTop);
             expect(positionOf(tester).pixels, 0);
             expect(positionOf(tester).minScrollExtent, 0);
@@ -6374,10 +6377,7 @@ void main() {
 
         testWidgets('the button goes back to the latest from a minute close to '
             'it, and new comments are followed', (WidgetTester tester) async {
-          final Future<void> Function(int, int) show = await pumpNewestFirst(
-            tester,
-            555,
-          );
+          await pumpNewestFirst(tester, 555);
           final double latestTop = topOfLatest(tester, 554);
           await goToMinute(tester, 9);
           expect(row(540).hitTestable(), findsOneWidget);
@@ -6396,7 +6396,7 @@ void main() {
           expect(topOfLatest(tester, 554), latestTop);
           expect(latestButton, findsNothing);
 
-          await show(0, 556);
+          await show(tester, 0, 556);
           expect(topOfLatest(tester, 555), latestTop);
         });
 
@@ -6404,19 +6404,16 @@ void main() {
           'before using the chart, new comments are followed at the top '
           'and leave the scroll position alone further down',
           (WidgetTester tester) async {
-            final Future<void> Function(int, int) show = await pumpNewestFirst(
-              tester,
-              600,
-            );
+            await pumpNewestFirst(tester, 600);
             final double latestTop = topOfLatest(tester, 599);
-            await show(0, 601);
+            await show(tester, 0, 601);
             expect(topOfLatest(tester, 600), latestTop);
 
             await tester.drag(list, const Offset(0, -1000));
             await tester.pumpAndSettle();
             final double pixels = positionOf(tester).pixels;
             expect(pixels, greaterThan(500));
-            await show(0, 602);
+            await show(tester, 0, 602);
             expect(positionOf(tester).pixels, pixels);
             expect(positionOf(tester).minScrollExtent, 0);
             expect(latestButton, findsOneWidget);
@@ -6424,9 +6421,88 @@ void main() {
             // Using the chart from there does not resume following them.
             await goToMinute(tester, 4);
             final Rect before = tester.getRect(row(240));
-            await show(0, 603);
+            await show(tester, 0, 603);
             expect(tester.getRect(row(240)), before);
             expect(latestButton, findsOneWidget);
+          },
+        );
+
+        testWidgets('a comment that arrives right after using the chart does '
+            'not change where it goes', (WidgetTester tester) async {
+          await pumpNewestFirst(tester, 600);
+          await tester.tap(statsButton);
+          await tester.pump();
+          tester
+              .widget<CommentLogStatsPanel>(
+                find.byKey(const Key('stats-panel')),
+              )
+              .onBarTapped!(4);
+          await show(tester, 0, 601);
+
+          expect(
+            tester.getRect(row(240)).bottom,
+            closeTo(tester.getRect(list).bottom, 20),
+          );
+          expect(row(239).hitTestable(), findsNothing);
+        });
+
+        testWidgets('hiding the comment the chart went to leaves the ones '
+            'around it on the screen', (WidgetTester tester) async {
+          await pumpNewestFirst(tester, 600);
+          await goToMinute(tester, 4);
+
+          // Hides 24 and 240 to 249.
+          await show(tester, 0, 600, ngWords: <String>['comment-24']);
+          expect(row(240), findsNothing);
+          expect(row(250).hitTestable(), findsOneWidget);
+          expect(latestButton, findsOneWidget);
+        });
+
+        testWidgets('another program starts at its latest comment after the '
+            'chart was used', (WidgetTester tester) async {
+          await pumpNewestFirst(tester, 600);
+          final double latestTop = topOfLatest(tester, 599);
+          await goToMinute(tester, 4);
+
+          await show(tester, 1000, 1400, lv: 'lv2');
+          expect(topOfLatest(tester, 1399), latestTop);
+          expect(positionOf(tester).minScrollExtent, 0);
+          expect(latestButton, findsNothing);
+        });
+
+        testWidgets(
+          'changing the order or the program during a search does not '
+          'bring back the minute from the chart',
+          (WidgetTester tester) async {
+            await pumpNewestFirst(tester, 600);
+            for (final (String lv, int count) in <(String, int)>[
+              ('lv345678901', 600),
+              ('lv2', 601),
+            ]) {
+              await goToMinute(tester, 4);
+              await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+              await tester.pumpAndSettle();
+              await tester.tap(find.byKey(const Key('comment-search-button')));
+              await tester.pumpAndSettle();
+              await tester.enterText(
+                find.byKey(const Key('comment-search-field')),
+                'comment-240',
+              );
+              await tester.pump(const Duration(milliseconds: 200));
+              await tester.pumpAndSettle();
+              expect(row(241), findsNothing);
+              if (lv == 'lv345678901') {
+                // From the settings: search hides the button for it.
+                await show(tester, 0, count, order: CommentSortOrder.ascending);
+                await show(tester, 0, count);
+              } else {
+                await show(tester, 0, count, lv: lv);
+              }
+              await tester.tap(find.byKey(const Key('search-close-button')));
+              await tester.pumpAndSettle();
+
+              expect(row(count - 1).hitTestable(), findsOneWidget, reason: lv);
+            }
           },
         );
 
