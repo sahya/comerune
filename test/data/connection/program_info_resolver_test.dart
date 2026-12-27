@@ -969,6 +969,45 @@ void main() {
       resolver.dispose();
     });
 
+    test('extracts the end time and the server clock', () async {
+      final _FakeHttpClient httpClient = _FakeHttpClient()
+        ..responseDate = DateTime.utc(2024, 7, 1, 10, 25)
+        ..responseBody = _onAirBodyWithEndAt(1719829800);
+      final ProgramInfoResolver resolver = ProgramInfoResolver(
+        httpClient: httpClient,
+      );
+      addTearDown(resolver.dispose);
+
+      final ProgramInfo result = await resolver.resolve(lv: 'lv100');
+
+      expect(result.endAt, DateTime.utc(2024, 7, 1, 10, 30));
+      expect(result.serverTime, DateTime.utc(2024, 7, 1, 10, 25));
+    });
+
+    test('resolves without the end time and the server clock', () async {
+      for (final Object? endAt in <Object?>[
+        null,
+        '',
+        'soon',
+        1719829800.5,
+        true,
+        <Object?>[],
+        9000000000000000000,
+      ]) {
+        final ProgramInfoResolver resolver = ProgramInfoResolver(
+          httpClient: _FakeHttpClient()
+            ..responseBody = _onAirBodyWithEndAt(endAt),
+        );
+        addTearDown(resolver.dispose);
+
+        final ProgramInfo result = await resolver.resolve(lv: 'lv100');
+
+        expect(result.endAt, isNull, reason: 'endAt: $endAt');
+        expect(result.serverTime, isNull, reason: 'endAt: $endAt');
+        expect(result.viewUri, isNotNull, reason: 'endAt: $endAt');
+      }
+    });
+
     group('vposBaseAt (Issue #465)', () {
       test('extracts vposBaseAt from programSchedule.vposBaseTime '
           '(seconds epoch)', () async {
@@ -1821,6 +1860,18 @@ typedef _ResolverWithLookups = ({
   List<String> lookups,
 });
 
+String _onAirBodyWithEndAt(Object? endAt) => jsonEncode(<String, Object?>{
+  'data': <String, Object?>{
+    'status': 'onAir',
+    'rooms': <Object?>[
+      <String, Object?>{
+        'viewUri': 'https://mpn.live.nicovideo.jp/api/view/v4/E1',
+      },
+    ],
+    'endAt': endAt,
+  },
+});
+
 class _CapturedRequest {
   _CapturedRequest({required this.uri, required this.headers});
 
@@ -1831,6 +1882,9 @@ class _CapturedRequest {
 class _FakeHttpClient implements HttpClient {
   String responseBody = '';
   int responseStatusCode = 200;
+
+  /// The `Date` header of the response.
+  DateTime? responseDate;
   Object? getUrlError;
 
   /// When set, `close()` waits on it, so a test can withhold the headers.
@@ -1890,6 +1944,7 @@ class _FakeHttpClientRequest implements HttpClientRequest {
     }
     return _FakeHttpClientResponse(
       statusCode: client.responseStatusCode,
+      date: client.responseDate,
       body:
           client.responseStream ??
           Stream<List<int>>.value(utf8.encode(client.responseBody)),
@@ -1909,6 +1964,9 @@ class _FakeHttpClientRequest implements HttpClientRequest {
 
 class _FakeHttpHeaders implements HttpHeaders {
   final Map<String, List<String>> _values = <String, List<String>>{};
+
+  @override
+  DateTime? date;
 
   @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) {
@@ -1936,10 +1994,14 @@ class _FakeHttpClientResponse extends Stream<List<int>>
   _FakeHttpClientResponse({
     required this.statusCode,
     required Stream<List<int>> body,
-  }) : _body = body;
+    DateTime? date,
+  }) : _body = body,
+       headers = (_FakeHttpHeaders()..date = date);
 
   @override
   final int statusCode;
+  @override
+  final HttpHeaders headers;
   final Stream<List<int>> _body;
 
   @override

@@ -247,6 +247,7 @@ class ProgramInfoResolver {
     // Extract the program start time so the UI can show elapsed time
     // instead of wall-clock time for each comment.
     final DateTime? beginAt = parseBeginAt(data);
+    final DateTime? endAt = parseDateTimeFlexible(data['endAt']);
 
     // Extract the vpos base time (Issue #465). N Air uses
     // `programSchedule.vposBaseTime` as the authoritative reference for
@@ -263,6 +264,7 @@ class ProgramInfoResolver {
       ', broadcaster: ${broadcasterInfo.name ?? 'null'}'
       ', userId: ${broadcasterInfo.userId ?? 'null'}'
       ', beginAt: ${beginAt?.toIso8601String() ?? 'null'}'
+      ', endAt: ${endAt?.toIso8601String() ?? 'null'}'
       ', vposBaseAt: ${vposBaseAt?.toIso8601String() ?? 'null'})',
       name: 'ProgramInfoResolver',
     );
@@ -283,6 +285,8 @@ class ProgramInfoResolver {
       supplierUserId: broadcasterInfo.userId,
       broadcasterName: broadcasterInfo.name,
       beginAt: beginAt,
+      endAt: endAt,
+      serverTime: response.headers.date,
       vposBaseAt: vposBaseAt,
       programStatus: programStatus,
     );
@@ -589,6 +593,8 @@ class ProgramInfo {
     this.supplierUserId,
     this.broadcasterName,
     this.beginAt,
+    this.endAt,
+    this.serverTime,
     this.vposBaseAt,
     this.programStatus,
   }) : assert(
@@ -619,6 +625,15 @@ class ProgramInfo {
   /// The program start time from `data.beginAt`, used to display elapsed
   /// time for comments. `null` when the field is absent or unparseable.
   final DateTime? beginAt;
+
+  /// When the program is scheduled to end, or when it ended. `null` when the
+  /// field is absent or unparseable. Extending the program moves it, so it is
+  /// only as fresh as this response (Issue #888).
+  final DateTime? endAt;
+
+  /// The server clock when it answered, or `null` when it did not say. Compare
+  /// [endAt] with this rather than with the device clock, which may be wrong.
+  final DateTime? serverTime;
 
   /// Authoritative vpos base time (Issue #465), extracted from
   /// `data.programSchedule.vposBaseTime` (primary) or `data.vposBaseAt`
