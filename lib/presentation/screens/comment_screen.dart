@@ -780,6 +780,10 @@ class _CommentScreenState extends State<CommentScreen>
   /// Whether the reconnect started by the return to the app is still being
   /// prepared or tried. Ends when the connection reaches a resting state.
   bool _isAutoReconnecting = false;
+
+  /// The notice of a failure, kept while it is not known yet whether the
+  /// return to the app reconnects by itself. See [_showOrHoldFailedNotice].
+  SnackBar? _heldFailedNotice;
   bool _isSavingLog = false;
 
   /// In-flight guard for the AppBar overflow "配信を終了" entry. While
@@ -3174,6 +3178,7 @@ class _CommentScreenState extends State<CommentScreen>
     }
     _showCommentPostFeedback(result, asOperator: asOperator);
     _reconnectAfterReturn();
+    _settleHeldFailedNotice();
     return result;
   }
 
@@ -4520,24 +4525,16 @@ class _CommentScreenState extends State<CommentScreen>
       final String message = _buildFailedSnackbarMessage();
       final bool isRetryable =
           widget.connectionSupervisor.lastError?.isRetryable ?? true;
+      final SnackBar notice = SnackBar(
+        content: Text(message),
+        // The reasons that a retry cannot help with also say what to do, so
+        // they take longer to read.
+        duration: Duration(seconds: isRetryable ? 4 : 8),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // No frame is drawn while the app is out of sight, so a failure there
-        // gets here on the return. Its notice asks to press the reconnect
-        // button, which is wrong once the reconnect has started by itself.
-        if (!mounted || _isAutoReconnecting) {
-          return;
+        if (mounted) {
+          _showOrHoldFailedNotice(notice);
         }
-
-        final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-        messenger.clearSnackBars();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(message),
-            // The reasons that a retry cannot help with also say what to do,
-            // so they take longer to read.
-            duration: Duration(seconds: isRetryable ? 4 : 8),
-          ),
-        );
       });
     }
 
@@ -4558,6 +4555,49 @@ class _CommentScreenState extends State<CommentScreen>
     // network-failure path to disable the Timer too (a Timer fired on
     // a failed connection would burn 3 retries against a dead session).
     _evaluateAutoExtendController();
+  }
+
+  /// Shows [notice], unless the return to the app reconnects by itself: the
+  /// notice asks to press the reconnect button (Issue #1039).
+  ///
+  /// Nothing is drawn while the app is out of sight, so a failure there gets
+  /// here on the return. Flutter draws again from `inactive`, which comes
+  /// before the `resumed` that starts the reconnect, so the notice may have to
+  /// wait for that decision.
+  void _showOrHoldFailedNotice(SnackBar notice) {
+    if (_isReturnReconnectUndecided) {
+      _heldFailedNotice = notice;
+      return;
+    }
+    if (_isAutoReconnecting) {
+      return;
+    }
+    _showFailedNotice(notice);
+  }
+
+  /// Whether the app has not returned yet, or a post delays the reconnect.
+  bool get _isReturnReconnectUndecided =>
+      _wasAppHidden || _isReturnReconnectPending;
+
+  /// Once it is decided, shows the held notice, or drops it when the
+  /// connection is no longer waiting for the user.
+  void _settleHeldFailedNotice() {
+    final SnackBar? notice = _heldFailedNotice;
+    if (notice == null || _isReturnReconnectUndecided) {
+      return;
+    }
+    _heldFailedNotice = null;
+    if (_isAutoReconnecting ||
+        widget.connectionSupervisor.status != ConnectionStatus.failed) {
+      return;
+    }
+    _showFailedNotice(notice);
+  }
+
+  void _showFailedNotice(SnackBar notice) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(notice);
   }
 
   String _buildFailedSnackbarMessage() {
@@ -5202,6 +5242,7 @@ class _CommentScreenState extends State<CommentScreen>
         _isReturnReconnectPending =
             widget.connectionSupervisor.canReconnectAutomatically;
         _reconnectAfterReturn();
+        _settleHeldFailedNotice();
       case AppLifecycleState.inactive:
       case AppLifecycleState.detached:
         break;

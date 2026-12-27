@@ -1661,9 +1661,13 @@ void main() {
 
     group('automatic reconnect on return to the app (#1039)', () {
       /// Leaves the app and comes back, running [whileAway] in between.
+      ///
+      /// Flutter draws again from `inactive`, so on a device a frame can come
+      /// before `resumed`; [drawsBeforeResumed] says whether one does.
       Future<void> leaveAndReturn(
         WidgetTester tester, {
         VoidCallback? whileAway,
+        bool drawsBeforeResumed = true,
       }) async {
         for (final AppLifecycleState state in <AppLifecycleState>[
           AppLifecycleState.inactive,
@@ -1675,45 +1679,53 @@ void main() {
         await tester.pump();
         whileAway?.call();
         await tester.pump();
-        for (final AppLifecycleState state in <AppLifecycleState>[
-          AppLifecycleState.hidden,
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.inactive,
-          AppLifecycleState.resumed,
-        ]) {
-          tester.binding.handleAppLifecycleStateChanged(state);
+        );
+        if (drawsBeforeResumed) {
+          await tester.pump();
         }
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
       }
 
-      testWidgets('reconnects once, without the notice that asks to press the '
-          'button', (WidgetTester tester) async {
-        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-        int reconnectCalls = 0;
-        await tester.pumpWidget(
-          _buildScreen(
-            supervisor: supervisor,
-            messages: const <AppMessage>[],
-            onReconnectSameLv: () async {
-              reconnectCalls += 1;
-              // The real callback reads the login state first.
-              await Future<void>.delayed(const Duration(milliseconds: 100));
-              supervisor.retryConnectionFromTerminal();
-            },
-          ),
-        );
+      for (final bool drawsBeforeResumed in <bool>[true, false]) {
+        testWidgets('reconnects once, without the notice that asks to press '
+            'the button (a frame before resumed: $drawsBeforeResumed)', (
+          WidgetTester tester,
+        ) async {
+          final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+          int reconnectCalls = 0;
+          await tester.pumpWidget(
+            _buildScreen(
+              supervisor: supervisor,
+              messages: const <AppMessage>[],
+              onReconnectSameLv: () async {
+                reconnectCalls += 1;
+                // The real callback reads the login state first.
+                await Future<void>.delayed(const Duration(milliseconds: 100));
+                supervisor.retryConnectionFromTerminal();
+              },
+            ),
+          );
 
-        await leaveAndReturn(
-          tester,
-          whileAway: () =>
-              supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed),
-        );
+          await leaveAndReturn(
+            tester,
+            whileAway: () =>
+                supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed),
+            drawsBeforeResumed: drawsBeforeResumed,
+          );
 
-        expect(reconnectCalls, 1);
-        expect(supervisor.status, ConnectionStatus.connectingSessionWs);
-        expect(find.byType(SnackBar), findsNothing);
-        expect(find.byKey(const Key('reconnect-button')), findsNothing);
-      });
+          expect(reconnectCalls, 1);
+          expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+          expect(find.byType(SnackBar), findsNothing);
+          expect(find.byKey(const Key('reconnect-button')), findsNothing);
+        });
+      }
 
       for (final (String label, void Function(ConnectionSupervisor) close)
           in <(String, void Function(ConnectionSupervisor))>[
@@ -1763,18 +1775,21 @@ void main() {
             onReconnectSameLv: () async => reconnectCalls += 1,
           ),
         );
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
         supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
         await tester.pump();
-
-        for (final AppLifecycleState state in <AppLifecycleState>[
-          AppLifecycleState.inactive,
+        await tester.pump();
+        expect(find.byType(SnackBar), findsOneWidget);
+        tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.resumed,
-        ]) {
-          tester.binding.handleAppLifecycleStateChanged(state);
-        }
+        );
         await tester.pump();
 
         expect(reconnectCalls, 0);
+        expect(find.byType(SnackBar), findsOneWidget);
       });
 
       testWidgets('after another failure, shows the reason, saves no second '
@@ -1898,13 +1913,10 @@ void main() {
               userSession: 'test',
             );
         await tester.pump();
-        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
-        await tester.pump();
-        Future<void> startPost() async {
+
+        /// Leaves while a post is running, and returns to a failed connection.
+        Future<void> postAndReturnAfterFailure() async {
           post = Completer<CommentPostResult>();
-          // The notice of the failure covers the button until it closes.
-          await tester.pumpAndSettle();
-          await tester.pump(const Duration(seconds: 5));
           await tester.pumpAndSettle();
           await tester.tap(find.byType(CommentPostFab));
           await tester.pumpAndSettle();
@@ -1915,23 +1927,27 @@ void main() {
           await tester.pump();
           await tester.testTextInput.receiveAction(TextInputAction.send);
           await tester.pump();
+          reconnectedWhile.clear();
+          await leaveAndReturn(
+            tester,
+            whileAway: () =>
+                supervisor.fail(ConnectionErrorCode.ndgrStreamFailed),
+          );
+          expect(reconnectedWhile, isEmpty);
+          expect(find.byType(SnackBar), findsNothing);
         }
 
-        await startPost();
-        await leaveAndReturn(tester);
-        expect(reconnectedWhile, isEmpty);
-
+        await postAndReturnAfterFailure();
         post.complete(const CommentPostResult(success: true));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         expect(reconnectedWhile, <AppLifecycleState>[
           AppLifecycleState.resumed,
         ]);
+        expect(find.byType(SnackBar), findsNothing);
 
-        supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
-        await tester.pump();
-        reconnectedWhile.clear();
-        await startPost();
-        await leaveAndReturn(tester);
+        // Leaving again before the post ends.
+        await postAndReturnAfterFailure();
         await leaveAndReturn(
           tester,
           whileAway: () =>
@@ -1940,6 +1956,27 @@ void main() {
         expect(reconnectedWhile, <AppLifecycleState>[
           AppLifecycleState.resumed,
         ]);
+        expect(find.byType(SnackBar), findsNothing);
+
+        // Pressing the button before the post ends.
+        await postAndReturnAfterFailure();
+        expect(supervisor.retryConnectionFromTerminal(), isTrue);
+        post.complete(const CommentPostResult(success: true));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(reconnectedWhile, isEmpty);
+        expect(find.byType(SnackBar), findsNothing);
+
+        // The same, and that reconnect fails for a reason to act on.
+        await postAndReturnAfterFailure();
+        expect(supervisor.retryConnectionFromTerminal(), isTrue);
+        supervisor.fail(ConnectionErrorCode.loginRequired);
+        await tester.pump();
+        post.complete(const CommentPostResult(success: true));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(reconnectedWhile, isEmpty);
+        expect(find.textContaining('ログイン'), findsOneWidget);
       });
     });
 
