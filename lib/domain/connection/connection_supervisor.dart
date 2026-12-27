@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../app_logging.dart';
 import 'connection_attempt_time_budget.dart';
 import 'connection_clients.dart';
 // Only the static log sanitizer; the supervisor still talks to the session
@@ -1277,7 +1278,11 @@ class ConnectionSupervisor extends ChangeNotifier {
       _lastErrorDetail = _normalizeErrorDetail(errorDetail);
     }
 
+    final ConnectionStatus previous = _status;
     _status = next;
+    // Before the listeners run, so that a change one of them makes is logged
+    // after this one.
+    _logTransition(previous, errorCode);
     _updateStabilityTimersForStatus();
     if (notify) {
       notifyListeners();
@@ -1291,6 +1296,17 @@ class ConnectionSupervisor extends ChangeNotifier {
       return null;
     }
     return SessionWsLogSanitizer.sanitizeText(errorDetail);
+  }
+
+  /// The error detail is left out: it can hold the text of an exception.
+  void _logTransition(ConnectionStatus previous, ConnectionErrorCode? error) {
+    appDebugLogLazy(
+      () =>
+          '[ConnectionSupervisor] status: ${previous.code} -> ${_status.code} '
+          '(reconnects=$_reconnectCount, '
+          'firstConnectRetries=$_firstConnectRetryCount'
+          '${error == null ? '' : ', error=${error.code}'})',
+    );
   }
 
   void _logInvalidTransition(ConnectionStatus next) {
