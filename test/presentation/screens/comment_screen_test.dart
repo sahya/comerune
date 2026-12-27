@@ -25,6 +25,7 @@ import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
 // ignore: depend_on_referenced_packages
@@ -5112,6 +5113,138 @@ void main() {
       );
       expect(icon.icon, Icons.arrow_upward);
     });
+
+    group('floating buttons', () {
+      final Finder postButton = find.byType(CommentPostFab);
+      final Finder reconnectButton = find.byKey(const Key('reconnect-button'));
+      final Finder latestButton = find.byKey(
+        const Key('scroll-to-latest-button'),
+      );
+
+      /// Shows the post button and, by scrolling away from the latest comment,
+      /// the button that goes back to it.
+      Future<void> pumpWithButtons(
+        WidgetTester tester,
+        ConnectionSupervisor supervisor, {
+        Future<void> Function()? onReconnectSameLv,
+      }) async {
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: List<AppMessage>.generate(
+              40,
+              (int index) => _message(
+                id: 'floating-$index',
+                type: AppMessageType.chat,
+                content: 'comment-$index',
+              ),
+            ),
+            onReconnectSameLv: onReconnectSameLv,
+            commentPostController: CommentPostController(
+              liveCommentRepository: LiveCommentRepository(),
+              myProgramRepository: MyProgramRepository(),
+            ),
+          ),
+        );
+        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+                as CommentScreenTestAccess)
+            .setBroadcasterForTesting(
+              isBroadcaster: false,
+              userSession: 'test',
+            );
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('comment-list')),
+          const Offset(0, 300),
+        );
+        await tester.pumpAndSettle();
+        expect(postButton, findsOneWidget);
+        expect(latestButton, findsOneWidget);
+      }
+
+      testWidgets('stay above the system navigation buttons', (
+        WidgetTester tester,
+      ) async {
+        final double navigationBarTop = _showNavigationBar(tester);
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await pumpWithButtons(tester, supervisor);
+        expect(
+          supervisor.fail(ConnectionErrorCode.endpointResolveFailed),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.getRect(postButton).bottom, navigationBarTop - 12);
+        expect(tester.getRect(reconnectButton).bottom, navigationBarTop - 12);
+        expect(
+          tester.getRect(latestButton).bottom,
+          tester.getRect(postButton).top - 12,
+        );
+      });
+
+      testWidgets('leave no second gap above the input bar or stats panel', (
+        WidgetTester tester,
+      ) async {
+        _showNavigationBar(tester);
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await pumpWithButtons(tester, supervisor);
+
+        await tester.tap(postButton);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(latestButton).bottom,
+          tester.getRect(find.byKey(const Key('comment-input-bar'))).top - 12,
+        );
+        await tester.tap(find.byKey(const Key('comment-post-close-button')));
+        await tester.pumpAndSettle();
+
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pumpAndSettle();
+        final Finder panel = find.byKey(const Key('stats-panel'));
+        expect(
+          tester.getRect(postButton).bottom,
+          tester.getRect(panel).top - 12,
+        );
+        expect(
+          tester.getRect(reconnectButton).bottom,
+          tester.getRect(panel).top - 12,
+        );
+      });
+
+      testWidgets('do not cover each other after the broadcast ends', (
+        WidgetTester tester,
+      ) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        int reconnectCalls = 0;
+        await pumpWithButtons(
+          tester,
+          supervisor,
+          onReconnectSameLv: () async {
+            reconnectCalls += 1;
+          },
+        );
+        final Rect postBefore = tester.getRect(postButton);
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('stats-close-button')));
+        await tester.pumpAndSettle();
+
+        final Rect post = tester.getRect(postButton);
+        final Rect reconnect = tester.getRect(reconnectButton);
+        final Rect latest = tester.getRect(latestButton);
+        expect(post.left, postBefore.left);
+        expect(reconnect.overlaps(post), isFalse);
+        expect(reconnect.overlaps(latest), isFalse);
+        expect(latest.overlaps(post), isFalse);
+
+        await tester.tap(reconnectButton);
+        await tester.pump();
+        expect(reconnectCalls, 1);
+        await tester.tap(postButton);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('comment-input-bar')), findsOneWidget);
+      });
+    });
   });
 
   group('Comment timestamp elapsed display', () {
@@ -5604,14 +5737,7 @@ void main() {
     testWidgets('stats panel stays above the system navigation buttons', (
       WidgetTester tester,
     ) async {
-      const double navigationBarHeight = 48;
-      final double inset = navigationBarHeight * tester.view.devicePixelRatio;
-      tester.view.padding = FakeViewPadding(bottom: inset);
-      tester.view.viewPadding = FakeViewPadding(bottom: inset);
-      addTearDown(tester.view.reset);
-      final double navigationBarTop =
-          tester.view.physicalSize.height / tester.view.devicePixelRatio -
-          navigationBarHeight;
+      final double navigationBarTop = _showNavigationBar(tester);
       double bottomOf(Finder finder) => tester.getRect(finder).bottom;
 
       final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
@@ -9513,6 +9639,18 @@ Widget _buildScreen({
       commentPostController: commentPostController,
     ),
   );
+}
+
+/// Reserves room for three system navigation buttons at the bottom of the
+/// screen and returns where that room starts.
+double _showNavigationBar(WidgetTester tester) {
+  const double height = 48;
+  final double inset = height * tester.view.devicePixelRatio;
+  tester.view.padding = FakeViewPadding(bottom: inset);
+  tester.view.viewPadding = FakeViewPadding(bottom: inset);
+  addTearDown(tester.view.reset);
+  return tester.view.physicalSize.height / tester.view.devicePixelRatio -
+      height;
 }
 
 class _NoopListenable implements Listenable {
