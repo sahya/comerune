@@ -10,6 +10,7 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/normalization/message_normalizer.dart';
 
 import '../../helpers/fake_legacy_web_socket.dart';
+import '../../helpers/recording_settings_store.dart';
 
 void main() {
   group('LegacyCommentClient', () {
@@ -162,6 +163,35 @@ void main() {
         await client.dispose();
       },
     );
+
+    test('logs only the type of a failure (#334)', () async {
+      final FakeLegacyWebSocket fakeSocket = FakeLegacyWebSocket();
+      bool isFirst = true;
+      final LegacyCommentClient client = LegacyCommentClient(
+        webSocketConnector: (_) async {
+          if (isFirst) {
+            isFirst = false;
+            throw StateError('secret');
+          }
+          return fakeSocket;
+        },
+      );
+      addTearDown(client.dispose);
+
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        const String url = 'wss://legacy.example/ws?key=secret';
+        await expectLater(client.connect(url), throwsStateError);
+        await client.connect(url);
+        fakeSocket.addError(StateError('secret'));
+        await _flushEvents();
+      });
+
+      expect(logs, <String>[
+        '[LegacyCommentClient] Legacy websocket connect failed: StateError',
+        '[LegacyCommentClient] Legacy websocket stream failed: StateError',
+      ]);
+    });
 
     // Issue #1032: the supervisor counts a failed attempt only when connect
     // throws, so every failure has to throw and the client must stay usable.

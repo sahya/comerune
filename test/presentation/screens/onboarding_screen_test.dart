@@ -70,6 +70,10 @@ void main() {
       }
 
       expect(find.text('準備完了！'), findsOneWidget);
+      expect(
+        find.textContaining('放送番号を入力すれば\nすぐにコメントを見られます。\n投稿などにはログインが必要です。'),
+        findsOneWidget,
+      );
       expect(find.text('はじめる'), findsOneWidget);
       expect(find.text('つぎへ'), findsNothing);
     });
