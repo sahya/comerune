@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../../domain/connection/connection_attempt_time_budget.dart';
+import '../../domain/connection/connection_clients.dart'
+    show SessionWsConnectFailureKind;
 import '../../domain/models/follow_program.dart';
 import '../utils/begin_at_parser.dart';
 import 'watch_page_web_socket_url_resolver.dart';
@@ -679,6 +681,19 @@ class ProgramInfoResolveException implements Exception {
   /// (Issue #1064). The comments of an ended program are fetched only
   /// after logging in.
   final bool loginRequiredForEndedProgram;
+
+  /// Why trying again right away cannot help, or `null` when the failure may
+  /// be temporary or its cause is not certain (Issue #1035).
+  SessionWsConnectFailureKind? get permanentFailureKind {
+    if (programNotFound) {
+      return SessionWsConnectFailureKind.programNotFound;
+    }
+    return switch (statusCode) {
+      HttpStatus.unauthorized => SessionWsConnectFailureKind.loginRequired,
+      HttpStatus.forbidden => SessionWsConnectFailureKind.notWatchable,
+      _ => null,
+    };
+  }
 
   @override
   String toString() => 'ProgramInfoResolveException: $message';

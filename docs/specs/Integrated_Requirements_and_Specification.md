@@ -192,12 +192,26 @@ v1.2 では以下の3画面構成とする。詳細は `UI_Specification.md` に
 3. RESOLVING_ENDPOINTS で判別
    - NDGR view URI 獲得 → STREAMING_NDGR
    - legacy wss URL 獲得 → STREAMING_LEGACY
-   - どちらも不可 → FAILED
+   - どちらも不可 → 初回接続の失敗として扱う（下記）
 4. STREAMING_* でエラー/ストール発生 → RECONNECTING
 5. RECONNECTING → CONNECTING_SESSION_WS（入口WSから取り直す）または STREAMING_*（同一接続先へ再接続）
 6. STOPPED はユーザー停止で到達。以後再開は IDLE → 接続
 7. ENDED は放送終了通知（入口WSからの終了イベント）で到達。再接続はしない。ユーザー操作でIDLEに戻れる
 8. FAILED は致命的失敗。ユーザー操作で再試行可能
+
+初回接続（接続を始めてから、最初に STREAMING_* になるまで）に失敗したとき:
+
+| 失敗の理由 | 動作 |
+|---|---|
+| 一時的な失敗。確かに見分けられない失敗も含む | RECONNECTING で 1 秒、2 秒、4 秒（+ 1秒未満の jitter）待ち、CONNECTING_SESSION_WS から最大 3 回やり直す。3 回とも失敗したら FAILED |
+| 番組がない（番組情報 API と視聴ページがどちらも 404） | やり直さず、入口WSも試さずに FAILED（`PROGRAM_NOT_FOUND`） |
+| ログインが必要（番組情報 API が 401 で、入口WSでも接続先を得られない） | やり直さず FAILED（`LOGIN_REQUIRED`） |
+| 視聴できない（番組情報 API が 403 で、入口WSでも接続先を得られない） | やり直さず FAILED（`NOT_WATCHABLE`） |
+| 放送が終わっている | やり直さず ENDED |
+
+- 初回接続のやり直しは、視聴中の切断の再接続（§8.3 / §9.3、最大 9 回）とは別に数える。やり直しでつながった後の切断には、9 回すべてを使える
+- 視聴中の切断の再接続では、理由にかかわらず上限までやり直す。ただし、放送が終わっていれば ENDED にする
+- やり直しを待つ間とやり直している間は、コメント画面にその旨を出す（UI仕様 §7.1）。停止と番組の切り替えは、待たずに効く
 
 接続・再接続の 1 回の試行には、応答が止まっても次へ進めるように、段階ごとの制限時間を置く:
 
@@ -244,7 +258,7 @@ v1.2 では以下の3画面構成とする。詳細は `UI_Specification.md` に
 - 優先順位:
   1) NDGR view API URI が見つかれば NDGR 確定
   2) 見つからない場合に legacy wss URL が見つかれば legacy 確定
-  3) どちらも見つからなければ FAILED
+  3) どちらも見つからなければ、その試行を失敗とする（§6.2）
 
 ### 7.3 フォールバック方針（壊れにくさ）
 - 入口WSで「イベント型が変わる」可能性を考慮し、未知イベントでも raw JSON をデバッグログに残し、URL検出のフォールバックを常に働かせる
@@ -401,6 +415,7 @@ v1.2 では以下の3画面構成とする。詳細は `UI_Specification.md` に
 ### 13.1 エラー分類
 - `LV_PARSE_FAILED`: lv抽出失敗
 - `SESSION_WS_CONNECT_FAILED`: 入口WS接続失敗
+- `SESSION_WS_TIMEOUT`: 接続先が時間内に届かない
 - `ENDPOINT_RESOLVE_FAILED`: NDGR/legacyの接続先抽出失敗
 - `NDGR_STREAM_FAILED`: NDGRのHTTP streaming失敗
 - `LEGACY_WS_FAILED`: legacyコメントWS失敗
@@ -408,10 +423,14 @@ v1.2 では以下の3画面構成とする。詳細は `UI_Specification.md` に
 - `SPEECH_VOICEVOX_FAILED`: VOICEVOX合成失敗
 - `USER_STOPPED`: ユーザー停止（エラーではないが状態）
 - `BROADCAST_ENDED`: 放送終了通知受信（エラーではないが状態）
+- `PROGRAM_NOT_FOUND`: その ID の番組がない
+- `LOGIN_REQUIRED`: ログインしていないか、ログインの期限が切れている
+- `NOT_WATCHABLE`: 視聴に必要な条件を満たしていない
 
 ### 13.2 ユーザー通知
 - FAILEDに落ちる場合は「原因カテゴリ」と「再試行可能性」を示す
 - 接続中の断続的エラーは、UIを騒がせずデバッグ欄に記録（再接続を優先）
+- 初回接続のやり直し中は、まだコメントが 1 件も出ていないので、やり直していることをコメント画面に出す
 
 ---
 

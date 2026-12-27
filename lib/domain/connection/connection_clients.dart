@@ -15,6 +15,16 @@ enum SessionWsConnectFailureKind {
   endpointResolveTimeout,
   endpointParseFailed,
   broadcastEnded,
+
+  /// No program has this ID.
+  programNotFound,
+
+  /// The program needs a login: the user is not logged in, or the session
+  /// has expired.
+  loginRequired,
+
+  /// The user is not allowed to watch the program.
+  notWatchable,
 }
 
 class SessionWsConnectException implements Exception {

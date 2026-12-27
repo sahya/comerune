@@ -32,6 +32,9 @@ enum ConnectionErrorCode {
   speechVoicevoxFailed,
   userStopped,
   broadcastEnded,
+  programNotFound,
+  loginRequired,
+  notWatchable,
 }
 
 enum WifiIndicatorColor { green, red }
@@ -98,18 +101,26 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
         return 'USER_STOPPED';
       case ConnectionErrorCode.broadcastEnded:
         return 'BROADCAST_ENDED';
+      case ConnectionErrorCode.programNotFound:
+        return 'PROGRAM_NOT_FOUND';
+      case ConnectionErrorCode.loginRequired:
+        return 'LOGIN_REQUIRED';
+      case ConnectionErrorCode.notWatchable:
+        return 'NOT_WATCHABLE';
     }
   }
 
   /// 再接続ボタンでの再試行に意味があるかを示す分類フラグ。
   ///
   /// UI はこの値に基づき「再接続ボタンで再試行できます」という誘導表示を
-  /// 切り替える（Issue #639 cause 3）。値の意味は以下の通り:
+  /// 切り替える（Issue #639 cause 3）。[ConnectionSupervisor] は、初回接続の
+  /// 失敗を自動でやり直すかどうかも、この値で決める（Issue #1035）。
+  /// 値の意味は以下の通り:
   ///
   /// - `true`: ネットワークやサーバ側の一時的な要因の可能性があり、
-  ///   再接続で回復し得るエラー。
-  /// - `false`: 放送終了・ユーザ停止・入力値不正など、同じ操作の再試行
-  ///   では状況が変わらないエラー。
+  ///   再接続で回復し得るエラー。確かに見分けられない失敗も含む。
+  /// - `false`: 放送終了・ユーザ停止・入力値不正・番組なし・未ログインなど、
+  ///   同じ操作の再試行では状況が変わらないエラー。
   bool get isRetryable {
     switch (this) {
       case ConnectionErrorCode.sessionWsConnectFailed:
@@ -122,6 +133,9 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
       case ConnectionErrorCode.lvParseFailed:
       case ConnectionErrorCode.userStopped:
       case ConnectionErrorCode.broadcastEnded:
+      case ConnectionErrorCode.programNotFound:
+      case ConnectionErrorCode.loginRequired:
+      case ConnectionErrorCode.notWatchable:
         return false;
     }
   }
@@ -168,6 +182,11 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   static const List<int> _backoffSeconds = <int>[1, 2, 4, 6, 8, 10, 15, 20, 30];
   static final math.Random _random = math.Random();
+
+  /// How many times a first connection that fails for a possibly temporary
+  /// reason is retried before FAILED. Counted apart from the reconnects of a
+  /// connection that has streamed, which keep their own limit.
+  static const int maxFirstConnectRetries = 3;
 
   /// How long a stream must last before the reconnect count returns to 0 even
   /// if no live message arrives. Programs without comments need this, or the
@@ -261,6 +280,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   ConnectionStatus _status = ConnectionStatus.idle;
   int _reconnectCount = 0;
+  int _firstConnectRetryCount = 0;
   int _legacyConsecutiveFailures = 0;
 
   /// Advances on every [startConnection], so that the async work of an
@@ -305,6 +325,15 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// reconnect alone does not clear it; see [quietStreamStableDuration] and
   /// [_liveStreamStableDuration].
   int get reconnectCount => _reconnectCount;
+
+  /// Which retry of the first connection is running or being waited for, up
+  /// to [maxFirstConnectRetries]; 0 when none is.
+  int get firstConnectRetryCount => switch (_status) {
+    ConnectionStatus.connectingSessionWs ||
+    ConnectionStatus.resolvingEndpoints ||
+    ConnectionStatus.reconnecting => _firstConnectRetryCount,
+    _ => 0,
+  };
   DateTime? get lastReceivedAt => _lastReceivedAt;
   ConnectionErrorCode? get lastError => _lastError;
   String? get lastErrorDetail => _lastErrorDetail;
@@ -402,7 +431,12 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     _connectionGeneration += 1;
     if (_hasReconnectClients) {
-      unawaited(_resolveEndpointsAndConnectAfterStart(_connectionGeneration));
+      unawaited(
+        _connectForFirstTime(
+          _connectionGeneration,
+          _resolveEndpointsAndConnect,
+        ),
+      );
     }
 
     return true;
@@ -569,26 +603,79 @@ class ConnectionSupervisor extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _resolveEndpointsAndConnectAfterStart(int generation) async {
+  /// Runs [operation] as one attempt of a connection that has not streamed
+  /// yet.
+  Future<void> _connectForFirstTime(
+    int generation,
+    Future<void> Function(int generation) operation,
+  ) async {
     try {
-      await _runAttempt(_resolveEndpointsAndConnect);
+      await _runAttempt(operation);
     } on _SupersededConnection {
       return;
     } on _ConnectionFailure catch (failure) {
-      if (!_isCurrentConnection(generation)) {
-        return;
-      }
-      if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
-        endBroadcast(errorDetail: failure.errorDetail);
-        return;
-      }
-      fail(failure.errorCode, errorDetail: failure.errorDetail);
+      await _onFirstConnectFailed(generation, failure);
     } catch (_) {
-      if (!_isCurrentConnection(generation)) {
-        return;
-      }
-      fail(ConnectionErrorCode.sessionWsConnectFailed);
+      await _onFirstConnectFailed(
+        generation,
+        const _ConnectionFailure(ConnectionErrorCode.sessionWsConnectFailed),
+      );
     }
+  }
+
+  /// Waits and tries again when the failure may be temporary. Otherwise, or
+  /// after [maxFirstConnectRetries], ends the connection with its reason.
+  Future<void> _onFirstConnectFailed(
+    int generation,
+    _ConnectionFailure failure,
+  ) async {
+    if (!_isCurrentConnection(generation)) {
+      return;
+    }
+    if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
+      endBroadcast(errorDetail: failure.errorDetail);
+      return;
+    }
+    if (!failure.errorCode.isRetryable ||
+        _firstConnectRetryCount >= maxFirstConnectRetries) {
+      fail(failure.errorCode, errorDetail: failure.errorDetail);
+      return;
+    }
+
+    // Read before the listeners run, because one of them may stop.
+    final int attempt = _attemptGeneration;
+    _firstConnectRetryCount += 1;
+    final bool toReconnecting = _transitionTo(
+      ConnectionStatus.reconnecting,
+      errorCode: failure.errorCode,
+      errorDetail: failure.errorDetail,
+    );
+    if (!toReconnecting) {
+      return;
+    }
+
+    await _delayExecutor(backoffDelayForAttempt(_firstConnectRetryCount));
+    if (attempt != _attemptGeneration) {
+      return;
+    }
+    await _connectForFirstTime(generation, _reconnectViaSessionWsOperation);
+  }
+
+  /// Handles a session WebSocket that dropped before the first stream opened.
+  void _onSessionWsLostDuringFirstConnect() {
+    // Before the endpoints are known the attempt itself fails, with a more
+    // exact reason. During the wait for a retry there is nothing to give up.
+    if (_status != ConnectionStatus.resolvingEndpoints) {
+      return;
+    }
+    _attemptGeneration += 1;
+    unawaited(_disconnectAllClients());
+    unawaited(
+      _onFirstConnectFailed(
+        _connectionGeneration,
+        const _ConnectionFailure(ConnectionErrorCode.sessionWsConnectFailed),
+      ),
+    );
   }
 
   void _onSessionWsEvent(SessionWsEvent event) {
@@ -598,6 +685,10 @@ class ConnectionSupervisor extends ChangeNotifier {
             _status == ConnectionStatus.stopped ||
             _status == ConnectionStatus.ended ||
             _status == ConnectionStatus.failed) {
+          return;
+        }
+        if (!_hasStreamedSinceConnectionStart) {
+          _onSessionWsLostDuringFirstConnect();
           return;
         }
         unawaited(onSessionWsDisconnected());
@@ -740,6 +831,12 @@ class ConnectionSupervisor extends ChangeNotifier {
         return ConnectionErrorCode.endpointResolveFailed;
       case SessionWsConnectFailureKind.broadcastEnded:
         return ConnectionErrorCode.broadcastEnded;
+      case SessionWsConnectFailureKind.programNotFound:
+        return ConnectionErrorCode.programNotFound;
+      case SessionWsConnectFailureKind.loginRequired:
+        return ConnectionErrorCode.loginRequired;
+      case SessionWsConnectFailureKind.notWatchable:
+        return ConnectionErrorCode.notWatchable;
     }
   }
 
@@ -1022,6 +1119,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (resetDiagnostics) {
       _reconnectCount = 0;
+      _firstConnectRetryCount = 0;
       _legacyConsecutiveFailures = 0;
       _lastReceivedAt = null;
       _lastError = null;
@@ -1035,6 +1133,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     if (next == ConnectionStatus.streamingNdgr ||
         next == ConnectionStatus.streamingLegacy) {
       _hasStreamedSinceConnectionStart = true;
+      _firstConnectRetryCount = 0;
     }
 
     // Before the listeners run, because one of them may start a new attempt.

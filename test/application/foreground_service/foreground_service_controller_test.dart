@@ -166,7 +166,25 @@ void main() {
 
       expect(fakeOps.lastUpdateText, '再接続中...');
     });
+
+    test('says that the first connection is being retried (#1035)', () async {
+      supervisor.dispose();
+      supervisor = _RetryingSupervisor();
+      final ForegroundServiceController controller = createController();
+      addTearDown(controller.dispose);
+
+      supervisor.startConnection();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(fakeOps.lastStartText, '接続を再試行中...');
+    });
   });
+}
+
+/// A connection whose first attempt has failed once.
+class _RetryingSupervisor extends ConnectionSupervisor {
+  @override
+  int get firstConnectRetryCount => 1;
 }
 
 class FakeForegroundTaskOperations extends ForegroundTaskOperations {

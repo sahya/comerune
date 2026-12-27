@@ -457,6 +457,19 @@ final class ConnectionStrings {
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
   String get nonRetryableNotice => '再接続しても解消しません。';
 
+  /// 初回接続に失敗し、自動でやり直している間の表示（Issue #1035）。
+  String get retryingFirstConnect => '接続できませんでした。再試行しています';
+  String retryingFirstConnectWithCount(int count, int max) =>
+      '$retryingFirstConnect（$count/$max）';
+
+  /// 自動でやり直さない失敗の理由と、次にできること（Issue #1035）。
+  String get programNotFound => '番組が見つかりません。';
+  String get programNotFoundGuidance => '番組 ID や URL が正しいか確認してください。';
+  String get loginRequired => 'コメントを受信できませんでした。';
+  String get loginRequiredGuidance => 'ニコニコにログインしてから、もう一度接続してください。';
+  String get notWatchable => 'この番組は視聴できません。';
+  String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
+
   /// 番組が見つからないときのダイアログのタイトル。
   ///
   /// Issue #1069: 番組情報と視聴ページがどちらも 404 のとき、lv ごとに
