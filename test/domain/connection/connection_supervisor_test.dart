@@ -50,6 +50,7 @@ void main() {
           'PROGRAM_NOT_FOUND',
           'LOGIN_REQUIRED',
           'NOT_WATCHABLE',
+          'UNKNOWN_DISCONNECT_REASON',
         ],
       );
     });
@@ -70,6 +71,9 @@ void main() {
       expect(ConnectionErrorCode.programNotFound.isRetryable, isFalse);
       expect(ConnectionErrorCode.loginRequired.isRetryable, isFalse);
       expect(ConnectionErrorCode.notWatchable.isRetryable, isFalse);
+
+      // 手動では再接続できるが、自動ではやり直さないエラー（Issue #1037）
+      expect(ConnectionErrorCode.unknownDisconnectReason.isRetryable, isFalse);
     });
 
     test('wifi indicator mapping remains stable for all statuses', () {
@@ -300,6 +304,36 @@ void main() {
         expect(supervisor.status, ConnectionStatus.idle);
       },
     );
+
+    test('canReconnectAutomatically is true only for a failure that may be '
+        'temporary (#1039)', () {
+      for (final (void Function(ConnectionSupervisor) close, bool expected)
+          in <(void Function(ConnectionSupervisor), bool)>[
+            ((s) => s.fail(ConnectionErrorCode.sessionWsConnectFailed), true),
+            ((s) => s.fail(ConnectionErrorCode.ndgrStreamFailed), true),
+            ((s) => s.fail(ConnectionErrorCode.loginRequired), false),
+            ((s) => s.fail(ConnectionErrorCode.programNotFound), false),
+            ((s) => s.fail(ConnectionErrorCode.unknownDisconnectReason), false),
+            ((s) => s.stopByUser(), false),
+            ((s) => s.endBroadcast(), false),
+            (
+              (s) =>
+                  s.onStreamDisconnected(ConnectionErrorCode.ndgrStreamFailed),
+              false,
+            ),
+          ]) {
+        final ConnectionSupervisor supervisor = ConnectionSupervisor();
+        addTearDown(supervisor.dispose);
+        expect(supervisor.canReconnectAutomatically, isFalse);
+        supervisor.startConnection();
+        close(supervisor);
+        expect(
+          supervisor.canReconnectAutomatically,
+          expected,
+          reason: '${supervisor.status.code} ${supervisor.lastError?.code}',
+        );
+      }
+    });
 
     test('recordReceivedAt notifies listeners by default', () {
       final ConnectionSupervisor supervisor = ConnectionSupervisor();
@@ -2582,6 +2616,127 @@ void main() {
       });
     });
 
+    group('disconnect for an unknown reason (#1037)', () {
+      /// Runs [body] with a supervisor that is receiving from NDGR. Every
+      /// wait before a reconnect really passes the time.
+      void run(
+        void Function(
+          FakeAsync async,
+          ConnectionSupervisor supervisor,
+          FakeSessionWsClient session,
+          FakeNdgrClient ndgr,
+        )
+        body,
+      ) {
+        fakeAsync((FakeAsync async) {
+          final FakeSessionWsClient session = FakeSessionWsClient(
+            endpointsQueue: <SessionEndpoints>[],
+          )..resolveOverride = (_) async => _ndgrEndpoints;
+          final FakeNdgrClient ndgr = FakeNdgrClient();
+          final ConnectionSupervisor supervisor = ConnectionSupervisor(
+            sessionWsClient: session,
+            ndgrClient: ndgr,
+            legacyCommentClient: FakeLegacyCommentClient(),
+            jitterProvider: (_) => Duration.zero,
+          )..startConnection();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.streamingNdgr);
+          body(async, supervisor, session, ndgr);
+          supervisor.dispose();
+        });
+      }
+
+      void expectFailedForGood(
+        FakeAsync async,
+        ConnectionSupervisor supervisor,
+        FakeSessionWsClient session,
+        FakeNdgrClient ndgr,
+      ) {
+        async.flushMicrotasks();
+        expect(supervisor.status, ConnectionStatus.failed);
+        expect(
+          supervisor.lastError,
+          ConnectionErrorCode.unknownDisconnectReason,
+        );
+        final int sessionConnects = session.connectCalls;
+        final int ndgrConnects = ndgr.connectCalls;
+        async.elapse(const Duration(minutes: 5));
+        expect(supervisor.status, ConnectionStatus.failed);
+        expect(
+          supervisor.lastError,
+          ConnectionErrorCode.unknownDisconnectReason,
+        );
+        expect(session.connectCalls, sessionConnects);
+        expect(ndgr.connectCalls, ndgrConnects);
+      }
+
+      test('while receiving: fails, closes everything, does not reconnect, '
+          'and can be started again by hand', () {
+        run((async, supervisor, session, ndgr) {
+          session.emitUnknownDisconnectReason();
+          expectFailedForGood(async, supervisor, session, ndgr);
+          expect(session.disconnectCalls, 1);
+          expect(ndgr.disconnectCalls, 1);
+          expect(supervisor.reconnectCount, 0);
+
+          expect(supervisor.retryConnectionFromTerminal(), isTrue);
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.streamingNdgr);
+        });
+      });
+
+      test('while waiting to reopen the comment stream: gives that up', () {
+        run((async, supervisor, session, ndgr) {
+          ndgr.emitDisconnected();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.reconnecting);
+
+          session.emitUnknownDisconnectReason();
+          expectFailedForGood(async, supervisor, session, ndgr);
+          expect(ndgr.connectCalls, 1);
+        });
+      });
+
+      test('while the comment stream is being reopened: a late success is '
+          'ignored', () {
+        run((async, supervisor, session, ndgr) {
+          final Completer<void> reopening = Completer<void>();
+          ndgr.connectOverride = (_) => reopening.future;
+          ndgr.emitDisconnected();
+          async.elapse(const Duration(seconds: 1));
+          expect(ndgr.connectCalls, 2);
+
+          session.emitUnknownDisconnectReason();
+          async.flushMicrotasks();
+          reopening.complete();
+          expectFailedForGood(async, supervisor, session, ndgr);
+        });
+      });
+
+      test('while reconnecting through the session WebSocket: stops at that '
+          'attempt', () {
+        run((async, supervisor, session, ndgr) {
+          session.resolveOverride = (_) async =>
+              throw const SessionWsConnectException(
+                SessionWsConnectFailureKind.unknownDisconnectReason,
+              );
+          session.emitDisconnected();
+          async.elapse(const Duration(seconds: 1));
+          expect(session.connectCalls, 2);
+          expectFailedForGood(async, supervisor, session, ndgr);
+        });
+      });
+
+      test('after the user stopped: stays STOPPED', () {
+        run((async, supervisor, session, ndgr) {
+          supervisor.stopByUser();
+          session.emitUnknownDisconnectReason();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.stopped);
+        });
+      });
+    });
+
     group('first connection retry (#1035)', () {
       const SessionWsConnectException temporaryFailure =
           SessionWsConnectException(SessionWsConnectFailureKind.connectFailed);
@@ -2722,6 +2877,11 @@ void main() {
               SessionWsConnectFailureKind.notWatchable,
               ConnectionStatus.failed,
               ConnectionErrorCode.notWatchable,
+            ),
+            (
+              SessionWsConnectFailureKind.unknownDisconnectReason,
+              ConnectionStatus.failed,
+              ConnectionErrorCode.unknownDisconnectReason,
             ),
             (
               SessionWsConnectFailureKind.broadcastEnded,
@@ -3058,6 +3218,15 @@ class FakeSessionWsClient implements SessionWsClient {
     _eventsController.add(
       const SessionWsEvent(SessionWsEventType.broadcastEnded),
     );
+  }
+
+  /// Like the adapter in `main.dart`: the client closes itself after the
+  /// message, which adds a plain `disconnected`.
+  void emitUnknownDisconnectReason() {
+    _eventsController.add(
+      const SessionWsEvent(SessionWsEventType.unknownDisconnectReason),
+    );
+    emitDisconnected();
   }
 }
 

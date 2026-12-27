@@ -267,6 +267,11 @@ class _SelectScreenState extends State<SelectScreen>
   late ConnectionStatus _previousStatus;
   ConnectionMethod? _connectionMethod;
   String? _lastConnectedLv;
+
+  /// Whether the user is watching [_lastConnectedLv]: from the start of the
+  /// connection until they leave the comment screen. A reconnect that is still
+  /// being prepared must not start after that (Issue #1039).
+  bool _isWatching = false;
   String? _followBroadcasterName;
   String? _followBroadcasterIconUrl;
   DateTime? _followBeginAt;
@@ -660,6 +665,7 @@ class _SelectScreenState extends State<SelectScreen>
     }
 
     _lastConnectedLv = lv;
+    _isWatching = true;
 
     _isCommentScreenActive = true;
     _scheduleFavoriteRefresh();
@@ -1014,6 +1020,7 @@ class _SelectScreenState extends State<SelectScreen>
   }
 
   Future<void> _stopAllConnections() async {
+    _isWatching = false;
     widget.connectionSupervisor.stopByUser();
     final Future<void> Function()? onUserStopped = widget.onUserStopped;
     if (onUserStopped != null) {
@@ -1023,7 +1030,7 @@ class _SelectScreenState extends State<SelectScreen>
 
   Future<void> _reconnectSameLv() async {
     final String? lv = _lastConnectedLv;
-    if (lv == null) {
+    if (lv == null || !_isWatching) {
       return;
     }
 
@@ -1031,13 +1038,20 @@ class _SelectScreenState extends State<SelectScreen>
     widget.timelineStore?.setCapacity(
       settings.pastCommentFetchCount.displayCapacity,
     );
+    // Read first: preparing clears the notifier, and without an ID the NG
+    // filter of this broadcaster is off until the connection succeeds. After
+    // a reconnect that failed, only `_currentBroadcasterId` still has it.
+    final String? knownSupplierId =
+        widget.supplierUserIdNotifier?.value ?? _currentBroadcasterId;
     await widget.onPrepareConnection?.call(lv, settings);
+    if (!mounted || !_isWatching) {
+      return;
+    }
     // Same broadcaster — do NOT clear `_userAttrNotifier`. The in-memory
     // colors/nicknames must survive the reconnect so they remain visible.
     // Reset `_currentBroadcasterId` to force a reload pass once the supplier
     // ID is re-observed, but use the already-known supplier ID (not `lv`)
     // as the load key so we never create an orphan `lv*.json` file.
-    final String? knownSupplierId = widget.supplierUserIdNotifier?.value;
     _currentBroadcasterId = null;
     if (knownSupplierId != null) {
       unawaited(_loadUserAttributes(knownSupplierId));

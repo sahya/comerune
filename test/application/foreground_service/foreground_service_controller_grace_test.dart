@@ -16,7 +16,8 @@ import 'package:comerune/domain/connection/connection_supervisor.dart';
 /// gated behaviour:
 /// - `ended` + grace ON → defer FGS stop for 30 s.
 /// - `ended` + grace OFF → unchanged (stop now).
-/// - `failed` / `stopped` → always stop now.
+/// - `failed` / `stopped` → always stop now, except a disconnect for an
+///   unknown reason (Issue #1037).
 /// - reconnect during grace → cancel the timer.
 void main() {
   group('ForegroundServiceController grace (#739)', () {
@@ -144,7 +145,35 @@ void main() {
       },
     );
 
-    test('failed always stops FGS immediately, even with grace ON', () async {
+    test('a disconnect for an unknown reason keeps the FGS for the grace '
+        'period, even with grace OFF (Issue #1037)', () {
+      fakeAsync((FakeAsync async) {
+        final ForegroundServiceController controller = build(grace: false);
+        addTearDown(controller.dispose);
+        supervisor.startConnection();
+        supervisor.onSessionWsConnected();
+        supervisor.onNdgrEndpointResolved();
+        async.flushMicrotasks();
+
+        supervisor.fail(ConnectionErrorCode.unknownDisconnectReason);
+        async.elapse(const Duration(seconds: 29));
+        expect(manager.isRunning, isTrue);
+        expect(fakeOps.lastUpdateText, 'サーバーから切断されました。再接続できます');
+
+        async.elapse(const Duration(seconds: 1));
+        expect(manager.isRunning, isFalse);
+
+        // Reconnecting by hand within that time keeps the FGS running.
+        supervisor.startConnection();
+        supervisor.fail(ConnectionErrorCode.unknownDisconnectReason);
+        async.elapse(const Duration(seconds: 10));
+        supervisor.startConnection();
+        async.elapse(const Duration(minutes: 1));
+        expect(manager.isRunning, isTrue);
+      });
+    });
+
+    test('failed stops FGS immediately, even with grace ON', () async {
       final ForegroundServiceController controller = build(grace: true);
       addTearDown(controller.dispose);
 
