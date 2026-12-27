@@ -80,13 +80,13 @@ import 'extension/extension_scope.dart';
 ///
 /// 終わった放送では、programinfo から viewUri が取れないことがある。そのときは
 /// [TimeshiftViewUriResolver] で取得してから `fetchInitial` を呼ぶ。
-/// 取得できないときは、理由に応じた案内ダイアログを出す。
+/// 取得できないときは、理由に応じた案内をコメント欄に出す。
 ///
 /// 緊急停止用。`false` にすると取得せず、「未対応」ダイアログを lv ごとに
 /// 1 度だけ出す。
 ///
 /// ライブで見ていた放送が再接続中に終わったときは、フラグに関係なく、
-/// 取得もダイアログもしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
+/// 取得も案内もしない。判定は [TimeshiftFetchStarter.onTimeshiftDetected]
 /// が [ConnectionSupervisor.hasStreamedSinceConnectionStart] を見て行う。
 /// この判定の理由と代償:
 /// - 取り直すと、受信済みのコメントをもう一度受信する。
@@ -401,7 +401,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   String _currentLv = '';
-  // タイムシフトの案内ダイアログを出してよいかの判定と、提示済みの記録。
+  // 「未対応」と「番組が見つからない」のダイアログを出してよいかの判定と、
+  // 提示済みの記録。
   final TimeshiftDialogGate _timeshiftDialogGate = TimeshiftDialogGate();
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
@@ -629,15 +630,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // 番組情報が 401 になり、タイムシフトの取得を始められない。視聴ページで
       // 終了番組と分かったときは、ログインが必要だと案内する。
       onLoginRequiredForEndedProgram: () {
-        if (!mounted) {
-          return;
-        }
-        if (kTimeshiftFetchEnabled) {
-          _showTimeshiftUnavailableDialogIfNeeded(
-            TimeshiftViewUriFailure.notLoggedIn,
-          );
-        } else {
-          _showTimeshiftUnsupportedDialogIfNeeded();
+        if (mounted) {
+          _timeshiftFetchStarter.onLoginRequired();
         }
       },
     );
@@ -682,11 +676,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
         userSession: await widget.userSessionStore.load(),
       ),
       onUnsupported: _showTimeshiftUnsupportedDialogIfNeeded,
-      onUnavailable: (TimeshiftViewUriFailure? failure) {
-        if (mounted) {
-          _showTimeshiftUnavailableDialogIfNeeded(failure);
-        }
-      },
     );
 
     if (widget.foregroundServiceManager != null) {
@@ -760,29 +749,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 
-  /// Issue #654: 終了放送の viewUri を取得できなかったときの案内を、
-  /// 理由に応じた本文で出す。
-  ///
-  /// 出す条件と出さない条件は [_showTimeshiftDialogIfNeeded] を参照。
-  void _showTimeshiftUnavailableDialogIfNeeded(
-    TimeshiftViewUriFailure? failure,
-  ) {
-    final String body = switch (failure) {
-      TimeshiftViewUriFailure.notLoggedIn =>
-        AppStrings.timeshift.unavailableNotLoggedInBody,
-      TimeshiftViewUriFailure.notWatchable =>
-        AppStrings.timeshift.unavailableNotWatchableBody,
-      _ => AppStrings.timeshift.unavailableFailedBody,
-    };
-    _showTimeshiftDialogIfNeeded(
-      dialogKey: const Key('timeshift-unavailable-dialog'),
-      confirmKey: const Key('timeshift-unavailable-dialog-confirm'),
-      title: AppStrings.timeshift.unavailableDialogTitle,
-      body: body,
-      confirmLabel: AppStrings.timeshift.unavailableDialogConfirm,
-    );
-  }
-
   /// Issue #1069: 番組情報と視聴ページがどちらも 404（その ID の番組が
   /// 無い）のときに、理由を案内する。
   ///
@@ -801,7 +767,6 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   /// タイムシフトの案内ダイアログを出す共通の本体。
   /// [_showTimeshiftUnsupportedDialogIfNeeded]、
-  /// [_showTimeshiftUnavailableDialogIfNeeded]、
   /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
   /// 出してよいかの判定と「提示済み」の記録は [TimeshiftDialogGate] が行う
@@ -1000,6 +965,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
               broadcastHistoryStore: widget.broadcastHistoryStore,
               commentPostController: _commentPostController,
               timeshiftFetchController: _timeshiftFetchController,
+              timeshiftUnavailableReason:
+                  _timeshiftFetchStarter.unavailableReason,
               onUserStopped: _timeshiftFetchStarter.onUserStopped,
               androidTtsAvailability: _androidTtsAvailability,
               broadcasterEmbedResolver: _broadcasterEmbedResolver,
@@ -1651,6 +1618,13 @@ class _NdgrClientAdapter implements reconnect.NdgrClient {
           return;
         }
         _messagesController.add(message);
+        if (!event.isHistory && !_eventsController.isClosed) {
+          _eventsController.add(
+            const reconnect.NdgrEvent(
+              reconnect.NdgrEventType.liveMessageReceived,
+            ),
+          );
+        }
         break;
       case ndgr_impl.NdgrClientEventType.stalled:
         _completeStartupIfPending();
@@ -1731,6 +1705,14 @@ class _LegacyCommentClientAdapter implements reconnect.LegacyCommentClient {
         return;
       }
       _messagesController.add(message);
+      if (_isDisconnecting || _eventsController.isClosed) {
+        return;
+      }
+      _eventsController.add(
+        const reconnect.LegacyCommentEvent(
+          reconnect.LegacyCommentEventType.liveMessageReceived,
+        ),
+      );
     });
 
     _errorSubscription = _client.errors.listen((_) {

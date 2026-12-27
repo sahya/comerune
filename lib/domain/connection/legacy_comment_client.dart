@@ -48,6 +48,12 @@ class LegacyCommentClient {
   Stream<AppMessage> get messages => _messages.stream;
   Stream<LegacyCommentClientError> get errors => _errors.stream;
 
+  /// Connects to [legacyWsUrl], closing any previous connection first.
+  ///
+  /// Rethrows the connector's error when the connection cannot be opened, so
+  /// that the caller can count the failed attempt (Issue #1032). The failure is
+  /// also reported on [errors]; a caller that handles the exception must not
+  /// treat that event as a second failure.
   Future<void> connect(String legacyWsUrl) async {
     await disconnect();
 
@@ -66,7 +72,7 @@ class LegacyCommentClient {
           cause: error,
         ),
       );
-      return;
+      rethrow;
     }
 
     _socketSubscription = _webSocket!.stream.listen(

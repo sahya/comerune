@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
+import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'package:comerune/data/follow/favorite_user_live_checker.dart';
 import 'package:comerune/domain/models/follow_program.dart';
 import 'package:comerune/data/follow/follow_program_repository.dart';
@@ -131,6 +132,41 @@ void main() {
 
     expect(supervisor.status, ConnectionStatus.ended);
     expect(userStops, 1);
+  });
+
+  testWidgets('shows and removes the reason why an ended program cannot be '
+      'fetched on the comment screen', (WidgetTester tester) async {
+    final ValueNotifier<TimeshiftUnavailableReason?> reason =
+        ValueNotifier<TimeshiftUnavailableReason?>(null);
+    addTearDown(reason.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: ConnectionSupervisor(),
+          timeshiftUnavailableReason: reason,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(inputField(), 'lv345678901');
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+    final Finder notice = find.byKey(const Key('timeshift-unavailable-notice'));
+    expect(notice, findsNothing);
+    // The list must not be rebuilt from scratch, or it loses its position.
+    final Finder list = find.byKey(const Key('comment-list'));
+    final Element listElement = tester.element(list);
+
+    reason.value = TimeshiftUnavailableReason.notWatchable;
+    await tester.pump();
+    expect(notice, findsOneWidget);
+    expect(tester.element(list), same(listElement));
+
+    reason.value = null;
+    await tester.pump();
+    expect(notice, findsNothing);
+    expect(tester.element(list), same(listElement));
   });
 
   testWidgets('connect button extracts lv from URL and navigates', (

@@ -10,7 +10,8 @@ import 'package:comerune/domain/models/app_message.dart';
 void main() {
   group('NdgrClient', () {
     test(
-      'limits initial history count across backward and previous streams',
+      'limits initial history count across backward and previous streams, and '
+      'marks only those messages as history',
       () async {
         final HttpServer server = await HttpServer.bind(
           InternetAddress.loopbackIPv4,
@@ -29,6 +30,7 @@ void main() {
         final Uri viewUri = base.replace(path: '/view');
         final Uri backwardUri = base.replace(path: '/backward');
         final Uri previousUri = base.replace(path: '/previous');
+        final Uri segmentUri = base.replace(path: '/segment');
 
         server.listen((HttpRequest request) async {
           if (request.uri.path == '/view') {
@@ -42,6 +44,9 @@ void main() {
                 _encodeChunkedEntryPrevious(
                   previousUri: previousUri.toString(),
                 ),
+              ),
+              ..._delimit(
+                _encodeChunkedEntrySegment(segmentUri: segmentUri.toString()),
               ),
             ];
             request.response.add(headBody);
@@ -72,6 +77,14 @@ void main() {
             return;
           }
 
+          if (request.uri.path == '/segment') {
+            request.response.add(
+              _delimit(_encodeChunkedMessage(id: 'live-1', content: 'live-1')),
+            );
+            await request.response.close();
+            return;
+          }
+
           request.response.statusCode = HttpStatus.notFound;
           await request.response.close();
         });
@@ -82,26 +95,28 @@ void main() {
         );
         addTearDown(client.dispose);
 
-        final List<AppMessage> messages = <AppMessage>[];
+        final List<(String, bool)> messages = <(String, bool)>[];
         final StreamSubscription<NdgrClientEvent> subscription = client.events
             .listen((NdgrClientEvent event) {
               if (event.type == NdgrClientEventType.message &&
                   event.message != null) {
-                messages.add(event.message!);
+                messages.add((event.message!.content, event.isHistory));
               }
             });
         addTearDown(subscription.cancel);
 
         await client.connect(viewUri, historyCount: 2);
 
-        expect(messages.length, 2);
-        expect(messages[0].content, 'backward-1');
-        expect(messages[1].content, 'previous-1');
+        expect(messages, <(String, bool)>[
+          ('backward-1', true),
+          ('previous-1', true),
+          ('live-1', false),
+        ]);
       },
     );
 
     test(
-      'does not notify stall before first frame and stop aborts provided client connection',
+      'does not notify stall before response headers and stop aborts provided client connection',
       () async {
         final HttpServer server = await HttpServer.bind(
           InternetAddress.loopbackIPv4,
@@ -256,6 +271,73 @@ void main() {
       await connectFuture.timeout(const Duration(seconds: 1));
     });
 
+    test('notifies stall when no frame completes after head response headers '
+        '(Issue #1031)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final Completer<void> releaseView = Completer<void>();
+      addTearDown(() async {
+        if (!releaseView.isCompleted) {
+          releaseView.complete();
+        }
+        await server.close(force: true);
+      });
+
+      server.listen((HttpRequest request) async {
+        // `HttpServer` holds the headers back until the body has a byte.
+        // 0x80 is an unfinished length prefix, so no frame ever completes.
+        request.response.add(<int>[0x80]);
+        await request.response.flush();
+        await releaseView.future;
+        await request.response.close();
+      });
+
+      final Uri viewUri = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+        path: '/view',
+      );
+
+      DateTime now = DateTime.parse('2026-03-22T00:00:00Z');
+      final NdgrClient client = NdgrClient(
+        now: () => now,
+        stallThreshold: const Duration(seconds: 15),
+        stallCheckInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(client.dispose);
+
+      final Future<NdgrClientEvent> connected = client.events.firstWhere(
+        (NdgrClientEvent event) => event.type == NdgrClientEventType.connected,
+      );
+      final Completer<NdgrClientEvent> stalled = Completer<NdgrClientEvent>();
+      final StreamSubscription<NdgrClientEvent> subscription = client.events
+          .listen((NdgrClientEvent event) {
+            if (event.type == NdgrClientEventType.stalled &&
+                !stalled.isCompleted) {
+              stalled.complete(event);
+            }
+          });
+      addTearDown(subscription.cancel);
+
+      final Future<void> connectFuture = client.connect(viewUri);
+
+      await connected.timeout(const Duration(seconds: 1));
+      now = now.add(const Duration(seconds: 16));
+
+      final NdgrClientEvent event = await stalled.future.timeout(
+        const Duration(seconds: 1),
+      );
+      // Measured from the time the headers arrived.
+      expect(event.stallDuration, const Duration(seconds: 16));
+
+      await client.stop();
+      await connectFuture.timeout(const Duration(seconds: 1));
+      expect(client.isRunning, isFalse);
+    });
+
     test('emits connected once after first successful head response', () async {
       final HttpServer server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
@@ -306,6 +388,89 @@ void main() {
 
       await client.connect(viewUri);
       expect(connectedCount, 1);
+    });
+
+    test('by default notifies stall at 25 s, not during a quiet program gap '
+        '(Issue #1092)', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final Completer<void> releaseSegment = Completer<void>();
+      addTearDown(() async {
+        if (!releaseSegment.isCompleted) {
+          releaseSegment.complete();
+        }
+        await server.close(force: true);
+      });
+
+      final Uri base = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+      );
+      final Uri viewUri = base.replace(path: '/view');
+      final Uri segmentUri = base.replace(path: '/segment');
+
+      server.listen((HttpRequest request) async {
+        if (request.uri.path == '/view') {
+          request.response.add(
+            _delimit(
+              _encodeChunkedEntrySegment(segmentUri: segmentUri.toString()),
+            ),
+          );
+          await request.response.close();
+          return;
+        }
+
+        // Otherwise `HttpServer` holds this small frame back.
+        request.response.bufferOutput = false;
+        request.response.add(
+          _delimit(_encodeChunkedMessage(id: 'segment-1', content: 'hello')),
+        );
+        await request.response.flush();
+        await releaseSegment.future;
+        await request.response.close();
+      });
+
+      DateTime now = DateTime.parse('2026-03-22T00:00:00Z');
+      // Completes when the stall timer reads the clock.
+      Completer<void>? checked;
+      final NdgrClient client = NdgrClient(
+        now: () {
+          if (checked != null && !checked.isCompleted) {
+            checked.complete();
+          }
+          return now;
+        },
+        stallCheckInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(client.dispose);
+
+      final Future<NdgrClientEvent> message = client.events.firstWhere(
+        (NdgrClientEvent event) => event.type == NdgrClientEventType.message,
+      );
+      final Future<NdgrClientEvent> firstStall = client.events.firstWhere(
+        (NdgrClientEvent event) => event.type == NdgrClientEventType.stalled,
+      );
+
+      final Future<void> connectFuture = client.connect(viewUri);
+      await message.timeout(const Duration(seconds: 1));
+
+      // Healthy quiet programs were silent for up to 17.6 s.
+      now = now.add(const Duration(seconds: 24));
+      checked = Completer<void>();
+      await checked.future.timeout(const Duration(seconds: 1));
+
+      now = now.add(const Duration(seconds: 1));
+      final NdgrClientEvent event = await firstStall.timeout(
+        const Duration(seconds: 1),
+      );
+      // 24 s here would mean that the stall was reported too early.
+      expect(event.stallDuration, const Duration(seconds: 25));
+
+      await client.stop();
+      await connectFuture.timeout(const Duration(seconds: 1));
     });
 
     test('reports connect failure only via Future exception', () async {

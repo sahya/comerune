@@ -4,8 +4,10 @@ import 'dart:developer';
 /// which program (lv) already had one, so a reconnect to the same program
 /// does not show it again (Issue #639).
 ///
-/// One record is shared by every notice: "unsupported" (Issue #639), "could
-/// not be fetched" (Issue #654) and "program not found" (Issue #1069).
+/// One record is shared by both notices shown as a dialog: "unsupported"
+/// (Issue #639) and "program not found" (Issue #1069). Why the comments could
+/// not be fetched is not a dialog and does not use this class; see
+/// `TimeshiftFetchStarter.unavailableReason`.
 ///
 /// Knows nothing about the screen: the caller presents the dialog. The
 /// record is made by [tryAcquire] before the caller does so, and stays even
@@ -24,10 +26,9 @@ class TimeshiftDialogGate {
   ///   broadcast watched live just ended while reconnecting, so only the
   ///   "broadcast ended" status is shown (Issue #1017). [lv] is not
   ///   recorded, so when the user opens the ended program again and a
-  ///   notice is needed, it is shown once then. Notices that come through
-  ///   `TimeshiftFetchStarter` are normally stopped there on the same
-  ///   condition; the others (login required, program not found) are
-  ///   stopped only here.
+  ///   notice is needed, it is shown once then. `TimeshiftFetchStarter`
+  ///   normally stops "unsupported" earlier on the same condition; "program
+  ///   not found" is stopped only here.
   /// - A notice was already shown for the same [lv], whichever it was.
   bool tryAcquire({required String lv, required bool hasStreamedLive}) {
     if (lv.isEmpty) {
@@ -54,8 +55,8 @@ class TimeshiftDialogGate {
 
   /// Call with a key of the login state each time a connection is prepared.
   /// Forgets the record when the key differs from the previous call, so that
-  /// after a "please log in" notice, logging in and opening the same program
-  /// again can show the next one (Issue #1064). The first call only
+  /// opening the same program again after logging in or out can show a notice
+  /// once more if it is still needed (Issue #1064). The first call only
   /// remembers the key.
   ///
   /// [loginStateKey] must be a hash, never the session value itself.

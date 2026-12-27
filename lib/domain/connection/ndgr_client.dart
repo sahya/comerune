@@ -21,6 +21,7 @@ class NdgrClientEvent {
   const NdgrClientEvent._({
     required this.type,
     this.message,
+    this.isHistory = false,
     this.stallDuration,
     this.viewerCount,
   });
@@ -28,8 +29,12 @@ class NdgrClientEvent {
   const NdgrClientEvent.connected()
     : this._(type: NdgrClientEventType.connected);
 
-  const NdgrClientEvent.message(AppMessage message)
-    : this._(type: NdgrClientEventType.message, message: message);
+  const NdgrClientEvent.message(AppMessage message, {required bool isHistory})
+    : this._(
+        type: NdgrClientEventType.message,
+        message: message,
+        isHistory: isHistory,
+      );
 
   const NdgrClientEvent.stalled(Duration stallDuration)
     : this._(type: NdgrClientEventType.stalled, stallDuration: stallDuration);
@@ -42,6 +47,10 @@ class NdgrClientEvent {
 
   final NdgrClientEventType type;
   final AppMessage? message;
+
+  /// Whether [message] is a past comment fetched at the start of the
+  /// connection, not one from the live segments.
+  final bool isHistory;
   final Duration? stallDuration;
   final int? viewerCount;
 }
@@ -73,7 +82,7 @@ class NdgrClient {
     HttpClient Function()? httpClientFactory,
     NdgrProtobufDecoder? protobufDecoder,
     NdgrMessageNormalizer? normalizer,
-    Duration stallThreshold = const Duration(seconds: 15),
+    Duration stallThreshold = NdgrStallDetector.defaultThreshold,
     Duration stallCheckInterval = const Duration(seconds: 1),
     Duration backwardSegmentInterval = const Duration(milliseconds: 7),
     Duration connectionTimeout = const Duration(seconds: 15),
@@ -206,7 +215,10 @@ class NdgrClient {
               remainingHistory,
             );
             for (final NdgrChunkedMessage message in backwards) {
-              final bool emitted = _handleChunkedMessage(message);
+              final bool emitted = _handleChunkedMessage(
+                message,
+                isHistory: true,
+              );
               if (emitted && remainingHistory > 0) {
                 remainingHistory -= 1;
               }
@@ -219,6 +231,7 @@ class NdgrClient {
           if (initPhase && remainingHistory > 0) {
             final int emittedCount = await _retrieveMessages(
               Uri.parse(entry.previousUri!),
+              isHistory: true,
               limit: remainingHistory,
             );
             remainingHistory -= emittedCount;
@@ -228,7 +241,10 @@ class NdgrClient {
 
         if (entry.segmentUri != null) {
           initPhase = false;
-          await _retrieveMessages(Uri.parse(entry.segmentUri!));
+          await _retrieveMessages(
+            Uri.parse(entry.segmentUri!),
+            isHistory: false,
+          );
           continue;
         }
 
@@ -303,7 +319,11 @@ class NdgrClient {
     return flattened.sublist(flattened.length - want);
   }
 
-  Future<int> _retrieveMessages(Uri uri, {int? limit}) async {
+  Future<int> _retrieveMessages(
+    Uri uri, {
+    required bool isHistory,
+    int? limit,
+  }) async {
     int emittedCount = 0;
 
     await for (final NdgrChunkedMessage message in _streamChunkedMessages(
@@ -313,7 +333,7 @@ class NdgrClient {
         return emittedCount;
       }
 
-      final bool emitted = _handleChunkedMessage(message);
+      final bool emitted = _handleChunkedMessage(message, isHistory: isHistory);
       if (emitted) {
         emittedCount += 1;
       }
@@ -326,7 +346,10 @@ class NdgrClient {
     return emittedCount;
   }
 
-  bool _handleChunkedMessage(NdgrChunkedMessage message) {
+  bool _handleChunkedMessage(
+    NdgrChunkedMessage message, {
+    required bool isHistory,
+  }) {
     final DateTime receivedAt = _now();
     _markReceivedAndEnsureTimer(receivedAt);
 
@@ -348,7 +371,9 @@ class NdgrClient {
     );
 
     if (normalized != null) {
-      _eventsController.add(NdgrClientEvent.message(normalized));
+      _eventsController.add(
+        NdgrClientEvent.message(normalized, isHistory: isHistory),
+      );
       return true;
     }
 
@@ -357,6 +382,10 @@ class NdgrClient {
 
   Stream<NdgrChunkedEntry> _streamChunkedEntries(Uri uri) async* {
     final HttpClientResponse response = await _fetch(uri, phase: 'head');
+    // Start watching here, not at the first frame: `connected` already tells
+    // the supervisor the stream is up, so a body that never arrives must
+    // still be reported as a stall (Issue #1031).
+    _markReceivedAndEnsureTimer(_now());
     _emitConnectedIfNeeded();
     final NdgrLengthDelimitedDecoder decoder = NdgrLengthDelimitedDecoder();
 
