@@ -157,8 +157,8 @@ String _unescapeHtmlAttribute(String input) {
 /// Fetches a niconico live watch page with the user's session cookie and
 /// reads the watch WebSocket URL from its embedded data.
 ///
-/// Used by the comment-post path, the timeshift path, and the program info
-/// path when programinfo answers 404 (Issue #1069). Never throws: an HTTP
+/// Used by the comment-post path, the timeshift path, and, when programinfo
+/// fails, the live path (Issues #1069 and #1109). Never throws: an HTTP
 /// 404 is reported as [WatchPageWebSocketUrlStatus.notFound], and every
 /// other failure as [WatchPageWebSocketUrlStatus.unavailable].
 ///

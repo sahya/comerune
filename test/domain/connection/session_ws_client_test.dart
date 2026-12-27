@@ -38,6 +38,19 @@ void main() {
       expect(resolution.preferredEndpoint, resolution.ndgrViewUri);
     });
 
+    test('ignores the message server of on-screen games (Issue #1109)', () {
+      final SessionEndpointResolution resolution =
+          SessionWsMessageParser.extractEndpoints(<String, Object?>{
+            'type': 'akashicMessageServer',
+            'data': <String, Object?>{
+              'viewUri': 'https://mpn.live.nicovideo.jp/api/view/v4/game',
+              'webSocketUri': 'wss://example.nicovideo.jp/game',
+            },
+          });
+
+      expect(resolution.preferredEndpoint, isNull);
+    });
+
     test('rejects http:// NDGR view URL and only accepts https://', () {
       // 認証 Cookie / X-Niconico-Session ヘッダ付きで NDGR HTTP fetch が
       // 行われるため、http:// を抽出してしまうと認証情報が平文で流出する。
