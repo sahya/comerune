@@ -9,6 +9,7 @@ import '../../comment_speech/comment_speech.dart';
 import '../../domain/models/app_settings.dart';
 import '../../domain/models/voicevox_model_info.dart';
 import '../mixins/settings_screen_mixin.dart';
+import '../strings/app_strings.dart';
 import '../widgets/settings_widgets.dart';
 import 'dictionary_rules_screen.dart';
 import 'voice_library_screen.dart';
@@ -1272,6 +1273,50 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.readUserName,
                         onChanged: (bool value) {
                           updateAndSave(settings.copyWith(readUserName: value));
+                        },
+                      ),
+                      SwitchListTile(
+                        key: const Key('read-operator-comment-switch'),
+                        title: Text(
+                          AppStrings.ttsSettings.readOperatorCommentTitle,
+                        ),
+                        subtitle: Text(
+                          AppStrings.ttsSettings.readOperatorCommentSubtitle,
+                        ),
+                        contentPadding: EdgeInsets.zero,
+                        value: settings.readOperatorComment,
+                        onChanged: (bool value) {
+                          updateAndSave(
+                            settings.copyWith(readOperatorComment: value),
+                          );
+                        },
+                      ),
+                      SwitchListTile(
+                        key: const Key('read-system-message-switch'),
+                        title: Text(
+                          AppStrings.ttsSettings.readSystemMessageTitle,
+                        ),
+                        subtitle: Text(
+                          AppStrings.ttsSettings.readSystemMessageSubtitle,
+                        ),
+                        contentPadding: EdgeInsets.zero,
+                        value: settings.readSystemMessage,
+                        onChanged: (bool value) {
+                          updateAndSave(
+                            settings.copyWith(readSystemMessage: value),
+                          );
+                        },
+                      ),
+                      SwitchListTile(
+                        key: const Key('read-emotion-switch'),
+                        title: Text(AppStrings.ttsSettings.readEmotionTitle),
+                        subtitle: Text(
+                          AppStrings.ttsSettings.readEmotionSubtitle,
+                        ),
+                        contentPadding: EdgeInsets.zero,
+                        value: settings.readEmotion,
+                        onChanged: (bool value) {
+                          updateAndSave(settings.copyWith(readEmotion: value));
                         },
                       ),
                       SwitchListTile(

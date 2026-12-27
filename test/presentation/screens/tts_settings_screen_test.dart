@@ -49,6 +49,19 @@ Future<List<String>> _captureDebugLogs(Future<void> Function() action) async {
 }
 
 void main() {
+  // The list builds only the rows near the viewport. The default 600px height
+  // no longer reaches the engine sections below the per-type read toggles
+  // (Issue #474), which would also let `findsNothing` checks pass for the
+  // wrong reason. The extra height matches the rows that were added.
+  setUp(() {
+    final TestFlutterView view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .views
+        .first;
+    view.physicalSize = const Size(800, 840) * view.devicePixelRatio;
+    addTearDown(view.resetPhysicalSize);
+  });
+
   group('TtsSettingsScreen', () {
     testWidgets('shows VOICEVOX section without engine selection', (
       WidgetTester tester,
@@ -315,6 +328,45 @@ void main() {
       loaded = await settingsStore.load();
       expect(loaded.readNicoadComment, isTrue);
     });
+
+    for (final (String key, String title, bool Function(AppSettings) read)
+        in <(String, String, bool Function(AppSettings))>[
+          (
+            'read-operator-comment-switch',
+            '運営コメントを読み上げる',
+            (AppSettings s) => s.readOperatorComment,
+          ),
+          (
+            'read-system-message-switch',
+            'システムメッセージを読み上げる',
+            (AppSettings s) => s.readSystemMessage,
+          ),
+          (
+            'read-emotion-switch',
+            'エモーションを読み上げる',
+            (AppSettings s) => s.readEmotion,
+          ),
+        ]) {
+      testWidgets('$key persists value (default OFF)', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore settingsStore =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+
+        await tester.pumpWidget(_buildScreen(settingsStore));
+        await tester.pumpAndSettle();
+        expect(read(await settingsStore.load()), isFalse);
+
+        await scrollToKeyInList(tester, _listKey, Key(key));
+        expect(
+          find.descendant(of: find.byKey(Key(key)), matching: find.text(title)),
+          findsOneWidget,
+        );
+        await toggleSwitchByKey(tester, _listKey, Key(key));
+
+        expect(read(await settingsStore.load()), isTrue);
+      });
+    }
 
     // Issue #1014: duck-other-audio Switch persists and reaches the engine.
     testWidgets('duck other audio switch persists and pushes to platform', (

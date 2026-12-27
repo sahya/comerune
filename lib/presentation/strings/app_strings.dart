@@ -141,6 +141,7 @@ abstract final class AppStrings {
   static const AutoExtendBroadcastStrings autoExtendBroadcast =
       AutoExtendBroadcastStrings._();
   static const AppUpdateStrings appUpdate = AppUpdateStrings._();
+  static const TtsSettingsStrings ttsSettings = TtsSettingsStrings._();
 }
 
 /// GitHub リリース連動のバージョン更新通知・強制更新で使う文字列。
@@ -790,4 +791,21 @@ final class AutoExtendBroadcastStrings {
   /// ことで、ユーザーが「自分で対処すべきこと」（手動延長／放送終了）
   /// に集中できるようにする。
   String get failureMessage => '自動延長に失敗しました';
+}
+
+/// 読み上げ設定画面で使う文字列。
+///
+/// Issue #474 で追加した、種別ごとの読み上げトグルの分だけを集約している。
+/// この画面のほかの文言は継続課題（[AppStrings] のスコープ説明を参照）。
+final class TtsSettingsStrings {
+  const TtsSettingsStrings._();
+
+  String get readOperatorCommentTitle => '運営コメントを読み上げる';
+  String get readOperatorCommentSubtitle => '本文のみ読み上げます';
+
+  String get readSystemMessageTitle => 'システムメッセージを読み上げる';
+  String get readSystemMessageSubtitle => '市場の商品登録などのお知らせを読み上げます';
+
+  String get readEmotionTitle => 'エモーションを読み上げる';
+  String get readEmotionSubtitle => '続けて届いたときは、一部だけを読み上げます';
 }

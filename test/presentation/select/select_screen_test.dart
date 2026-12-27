@@ -713,6 +713,8 @@ void main() {
       await prefs.setBool('settings.comment.showUserName', false);
       await prefs.setBool('settings.comment.resolveUserName', true);
       await prefs.setBool('settings.tts.readUserName', true);
+      await prefs.setBool('settings.tts.readOperator', true);
+      await prefs.setBool('settings.tts.readEmotion', true);
       final SettingsStore settingsStore = SharedPreferencesSettingsStore(
         prefs: prefs,
       );
@@ -744,6 +746,9 @@ void main() {
       );
       expect(commentScreen.showUserName, isFalse);
       expect(commentScreen.speechConfig.readUserName, isTrue);
+      expect(commentScreen.speechConfig.readOperatorComment, isTrue);
+      expect(commentScreen.speechConfig.readSystemMessage, isFalse);
+      expect(commentScreen.speechConfig.readEmotion, isTrue);
       expect(commentScreen.userNameResolution?.resolve, isNotNull);
       expect(commentScreen.userNameResolution?.requestResolve, isNotNull);
 

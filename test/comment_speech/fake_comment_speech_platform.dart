@@ -29,6 +29,13 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
   /// If non-null, [submitComment] will throw this for every call.
   Object? submitCommentError;
 
+  /// The result to return from [submitComment].
+  SubmitResult submitResultToReturn = const SubmitResult(
+    accepted: true,
+    skipped: false,
+    queueSize: 1,
+  );
+
   /// The models to return from [getAvailableModels].
   List<Map<String, dynamic>> availableModelsToReturn = [];
 
@@ -127,7 +134,7 @@ class FakeCommentSpeechPlatform implements CommentSpeechPlatform {
     if (submitCommentError != null) {
       throw submitCommentError!;
     }
-    return const SubmitResult(accepted: true, skipped: false, queueSize: 1);
+    return submitResultToReturn;
   }
 
   @override

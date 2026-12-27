@@ -475,6 +475,9 @@ class CommentSpeechConfig {
     this.speechPlatform,
     this.speechSettings = const SpeechSettings(enabled: false),
     this.readUserName = false,
+    this.readOperatorComment = false,
+    this.readSystemMessage = false,
+    this.readEmotion = false,
     this.readGiftComment = false,
     this.readNicoadComment = false,
     this.settingsStore,
@@ -495,6 +498,28 @@ class CommentSpeechConfig {
 
   /// When true, the user name is prepended to the comment text for TTS.
   final bool readUserName;
+
+  /// When true, operator (運営) comments are read aloud by TTS. Defaults to
+  /// false.
+  ///
+  /// Only the message body is spoken, after the NG word, star-prefix and
+  /// slash-prefix filters. Independent of
+  /// [MessageTypeVisibilityConfig.showOperatorComment], which controls list
+  /// visibility.
+  final bool readOperatorComment;
+
+  /// When true, system messages (e.g. ichiba) are read aloud by TTS. Defaults
+  /// to false. Same filters as [readOperatorComment]; independent of
+  /// [MessageTypeVisibilityConfig.showSystemMessage].
+  final bool readSystemMessage;
+
+  /// When true, emotion notifications are read aloud by TTS. Defaults to
+  /// false. Same filters as [readOperatorComment]; independent of
+  /// [MessageTypeVisibilityConfig.showEmotion].
+  ///
+  /// Only one emotion is handed to the speech engine at a time; the ones
+  /// that arrive meanwhile are dropped, so a burst cannot hold up chat.
+  final bool readEmotion;
 
   /// When true, gift messages are read aloud by TTS. Defaults to false.
   ///
