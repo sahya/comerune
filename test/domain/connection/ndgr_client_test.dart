@@ -10,7 +10,8 @@ import 'package:comerune/domain/models/app_message.dart';
 void main() {
   group('NdgrClient', () {
     test(
-      'limits initial history count across backward and previous streams',
+      'limits initial history count across backward and previous streams, and '
+      'marks only those messages as history',
       () async {
         final HttpServer server = await HttpServer.bind(
           InternetAddress.loopbackIPv4,
@@ -29,6 +30,7 @@ void main() {
         final Uri viewUri = base.replace(path: '/view');
         final Uri backwardUri = base.replace(path: '/backward');
         final Uri previousUri = base.replace(path: '/previous');
+        final Uri segmentUri = base.replace(path: '/segment');
 
         server.listen((HttpRequest request) async {
           if (request.uri.path == '/view') {
@@ -42,6 +44,9 @@ void main() {
                 _encodeChunkedEntryPrevious(
                   previousUri: previousUri.toString(),
                 ),
+              ),
+              ..._delimit(
+                _encodeChunkedEntrySegment(segmentUri: segmentUri.toString()),
               ),
             ];
             request.response.add(headBody);
@@ -72,6 +77,14 @@ void main() {
             return;
           }
 
+          if (request.uri.path == '/segment') {
+            request.response.add(
+              _delimit(_encodeChunkedMessage(id: 'live-1', content: 'live-1')),
+            );
+            await request.response.close();
+            return;
+          }
+
           request.response.statusCode = HttpStatus.notFound;
           await request.response.close();
         });
@@ -82,21 +95,23 @@ void main() {
         );
         addTearDown(client.dispose);
 
-        final List<AppMessage> messages = <AppMessage>[];
+        final List<(String, bool)> messages = <(String, bool)>[];
         final StreamSubscription<NdgrClientEvent> subscription = client.events
             .listen((NdgrClientEvent event) {
               if (event.type == NdgrClientEventType.message &&
                   event.message != null) {
-                messages.add(event.message!);
+                messages.add((event.message!.content, event.isHistory));
               }
             });
         addTearDown(subscription.cancel);
 
         await client.connect(viewUri, historyCount: 2);
 
-        expect(messages.length, 2);
-        expect(messages[0].content, 'backward-1');
-        expect(messages[1].content, 'previous-1');
+        expect(messages, <(String, bool)>[
+          ('backward-1', true),
+          ('previous-1', true),
+          ('live-1', false),
+        ]);
       },
     );
 
