@@ -1021,6 +1021,19 @@ class _ComeruneAppState extends State<ComeruneApp> {
   }
 }
 
+/// Gives tests the private adapter, with fakes for what it talks to.
+@visibleForTesting
+reconnect.SessionWsClient createSessionWsClientAdapterForTest({
+  required String Function() lvProvider,
+  required ProgramInfoResolver programInfoResolver,
+  required CommentPostWsConnector commentPostConnector,
+}) => _SessionWsClientAdapter(
+  lvProvider: lvProvider,
+  userSessionProvider: () async => '',
+  programInfoResolver: programInfoResolver,
+  commentPostConnector: commentPostConnector,
+);
+
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   _SessionWsClientAdapter({
     required String Function() lvProvider,
