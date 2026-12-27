@@ -18,6 +18,11 @@ import '../../domain/connection/connection_supervisor.dart';
 /// `true`, the FGS is kept alive for up to [graceDuration] (default 30 s) so
 /// the speech queue can drain. `failed` / `stopped` are unaffected and stop
 /// the FGS immediately as before.
+///
+/// Issue #1037 — disconnect for an unknown reason:
+/// This one `failed` also keeps the FGS for [graceDuration], whatever
+/// [playRemainingAfterEnded] returns. Nothing reconnects by itself, so a user
+/// who listens with the screen off must still hear and see that it stopped.
 class ForegroundServiceController {
   ForegroundServiceController({
     required ForegroundServiceManager foregroundServiceManager,
@@ -46,9 +51,9 @@ class ForegroundServiceController {
   bool _isInGrace = false;
   bool _disposed = false;
 
-  /// Whether the controller is currently waiting out a broadcast-end grace
-  /// period. Exposed for tests and UI callers that want to react to grace
-  /// transitions (e.g. show a "読み上げ完了待ち..." indicator).
+  /// Whether the controller is currently waiting out a grace period. Exposed
+  /// for tests and UI callers that want to react to grace transitions
+  /// (e.g. show a "読み上げ完了待ち..." indicator).
   bool get isInGrace => _isInGrace;
 
   /// Returns `true` while the FGS is waiting out the grace timer.
@@ -113,15 +118,31 @@ class ForegroundServiceController {
       case ConnectionStatus.ended:
         _onEnded();
         break;
+      case ConnectionStatus.failed:
+        _onFailed();
+        break;
       case ConnectionStatus.idle:
       case ConnectionStatus.stopped:
-      case ConnectionStatus.failed:
-        // Manual stop / hard failure: never grace, always stop now.
-        _cancelGraceTimer();
-        if (_manager.isRunning) {
-          unawaited(_manager.stop());
-        }
+        _stopNow();
         break;
+    }
+  }
+
+  void _onFailed() {
+    final bool isUnknownDisconnect =
+        _connectionSupervisor.lastError ==
+        ConnectionErrorCode.unknownDisconnectReason;
+    if (isUnknownDisconnect && _manager.isRunning) {
+      _startGrace(ConnectionStatus.failed);
+    } else {
+      _stopNow();
+    }
+  }
+
+  void _stopNow() {
+    _cancelGraceTimer();
+    if (_manager.isRunning) {
+      unawaited(_manager.stop());
     }
   }
 
@@ -130,19 +151,20 @@ class ForegroundServiceController {
     if (!graceEnabled || !_manager.isRunning) {
       // Either the user opted out, or the FGS is already stopped — preserve
       // the pre-#739 behaviour and stop immediately.
-      _cancelGraceTimer();
-      if (_manager.isRunning) {
-        unawaited(_manager.stop());
-      }
+      _stopNow();
       return;
     }
+    _startGrace(ConnectionStatus.ended);
+  }
+
+  void _startGrace(ConnectionStatus status) {
     _isInGrace = true;
-    // Refresh the notification so users see the transitional "完了待ち" state.
+    // Refresh the notification so users see why it is still there.
     final String title = _programTitleNotifier.value ?? 'comerune';
     unawaited(
       _manager.updateNotification(
         title: title,
-        text: _notificationTextForStatus(ConnectionStatus.ended),
+        text: _notificationTextForStatus(status),
       ),
     );
     _graceTimer?.cancel();
@@ -162,10 +184,11 @@ class ForegroundServiceController {
     if (_disposed) {
       return;
     }
-    // Only stop the FGS if we are still in `ended`. If the user reconnected
+    // Only stop the FGS if the grace still applies. If the user reconnected
     // or stopped manually in the interim, those branches handle their own
     // bookkeeping.
-    if (_lastStatus != ConnectionStatus.ended) {
+    if (_lastStatus != ConnectionStatus.ended &&
+        _lastStatus != ConnectionStatus.failed) {
       return;
     }
     if (_manager.isRunning) {
@@ -235,9 +258,10 @@ class ForegroundServiceController {
           return '読み上げ完了待ち...';
         }
         return '';
+      case ConnectionStatus.failed:
+        return _isInGrace ? 'サーバーから切断されました。再接続できます' : '';
       case ConnectionStatus.idle:
       case ConnectionStatus.stopped:
-      case ConnectionStatus.failed:
         return '';
     }
   }

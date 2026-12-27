@@ -446,7 +446,7 @@ final class NgWordListStrings {
 
 /// 接続エラーのスナックバー等で使用する文字列の集約。
 ///
-/// 再試行可能/不可の案内文は、
+/// 再試行可能/不可の案内文は、原因ごとの案内文がないとき、
 /// [ConnectionErrorCodeExtension.isRetryable] の分類と対応する。
 final class ConnectionStrings {
   const ConnectionStrings._();
@@ -469,6 +469,14 @@ final class ConnectionStrings {
   String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
+
+  /// サーバーが、アプリの知らない理由で接続を切ったとき（Issue #1037）。
+  /// 手動の再接続はできるが、自動では再接続しない。
+  String get unknownDisconnectReason => 'サーバーから切断されました（理由不明）';
+  String get unknownDisconnectReasonGuidance => '自動では再接続しません。$retryGuidance';
+
+  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。
+  String get unknownDisconnectReasonSpeech => 'サーバーから切断されました。再接続ボタンで再開できます。';
 
   /// 番組が見つからないときのダイアログのタイトル。
   ///

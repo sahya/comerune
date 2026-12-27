@@ -4542,6 +4542,10 @@ class _CommentScreenState extends State<CommentScreen>
         currentStatus == ConnectionStatus.connectingSessionWs) {
       _recordConnectionStart();
     }
+    if (_lastStatus != ConnectionStatus.failed &&
+        currentStatus == ConnectionStatus.failed) {
+      unawaited(_speakUnknownDisconnectReason());
+    }
     _startSpeechOnLiveReception();
 
     _lastStatus = currentStatus;
@@ -4613,6 +4617,8 @@ class _CommentScreenState extends State<CommentScreen>
         AppStrings.connection.loginRequiredGuidance,
       ConnectionErrorCode.notWatchable =>
         AppStrings.connection.notWatchableGuidance,
+      ConnectionErrorCode.unknownDisconnectReason =>
+        AppStrings.connection.unknownDisconnectReasonGuidance,
       _ when errorCode?.isRetryable ?? true =>
         AppStrings.connection.retryGuidance,
       _ => AppStrings.connection.nonRetryableNotice,
@@ -4655,6 +4661,8 @@ class _CommentScreenState extends State<CommentScreen>
         return AppStrings.connection.loginRequired;
       case ConnectionErrorCode.notWatchable:
         return AppStrings.connection.notWatchable;
+      case ConnectionErrorCode.unknownDisconnectReason:
+        return AppStrings.connection.unknownDisconnectReason;
     }
   }
 
@@ -5660,6 +5668,39 @@ class _CommentScreenState extends State<CommentScreen>
     }
     _debugLog('[CommentScreen] live reception started: starting speech');
     unawaited(_initializeAndStartSpeech(fromConnectionStart: true));
+  }
+
+  /// Issue #1037: tells a user who only listens that the comments stopped, and
+  /// that nothing will reconnect by itself.
+  ///
+  /// Comments still waiting to be read are dropped first. A full queue would
+  /// refuse the notice, and a long one would delay it past the time that the
+  /// app is kept alive with the screen off.
+  Future<void> _speakUnknownDisconnectReason() async {
+    final CommentSpeechPlatform? platform = widget.speechConfig.speechPlatform;
+    if (widget.connectionSupervisor.lastError !=
+            ConnectionErrorCode.unknownDisconnectReason ||
+        platform == null ||
+        !_speechStarted ||
+        !widget.speechConfig.speechSettings.enabled) {
+      return;
+    }
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await platform.clearQueue();
+      await platform.submitComment(
+        RawComment(
+          id: 'system:unknown_disconnect_reason:$now',
+          text: AppStrings.connection.unknownDisconnectReasonSpeech,
+          postedAtEpochMs: now,
+        ),
+      );
+    } catch (e) {
+      _errorLog(
+        '[CommentScreen] speakUnknownDisconnectReason FAILED',
+        error: e,
+      );
+    }
   }
 
   bool _isStatsTrigger(ConnectionStatus status) {

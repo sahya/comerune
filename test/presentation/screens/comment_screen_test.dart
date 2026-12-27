@@ -1504,6 +1504,11 @@ void main() {
             ConnectionErrorCode.notWatchable,
             'この番組は視聴できません 視聴に必要な条件を番組ページで確認してください。',
           ),
+          (
+            ConnectionErrorCode.unknownDisconnectReason,
+            'サーバーから切断されました（理由不明） '
+                '自動では再接続しません。再接続ボタンで再試行できます。',
+          ),
         ]) {
       testWidgets('${code.code} says why and what to do, and stays longer '
           '(#1035)', (WidgetTester tester) async {
