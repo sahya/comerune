@@ -1488,6 +1488,92 @@ void main() {
       expect(find.text('コメントサーバーの取得に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
     });
 
+    for (final (ConnectionErrorCode code, String message)
+        in <(ConnectionErrorCode, String)>[
+          (
+            ConnectionErrorCode.programNotFound,
+            '番組が見つかりません 番組 ID や URL が正しいか確認してください。',
+          ),
+          (
+            ConnectionErrorCode.loginRequired,
+            'コメントを受信できませんでした '
+                '設定からニコニコにログインして、もう一度接続してください。',
+          ),
+          (
+            ConnectionErrorCode.notWatchable,
+            'この番組は視聴できません 視聴に必要な条件を番組ページで確認してください。',
+          ),
+        ]) {
+      testWidgets('${code.code} says why and what to do, and stays longer '
+          '(#1035)', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        await tester.pumpWidget(
+          _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
+        );
+
+        expect(supervisor.fail(code), isTrue);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text(message), findsOneWidget);
+        final SnackBar snackBar = tester.widget(find.byType(SnackBar));
+        expect(snackBar.duration, const Duration(seconds: 8));
+      });
+    }
+
+    testWidgets('shows a banner, not a snackbar, only while the first '
+        'connection is being retried (#1035)', (WidgetTester tester) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final _RetryingSupervisor supervisor = _RetryingSupervisor();
+      expect(supervisor.startConnection(), isTrue);
+      await tester.pumpWidget(
+        _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
+      );
+      final Finder banner = find.byKey(const Key('first-connect-retry-banner'));
+      expect(banner, findsNothing);
+
+      supervisor.showRetry(1);
+      await tester.pump();
+      expect(find.text('接続に失敗しました。再試行中（1/3）'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      // Without the count, so that it is not read out on every retry.
+      expect(
+        tester.getSemantics(banner),
+        matchesSemantics(label: '接続に失敗しました。再試行中', isLiveRegion: true),
+      );
+
+      supervisor.showRetry(2);
+      await tester.pump();
+      expect(find.text('接続に失敗しました。再試行中（2/3）'), findsOneWidget);
+
+      supervisor.showRetry(0);
+      await tester.pump();
+      expect(banner, findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('the retry banner fits a narrow screen with large text '
+        '(#1035)', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final _RetryingSupervisor supervisor = _RetryingSupervisor()
+        ..startConnection()
+        ..showRetry(1);
+
+      await tester.pumpWidget(
+        _buildScreen(supervisor: supervisor, messages: const <AppMessage>[]),
+      );
+
+      expect(
+        find.byKey(const Key('first-connect-retry-banner')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('shows failure detail in snackbar', (
       WidgetTester tester,
     ) async {
@@ -9577,6 +9663,19 @@ class _NoopListenable implements Listenable {
 
   @override
   void removeListener(VoidCallback listener) {}
+}
+
+/// Shows the retry count that a test sets, without real clients (#1035).
+class _RetryingSupervisor extends ConnectionSupervisor {
+  int _retryCount = 0;
+
+  @override
+  int get firstConnectRetryCount => _retryCount;
+
+  void showRetry(int count) {
+    _retryCount = count;
+    notifyListeners();
+  }
 }
 
 /// A connection that started but never streamed live, as when opening a

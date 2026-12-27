@@ -996,11 +996,15 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   required String Function() lvProvider,
   required ProgramInfoResolver programInfoResolver,
   required CommentPostWsConnector commentPostConnector,
+  session_impl.SessionWsChannelFactory? sessionChannelFactory,
+  void Function()? onProgramNotFound,
 }) => _SessionWsClientAdapter(
   lvProvider: lvProvider,
   userSessionProvider: () async => '',
   programInfoResolver: programInfoResolver,
   commentPostConnector: commentPostConnector,
+  sessionChannelFactory: sessionChannelFactory,
+  onProgramNotFound: onProgramNotFound,
 );
 
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
@@ -1009,6 +1013,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     required Future<String> Function() userSessionProvider,
     required ProgramInfoResolver programInfoResolver,
     required CommentPostWsConnector commentPostConnector,
+    session_impl.SessionWsChannelFactory? sessionChannelFactory,
     void Function(String title)? onProgramTitleResolved,
     void Function(String userId)? onSupplierUserIdResolved,
     void Function(String? userId, String name)? onBroadcasterNameResolved,
@@ -1022,6 +1027,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
        _userSessionProvider = userSessionProvider,
        _programInfoResolver = programInfoResolver,
        _commentPostConnector = commentPostConnector,
+       _sessionChannelFactory = sessionChannelFactory,
        _onProgramTitleResolved = onProgramTitleResolved,
        _onSupplierUserIdResolved = onSupplierUserIdResolved,
        _onBroadcasterNameResolved = onBroadcasterNameResolved,
@@ -1036,6 +1042,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final Future<String> Function() _userSessionProvider;
   final ProgramInfoResolver _programInfoResolver;
   final CommentPostWsConnector _commentPostConnector;
+
+  /// `null` uses the real WebSocket.
+  final session_impl.SessionWsChannelFactory? _sessionChannelFactory;
   final void Function(String title)? _onProgramTitleResolved;
   final void Function(String userId)? _onSupplierUserIdResolved;
   final void Function(String? userId, String name)? _onBroadcasterNameResolved;
@@ -1098,6 +1107,8 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // title (and possibly viewUri) for public broadcasts without auth.
     final String userSession = await _userSessionProvider();
     throwIfSuperseded();
+    // Reported instead of the fallback's own failure (Issue #1035).
+    reconnect.SessionWsConnectFailureKind? permanentFailureKind;
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
@@ -1188,10 +1199,15 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       if (error.title != null) {
         _onProgramTitleResolved?.call(error.title!);
       }
-      // Issue #1069: tell the user why nothing arrives. The WebSocket
-      // fallback below still runs, as it did before.
+      // Issue #1069: tell the user why nothing arrives. No program has this
+      // ID, so the WebSocket fallback below is not tried (Issue #1035).
       if (error.programNotFound) {
         _onProgramNotFound?.call();
+        appDebugLog('[SessionWsClientAdapter] No program has this ID');
+        throw reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.programNotFound,
+          cause: error,
+        );
       }
       // Issue #1064: the program has ended and its comments need a login.
       // Ask the user to log in, and end the connection as for any ended
@@ -1208,6 +1224,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
           reconnect.SessionWsConnectFailureKind.broadcastEnded,
         );
       }
+      permanentFailureKind = error.permanentFailureKind;
       appDebugLog(
         '[SessionWsClientAdapter] programinfo resolution failed, '
         'falling back to WebSocket: $error',
@@ -1225,6 +1242,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // Fallback: traditional WebSocket handshake flow
     final session_impl.SessionWsClient client = session_impl.SessionWsClient(
       lv: lv,
+      channelFactory: _sessionChannelFactory,
     );
     final Completer<reconnect.SessionEndpoints> completer =
         Completer<reconnect.SessionEndpoints>();
@@ -1248,7 +1266,18 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     );
 
     await client.connect();
-    return completer.future;
+    try {
+      return await completer.future;
+    } on reconnect.SessionWsConnectException catch (error) {
+      if (permanentFailureKind == null ||
+          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded) {
+        rethrow;
+      }
+      throw reconnect.SessionWsConnectException(
+        permanentFailureKind,
+        cause: error.cause,
+      );
+    }
   }
 
   @override
@@ -1529,6 +1558,12 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         return 'Session endpoint format was invalid';
       case reconnect.SessionWsConnectFailureKind.broadcastEnded:
         return 'Broadcast ended while resolving endpoints';
+      case reconnect.SessionWsConnectFailureKind.programNotFound:
+        return 'No program has this ID';
+      case reconnect.SessionWsConnectFailureKind.loginRequired:
+        return 'The program needs a login';
+      case reconnect.SessionWsConnectFailureKind.notWatchable:
+        return 'The user is not allowed to watch the program';
     }
   }
 }

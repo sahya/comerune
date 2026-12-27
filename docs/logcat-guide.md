@@ -92,6 +92,7 @@ adb logcat -d -v time -b crash
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
 | 必須 | `falling back to WebSocket` | × | 番組情報での接続をあきらめて、視聴 WebSocket に切り替えた。続く文言が理由（`HTTP 404` や例外の型名） |
+| 必須 | `No program has this ID` | × | 番組情報と視聴ページがどちらも 404 だった。視聴 WebSocket は試さない |
 | 必須 | `[SessionWsClient] connect:` | ○ | 視聴 WebSocket の進み具合。下の「視聴 WebSocket の読み方」を参照 |
 | 必須 | `[FlutterError]` / `[PlatformDispatcher.onError]` | ○ | 捕捉されなかった例外 |
 | 任意 | `[WatchPageWebSocketUrlResolver] fetch failed:` | × | 視聴ページの取得に失敗した |
@@ -122,7 +123,7 @@ adb logcat -d -v time -b crash
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
 | 必須 | `[CommentScreen] newComment:` | × | コメント画面を開いている間に、チャットのコメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
-| 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した |
+| 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した。最初の接続に失敗して、自動でやり直したとき（最大 3 回）も出る |
 | 任意 | `[SessionWsClient] no ping for` | ○ | 視聴 WebSocket の `ping` が途絶えたので、切断として扱った。`mode` の意味は「視聴 WebSocket の読み方」を参照 |
 
 同じ接続先に NDGR でつなぎ直したときは、どちらの行も手がかりになりません。コメントの少ない番組では `newComment:` の間隔も空くので、画面の再接続回数と合わせて判断してください。

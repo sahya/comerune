@@ -47,6 +47,9 @@ void main() {
           'SPEECH_VOICEVOX_FAILED',
           'USER_STOPPED',
           'BROADCAST_ENDED',
+          'PROGRAM_NOT_FOUND',
+          'LOGIN_REQUIRED',
+          'NOT_WATCHABLE',
         ],
       );
     });
@@ -64,6 +67,9 @@ void main() {
       expect(ConnectionErrorCode.lvParseFailed.isRetryable, isFalse);
       expect(ConnectionErrorCode.userStopped.isRetryable, isFalse);
       expect(ConnectionErrorCode.broadcastEnded.isRetryable, isFalse);
+      expect(ConnectionErrorCode.programNotFound.isRetryable, isFalse);
+      expect(ConnectionErrorCode.loginRequired.isRetryable, isFalse);
+      expect(ConnectionErrorCode.notWatchable.isRetryable, isFalse);
     });
 
     test('wifi indicator mapping remains stable for all statuses', () {
@@ -417,7 +423,7 @@ void main() {
 
         final bool started = await _startAndDrain(supervisor);
         expect(started, isTrue);
-        expect(supervisor.status, ConnectionStatus.failed);
+        expect(supervisor.status, ConnectionStatus.reconnecting);
         expect(supervisor.lastError, ConnectionErrorCode.sessionWsTimeout);
       },
     );
@@ -441,7 +447,7 @@ void main() {
 
         final bool started = await _startAndDrain(supervisor);
         expect(started, isTrue);
-        expect(supervisor.status, ConnectionStatus.failed);
+        expect(supervisor.status, ConnectionStatus.reconnecting);
         expect(supervisor.lastError, ConnectionErrorCode.endpointResolveFailed);
       },
     );
@@ -490,7 +496,7 @@ void main() {
 
       final bool started = await _startAndDrain(supervisor);
       expect(started, isTrue);
-      expect(supervisor.status, ConnectionStatus.failed);
+      expect(supervisor.status, ConnectionStatus.reconnecting);
       expect(supervisor.lastError, ConnectionErrorCode.sessionWsConnectFailed);
       expect(supervisor.lastErrorDetail, contains('HandshakeException'));
     });
@@ -516,7 +522,7 @@ void main() {
 
       final bool started = await _startAndDrain(supervisor);
       expect(started, isTrue);
-      expect(supervisor.status, ConnectionStatus.failed);
+      expect(supervisor.status, ConnectionStatus.reconnecting);
       expect(
         supervisor.lastErrorDetail,
         contains('https://a.live2.nicovideo.jp/wsapi/v2/watch/lv1'),
@@ -2365,14 +2371,19 @@ void main() {
       });
     });
 
-    test('a first attempt that never answers fails, closes the clients, and '
-        'its late result is ignored (#1035)', () {
+    test('first attempts that never answer end in FAILED, close the clients, '
+        'and their late results are ignored (#1035)', () {
       fakeAsync((FakeAsync async) {
-        final Completer<SessionEndpoints> lookup =
-            Completer<SessionEndpoints>();
-        final FakeSessionWsClient session = FakeSessionWsClient(
-          endpointsQueue: <SessionEndpoints>[],
-        )..resolveOverride = (_) => lookup.future;
+        final List<Completer<SessionEndpoints>> lookups =
+            <Completer<SessionEndpoints>>[];
+        final FakeSessionWsClient session =
+            FakeSessionWsClient(endpointsQueue: <SessionEndpoints>[])
+              ..resolveOverride = (_) {
+                final Completer<SessionEndpoints> lookup =
+                    Completer<SessionEndpoints>();
+                lookups.add(lookup);
+                return lookup.future;
+              };
         final FakeNdgrClient ndgr = FakeNdgrClient();
         final ConnectionSupervisor supervisor = _attemptSupervisor(
           session,
@@ -2384,13 +2395,20 @@ void main() {
           ConnectionAttemptTimeBudget.overall - const Duration(seconds: 1),
         );
         expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+        expect(lookups, hasLength(1));
 
         async.elapse(const Duration(seconds: 1));
+        expect(lookups, hasLength(2));
+        async.elapse(ConnectionAttemptTimeBudget.overall * 3);
+        expect(lookups, hasLength(4));
         expect(supervisor.status, ConnectionStatus.failed);
         expect(supervisor.lastError, ConnectionErrorCode.sessionWsTimeout);
-        expect(session.disconnectCalls, 1);
+        // Once per timeout, and once at the start of each retry.
+        expect(session.disconnectCalls, 4 + 3);
 
-        lookup.complete(_ndgrEndpoints);
+        for (final Completer<SessionEndpoints> lookup in lookups) {
+          lookup.complete(_ndgrEndpoints);
+        }
         async.flushMicrotasks();
         expect(supervisor.status, ConnectionStatus.failed);
         expect(ndgr.connectCalls, 0);
@@ -2423,7 +2441,7 @@ void main() {
           supervisor.startConnection();
           async.elapse(ConnectionAttemptTimeBudget.overall);
 
-          expect(supervisor.status, ConnectionStatus.failed);
+          expect(supervisor.status, ConnectionStatus.reconnecting);
           expect(supervisor.lastError, expected);
           supervisor.dispose();
         });
@@ -2561,6 +2579,320 @@ void main() {
         expect(supervisor.status, ConnectionStatus.stopped);
         expect(supervisor.lastError, ConnectionErrorCode.userStopped);
         supervisor.dispose();
+      });
+    });
+
+    group('first connection retry (#1035)', () {
+      const SessionWsConnectException temporaryFailure =
+          SessionWsConnectException(SessionWsConnectFailureKind.connectFailed);
+
+      /// Runs [body] with a supervisor whose session client answers call
+      /// number `call` (1-based) with [resolve].
+      void run(
+        Future<SessionEndpoints> Function(int call) resolve,
+        void Function(
+          FakeAsync async,
+          ConnectionSupervisor supervisor,
+          FakeSessionWsClient session,
+          FakeNdgrClient ndgr,
+          List<int> delaySeconds,
+        )
+        body,
+      ) {
+        fakeAsync((FakeAsync async) {
+          final FakeSessionWsClient session = FakeSessionWsClient(
+            endpointsQueue: <SessionEndpoints>[],
+          )..resolveOverride = resolve;
+          final FakeNdgrClient ndgr = FakeNdgrClient();
+          final List<int> delaySeconds = <int>[];
+          final ConnectionSupervisor supervisor = ConnectionSupervisor(
+            sessionWsClient: session,
+            ndgrClient: ndgr,
+            legacyCommentClient: FakeLegacyCommentClient(),
+            delayExecutor: (Duration delay) {
+              delaySeconds.add(delay.inSeconds);
+              return Future<void>.delayed(delay);
+            },
+            jitterProvider: (_) => Duration.zero,
+          );
+          body(async, supervisor, session, ndgr, delaySeconds);
+          supervisor.dispose();
+        });
+      }
+
+      test('connects on a retry after temporary failures', () {
+        run(
+          (int call) async =>
+              call <= 2 ? throw temporaryFailure : _ndgrEndpoints,
+          (async, supervisor, session, ndgr, delaySeconds) {
+            supervisor.startConnection();
+            expect(supervisor.firstConnectRetryCount, 0);
+            async.flushMicrotasks();
+            expect(supervisor.status, ConnectionStatus.reconnecting);
+            expect(supervisor.firstConnectRetryCount, 1);
+
+            async.elapse(const Duration(seconds: 1));
+            expect(session.connectCalls, 2);
+            expect(supervisor.firstConnectRetryCount, 2);
+
+            async.elapse(const Duration(seconds: 2));
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            expect(supervisor.firstConnectRetryCount, 0);
+            expect(supervisor.reconnectCount, 0);
+            expect(delaySeconds, <int>[1, 2]);
+          },
+        );
+      });
+
+      test('refuses a post while a retry is being waited for, and sends it '
+          'once connected', () {
+        run(
+          (int call) async =>
+              call == 1 ? throw temporaryFailure : _ndgrEndpoints,
+          (async, supervisor, session, ndgr, delaySeconds) {
+            final List<CommentPostResult> results = <CommentPostResult>[];
+            void post() {
+              unawaited(
+                supervisor
+                    .postComment(text: 'a', vpos: 0, isAnonymous: false)
+                    .then(results.add),
+              );
+              async.flushMicrotasks();
+            }
+
+            supervisor.startConnection();
+            async.flushMicrotasks();
+            expect(supervisor.status, ConnectionStatus.reconnecting);
+            post();
+            expect(results.single.errorCode, CommentPostErrorCode.networkError);
+            expect(session.postCalls, 0);
+
+            async.elapse(const Duration(seconds: 1));
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            post();
+            expect(session.postCalls, 1);
+          },
+        );
+      });
+
+      test('gives up after 3 retries, and a new start gets 3 again', () {
+        run((_) async => throw temporaryFailure, (
+          async,
+          supervisor,
+          session,
+          ndgr,
+          delaySeconds,
+        ) {
+          supervisor.startConnection();
+          async.elapse(const Duration(minutes: 1));
+          expect(supervisor.status, ConnectionStatus.failed);
+          expect(
+            supervisor.lastError,
+            ConnectionErrorCode.sessionWsConnectFailed,
+          );
+          expect(supervisor.firstConnectRetryCount, 0);
+          expect(session.connectCalls, 4);
+
+          supervisor.retryConnectionFromTerminal();
+          async.elapse(const Duration(minutes: 1));
+          expect(session.connectCalls, 8);
+          expect(delaySeconds, <int>[1, 2, 4, 1, 2, 4]);
+        });
+      });
+
+      for (final (
+            SessionWsConnectFailureKind kind,
+            ConnectionStatus status,
+            ConnectionErrorCode code,
+          )
+          in <
+            (SessionWsConnectFailureKind, ConnectionStatus, ConnectionErrorCode)
+          >[
+            (
+              SessionWsConnectFailureKind.programNotFound,
+              ConnectionStatus.failed,
+              ConnectionErrorCode.programNotFound,
+            ),
+            (
+              SessionWsConnectFailureKind.loginRequired,
+              ConnectionStatus.failed,
+              ConnectionErrorCode.loginRequired,
+            ),
+            (
+              SessionWsConnectFailureKind.notWatchable,
+              ConnectionStatus.failed,
+              ConnectionErrorCode.notWatchable,
+            ),
+            (
+              SessionWsConnectFailureKind.broadcastEnded,
+              ConnectionStatus.ended,
+              ConnectionErrorCode.broadcastEnded,
+            ),
+          ]) {
+        test('${kind.name} ends at once without a retry', () {
+          run((_) async => throw SessionWsConnectException(kind), (
+            async,
+            supervisor,
+            session,
+            ndgr,
+            delaySeconds,
+          ) {
+            supervisor.startConnection();
+            async.flushMicrotasks();
+            expect(supervisor.status, status);
+            expect(supervisor.lastError, code);
+
+            async.elapse(const Duration(minutes: 1));
+            expect(session.connectCalls, 1);
+            expect(delaySeconds, isEmpty);
+          });
+        });
+      }
+
+      test('stops at once when the user stops while waiting', () {
+        run((_) async => throw temporaryFailure, (
+          async,
+          supervisor,
+          session,
+          ndgr,
+          delaySeconds,
+        ) {
+          supervisor.startConnection();
+          async.flushMicrotasks();
+          supervisor.stopByUser();
+          expect(supervisor.status, ConnectionStatus.stopped);
+          expect(supervisor.firstConnectRetryCount, 0);
+
+          async.elapse(const Duration(minutes: 1));
+          expect(supervisor.status, ConnectionStatus.stopped);
+          expect(session.connectCalls, 1);
+        });
+      });
+
+      test('a stop from a listener of the retry is kept', () {
+        run((_) async => throw temporaryFailure, (
+          async,
+          supervisor,
+          session,
+          ndgr,
+          delaySeconds,
+        ) {
+          supervisor.addListener(() {
+            if (supervisor.status == ConnectionStatus.reconnecting) {
+              supervisor.stopByUser();
+            }
+          });
+          supervisor.startConnection();
+          async.elapse(const Duration(minutes: 1));
+          expect(supervisor.status, ConnectionStatus.stopped);
+          expect(session.connectCalls, 1);
+          expect(session.disconnectCalls, 1);
+        });
+      });
+
+      test('a program switch while waiting leaves only the new connection', () {
+        run(
+          (int call) async =>
+              call == 1 ? throw temporaryFailure : _ndgrEndpoints,
+          (async, supervisor, session, ndgr, delaySeconds) {
+            supervisor.startConnection();
+            async.flushMicrotasks();
+            supervisor.stopByUser();
+            supervisor.startConnection();
+            async.elapse(const Duration(minutes: 1));
+
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            expect(session.connectCalls, 2);
+            expect(ndgr.connectCalls, 1);
+          },
+        );
+      });
+
+      test('retries do not use up the 9 reconnects while watching, which go '
+          'on for any reason', () {
+        run(
+          (int call) async => switch (call) {
+            1 || 2 || 3 => throw temporaryFailure,
+            4 => _ndgrEndpoints,
+            _ => throw const SessionWsConnectException(
+              SessionWsConnectFailureKind.programNotFound,
+            ),
+          },
+          (async, supervisor, session, ndgr, delaySeconds) {
+            supervisor.startConnection();
+            async.elapse(const Duration(seconds: 7));
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            expect(delaySeconds, <int>[1, 2, 4]);
+
+            delaySeconds.clear();
+            session.emitDisconnected();
+            async.flushMicrotasks();
+            expect(supervisor.firstConnectRetryCount, 0);
+            async.elapse(const Duration(minutes: 5));
+            expect(supervisor.status, ConnectionStatus.failed);
+            expect(delaySeconds, <int>[1, 2, 4, 6, 8, 10, 15, 20, 30]);
+          },
+        );
+      });
+
+      test('a session WebSocket drop while the stream opens is one failed '
+          'attempt', () {
+        run((_) async => _ndgrEndpoints, (
+          async,
+          supervisor,
+          session,
+          ndgr,
+          delaySeconds,
+        ) {
+          final Completer<void> firstStream = Completer<void>();
+          ndgr.connectOverride = (int call) =>
+              call == 1 ? firstStream.future : Future<void>.value();
+          supervisor.startConnection();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.resolvingEndpoints);
+
+          session.emitDisconnected();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.reconnecting);
+          expect(supervisor.firstConnectRetryCount, 1);
+          expect(supervisor.reconnectCount, 0);
+          expect(ndgr.disconnectCalls, 1);
+
+          // The stream of the abandoned attempt opens during the wait.
+          firstStream.complete();
+          async.flushMicrotasks();
+          expect(supervisor.status, ConnectionStatus.reconnecting);
+
+          async.elapse(const Duration(seconds: 1));
+          expect(supervisor.status, ConnectionStatus.streamingNdgr);
+          expect(session.connectCalls, 2);
+          expect(ndgr.connectCalls, 2);
+          expect(delaySeconds, <int>[1]);
+        });
+      });
+
+      test('a drop reported together with the failed attempt counts once', () {
+        // Created inside [run], so that its callbacks use the fake time.
+        late final Completer<SessionEndpoints> lookup;
+        run(
+          (int call) => call == 1
+              ? (lookup = Completer<SessionEndpoints>()).future
+              : Future<SessionEndpoints>.value(_ndgrEndpoints),
+          (async, supervisor, session, ndgr, delaySeconds) {
+            supervisor.startConnection();
+            async.flushMicrotasks();
+            session.emitDisconnected();
+            lookup.completeError(temporaryFailure);
+            session.emitDisconnected();
+            async.flushMicrotasks();
+            expect(supervisor.firstConnectRetryCount, 1);
+
+            async.elapse(const Duration(minutes: 1));
+            expect(supervisor.status, ConnectionStatus.streamingNdgr);
+            expect(session.connectCalls, 2);
+            expect(delaySeconds, <int>[1]);
+          },
+        );
       });
     });
   });

@@ -114,6 +114,13 @@ void main() {
       expect(AppStrings.connection.retryGuidance, '再接続ボタンで再試行できます。');
       expect(AppStrings.connection.nonRetryableNotice, '再接続しても解消しません。');
     });
+
+    test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
+      expect(
+        AppStrings.connection.retryingFirstConnectWithCount(2, 3),
+        '接続に失敗しました。再試行中（2/3）',
+      );
+    });
   });
 
   group('AppStrings.timeshift unsupported dialog', () {

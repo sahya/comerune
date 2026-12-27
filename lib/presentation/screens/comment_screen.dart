@@ -50,6 +50,7 @@ import '../theme/app_theme.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
 import '../widgets/extend_broadcast_dialog.dart';
+import '../widgets/first_connect_retry_banner.dart';
 import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
 import 'tts_settings_screen.dart';
@@ -3682,6 +3683,13 @@ class _CommentScreenState extends State<CommentScreen>
                       : null,
                   onShowRecentBroadcastStats: _showRecentBroadcastStats,
                 ),
+                if (widget.connectionSupervisor.firstConnectRetryCount > 0)
+                  FirstConnectRetryBanner(
+                    key: const Key('first-connect-retry-banner'),
+                    retryCount:
+                        widget.connectionSupervisor.firstConnectRetryCount,
+                    maxRetries: ConnectionSupervisor.maxFirstConnectRetries,
+                  ),
                 if (widget.timeshiftFetchController != null)
                   TimeshiftFetchPanel(
                     key: const Key('timeshift-fetch-panel'),
@@ -4483,6 +4491,8 @@ class _CommentScreenState extends State<CommentScreen>
     if (_lastStatus != ConnectionStatus.failed &&
         currentStatus == ConnectionStatus.failed) {
       final String message = _buildFailedSnackbarMessage();
+      final bool isRetryable =
+          widget.connectionSupervisor.lastError?.isRetryable ?? true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
           return;
@@ -4493,7 +4503,9 @@ class _CommentScreenState extends State<CommentScreen>
         messenger.showSnackBar(
           SnackBar(
             content: Text(message),
-            duration: const Duration(seconds: 4),
+            // The reasons that a retry cannot help with also say what to do,
+            // so they take longer to read.
+            duration: Duration(seconds: isRetryable ? 4 : 8),
           ),
         );
       });
@@ -4524,9 +4536,17 @@ class _CommentScreenState extends State<CommentScreen>
     final String base = _failedMessage(errorCode);
     // Unknown なエラーコード（null）は一時的事象の可能性を排除できないため
     // retryable 扱いで誘導文を表示する（既存挙動の踏襲）。
-    final String guidance = (errorCode?.isRetryable ?? true)
-        ? AppStrings.connection.retryGuidance
-        : AppStrings.connection.nonRetryableNotice;
+    final String guidance = switch (errorCode) {
+      ConnectionErrorCode.programNotFound =>
+        AppStrings.connection.programNotFoundGuidance,
+      ConnectionErrorCode.loginRequired =>
+        AppStrings.connection.loginRequiredGuidance,
+      ConnectionErrorCode.notWatchable =>
+        AppStrings.connection.notWatchableGuidance,
+      _ when errorCode?.isRetryable ?? true =>
+        AppStrings.connection.retryGuidance,
+      _ => AppStrings.connection.nonRetryableNotice,
+    };
 
     if (widget.debugMode) {
       final String detail = widget.connectionSupervisor.lastErrorDetail ?? '';
@@ -4559,6 +4579,12 @@ class _CommentScreenState extends State<CommentScreen>
         return '接続に失敗しました';
       case ConnectionErrorCode.broadcastEnded:
         return '放送が終了しました';
+      case ConnectionErrorCode.programNotFound:
+        return AppStrings.connection.programNotFound;
+      case ConnectionErrorCode.loginRequired:
+        return AppStrings.connection.loginRequired;
+      case ConnectionErrorCode.notWatchable:
+        return AppStrings.connection.notWatchable;
     }
   }
 

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:comerune/data/connection/program_info_resolver.dart';
 import 'package:comerune/data/connection/watch_page_web_socket_url_resolver.dart';
+import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/models/follow_program.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1786,6 +1787,29 @@ void main() {
         'test error',
       );
       expect(exception.toString(), 'ProgramInfoResolveException: test error');
+    });
+
+    test('permanentFailureKind names only the failures that a retry cannot '
+        'help with (#1035)', () {
+      SessionWsConnectFailureKind? kindOf(
+        int? statusCode, {
+        bool programNotFound = false,
+      }) => ProgramInfoResolveException(
+        'test error',
+        statusCode: statusCode,
+        programNotFound: programNotFound,
+      ).permanentFailureKind;
+
+      expect(
+        kindOf(404, programNotFound: true),
+        SessionWsConnectFailureKind.programNotFound,
+      );
+      expect(kindOf(401), SessionWsConnectFailureKind.loginRequired);
+      expect(kindOf(403), SessionWsConnectFailureKind.notWatchable);
+      // A 404 that the watch page did not confirm is not certain.
+      for (final int? statusCode in <int?>[null, 404, 429, 500, 503]) {
+        expect(kindOf(statusCode), isNull, reason: '$statusCode');
+      }
     });
   });
 }
