@@ -1,20 +1,58 @@
+/// What is known about whether the server applied a broadcast control
+/// operation.
+///
+/// "Failed" is not enough for an operation that adds up, such as extending by
+/// 30 minutes: sending it again after a lost response extends twice.
+enum BroadcastControlOutcome {
+  /// The server said it applied the operation. It may still have left out the
+  /// new times, see [BroadcastControlResult.endTime].
+  accepted,
+
+  /// The server refused the operation, so nothing changed.
+  rejected,
+
+  /// The request never left the device, so nothing changed.
+  notSent,
+
+  /// The request may have reached the server, and it is not known whether it
+  /// was applied (timeout, lost connection, server error, unreadable
+  /// response). Check the state of the program before sending it again.
+  unknown,
+}
+
 /// Result of a broadcast control operation (start, stop, or extend).
 class BroadcastControlResult {
+  /// Without [outcome], a failure counts as [BroadcastControlOutcome.unknown],
+  /// the reading that never leads to sending an operation twice.
   const BroadcastControlResult({
     required this.success,
     this.startTime,
     this.endTime,
     this.errorCode,
     this.errorMessage,
-  });
+    BroadcastControlOutcome? outcome,
+  }) : assert(
+         outcome == null ||
+             success == (outcome == BroadcastControlOutcome.accepted),
+         'outcome must be accepted exactly when success is true',
+       ),
+       outcome =
+           outcome ??
+           (success
+               ? BroadcastControlOutcome.accepted
+               : BroadcastControlOutcome.unknown);
 
   /// Whether the operation completed successfully.
   final bool success;
 
+  /// Whether the server applied the operation, as far as is known.
+  final BroadcastControlOutcome outcome;
+
   /// Unix timestamp (seconds) when the broadcast started.
   final int? startTime;
 
-  /// Unix timestamp (seconds) when the broadcast ends (or ended).
+  /// Unix timestamp (seconds) when the broadcast ends (or ended). Can be null
+  /// even on success.
   final int? endTime;
 
   /// Error code from the API or a client-side rejection.

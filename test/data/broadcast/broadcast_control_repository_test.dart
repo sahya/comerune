@@ -296,6 +296,135 @@ void main() {
 
         repository.dispose();
       });
+      test(
+        'tells a refusal from an error that leaves the result unknown',
+        () async {
+          const Map<int, BroadcastControlOutcome> outcomes =
+              <int, BroadcastControlOutcome>{
+                302: BroadcastControlOutcome.unknown,
+                400: BroadcastControlOutcome.rejected,
+                401: BroadcastControlOutcome.rejected,
+                403: BroadcastControlOutcome.rejected,
+                404: BroadcastControlOutcome.rejected,
+                408: BroadcastControlOutcome.unknown,
+                409: BroadcastControlOutcome.rejected,
+                429: BroadcastControlOutcome.rejected,
+                499: BroadcastControlOutcome.rejected,
+                500: BroadcastControlOutcome.unknown,
+                504: BroadcastControlOutcome.unknown,
+              };
+          for (final MapEntry<int, BroadcastControlOutcome> entry
+              in outcomes.entries) {
+            final BroadcastControlResult result = await _extend(
+              _FakeHttpClient()
+                ..responseStatusCode = entry.key
+                ..responseBody = '{}',
+            );
+
+            expect(result.success, isFalse, reason: 'HTTP ${entry.key}');
+            expect(result.outcome, entry.value, reason: 'HTTP ${entry.key}');
+          }
+        },
+      );
+
+      test('keeps a refusal when its body has unexpected types', () async {
+        final BroadcastControlResult result = await _extend(
+          _FakeHttpClient()
+            ..responseStatusCode = 403
+            ..responseBody = jsonEncode(<String, Object?>{
+              'meta': <String, Object?>{'errorCode': 1, 'errorMessage': 2},
+              'data': <String, Object?>{'message': 3},
+            }),
+        );
+
+        expect(result.outcome, BroadcastControlOutcome.rejected);
+        expect(result.errorCode, BroadcastControlErrorCode.forbidden);
+      });
+
+      test('reports notSent when the request never left the device', () async {
+        final BroadcastControlResult connectFailed = await _extend(
+          _FakeHttpClient()..shouldThrowOnRequest = true,
+        );
+        expect(connectFailed.outcome, BroadcastControlOutcome.notSent);
+        expect(connectFailed.errorCode, BroadcastControlErrorCode.networkError);
+
+        for (final ({String programId, String userSession, int minutes}) input
+            in <({String programId, String userSession, int minutes})>[
+              (programId: '', userSession: 'test_session', minutes: 30),
+              (programId: 'lv1/x', userSession: 'test_session', minutes: 30),
+              (programId: 'lv1', userSession: 'test_session', minutes: 0),
+            ]) {
+          final BroadcastControlResult result = await _extend(
+            _FakeHttpClient(),
+            programId: input.programId,
+            userSession: input.userSession,
+            minutes: input.minutes,
+          );
+          expect(
+            result.outcome,
+            BroadcastControlOutcome.notSent,
+            reason: '$input',
+          );
+        }
+      });
+
+      test('reports unknown when the response is lost after sending', () async {
+        final Completer<void> never = Completer<void>();
+        final Map<String, _FakeHttpClient> clients = <String, _FakeHttpClient>{
+          'no response': _FakeHttpClient()..pendingCompleter = never,
+          'no body': _FakeHttpClient()..bodyStallCompleter = never,
+          'disconnected': _FakeHttpClient()..shouldThrowOnClose = true,
+        };
+        for (final MapEntry<String, _FakeHttpClient> entry in clients.entries) {
+          final BroadcastControlResult result = await _extend(entry.value);
+
+          expect(result.success, isFalse, reason: entry.key);
+          expect(
+            result.outcome,
+            BroadcastControlOutcome.unknown,
+            reason: entry.key,
+          );
+        }
+      });
+
+      test('reports unknown when a success response cannot be read', () async {
+        for (final String body in <String>[
+          '<html></html>',
+          '{"data":{"end_time":"1711903600"}}',
+          '{"data":{"end_time":1711903600.5}}',
+          '{"data":{"end_time":{}}}',
+        ]) {
+          final BroadcastControlResult result = await _extend(
+            _FakeHttpClient()..responseBody = body,
+          );
+
+          expect(result.success, isFalse, reason: body);
+          expect(result.outcome, BroadcastControlOutcome.unknown, reason: body);
+          expect(
+            result.errorCode,
+            BroadcastControlErrorCode.networkError,
+            reason: body,
+          );
+        }
+      });
+
+      test('reports accepted without an end time when it is absent', () async {
+        for (final String body in <String>[
+          '{}',
+          '{"data":{"end_time":null}}',
+        ]) {
+          final BroadcastControlResult result = await _extend(
+            _FakeHttpClient()..responseBody = body,
+          );
+
+          expect(
+            result.outcome,
+            BroadcastControlOutcome.accepted,
+            reason: body,
+          );
+          expect(result.endTime, isNull, reason: body);
+        }
+      });
     });
 
     group('request timeout (#485)', () {
@@ -685,6 +814,20 @@ void main() {
       expect(result.isAlreadyEnded, isTrue);
     });
 
+    test('a failure without an outcome counts as unknown', () {
+      expect(
+        const BroadcastControlResult(success: true).outcome,
+        BroadcastControlOutcome.accepted,
+      );
+      expect(
+        const BroadcastControlResult(
+          success: false,
+          errorCode: BroadcastControlErrorCode.forbidden,
+        ).outcome,
+        BroadcastControlOutcome.unknown,
+      );
+    });
+
     test('isAlreadyEnded returns false for other errors', () {
       const BroadcastControlResult result = BroadcastControlResult(
         success: false,
@@ -712,6 +855,25 @@ void main() {
   });
 }
 
+/// Sends one extension to [httpClient] and returns the result.
+Future<BroadcastControlResult> _extend(
+  _FakeHttpClient httpClient, {
+  String programId = 'lv345678901',
+  String userSession = 'test_session',
+  int minutes = 30,
+}) async {
+  final BroadcastControlRepository repository = BroadcastControlRepository(
+    httpClient: httpClient,
+    requestTimeout: const Duration(milliseconds: 50),
+  );
+  addTearDown(repository.dispose);
+  return repository.extendBroadcast(
+    programId: programId,
+    userSession: userSession,
+    minutes: minutes,
+  );
+}
+
 class _CapturedRequest {
   _CapturedRequest({
     required this.method,
@@ -732,6 +894,9 @@ class _FakeHttpClient implements HttpClient {
   String responseBody = '';
   int responseStatusCode = 200;
   bool shouldThrowOnRequest = false;
+
+  /// When true, the connection breaks after the request was written.
+  bool shouldThrowOnClose = false;
   final List<_CapturedRequest> requests = <_CapturedRequest>[];
 
   /// When set, each request's `close()` awaits this completer before
@@ -829,6 +994,10 @@ class _FakeHttpClientRequest implements HttpClientRequest {
         body: _body.isNotEmpty ? _body.toString() : null,
       ),
     );
+
+    if (client.shouldThrowOnClose) {
+      throw const HttpException('Simulated disconnect');
+    }
 
     final Completer<void>? gate = client.pendingCompleter;
     if (gate != null && !gate.isCompleted) {
