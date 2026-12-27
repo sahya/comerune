@@ -131,7 +131,11 @@ class TimeshiftFetchPanel extends StatelessWidget {
         statusText = AppStrings.timeshift.fetchComplete(totalFetched);
         icon = Icons.check_circle_outline;
       case TimeshiftFetchStatus.limitReached:
-        statusText = AppStrings.timeshift.fetchLimitReached(totalFetched);
+        // Not totalFetched: the last batch can go past the limit, and the
+        // comments past it were dropped.
+        statusText = AppStrings.timeshift.fetchLimitReached(
+          timeshiftTimelineCapacity,
+        );
         icon = Icons.info_outline;
       case TimeshiftFetchStatus.error:
         statusText = AppStrings.timeshift.fetchError;

@@ -540,8 +540,9 @@ final class TimeshiftStrings {
 
   /// Issue #1068: タイムラインが表示の上限に達して、取得を止めたときの表示。
   /// それより古いコメントは表示されないことを、「取得完了」と区別して伝える。
-  String fetchLimitReached(int count) =>
-      'タイムシフト 表示の上限に達しました ${_grouped(count)}件';
+  /// [limit] は取得した件数ではなく、表示の上限（＝表示している件数）。
+  String fetchLimitReached(int limit) =>
+      'タイムシフト 表示の上限に達しました ${_grouped(limit)}件';
 
   /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
   String get showStats => '統計を見る';

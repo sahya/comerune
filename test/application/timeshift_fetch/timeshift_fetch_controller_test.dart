@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'package:comerune/domain/connection/ndgr_timeshift_client.dart';
 import 'package:comerune/domain/models/app_message.dart';
+import 'package:comerune/domain/models/app_settings.dart';
 
 void main() {
   group('TimeshiftFetchController', () {
@@ -346,6 +347,19 @@ void main() {
         await controller.fetchMore(1000);
 
         expect(controller.status, TimeshiftFetchStatus.limitReached);
+      });
+
+      // The panel shows this value as the number of comments on the screen,
+      // so no setting may keep more than this.
+      test('timeshiftTimelineCapacity is the largest capacity of the past '
+          'comment settings', () {
+        for (final PastCommentFetchCount count
+            in PastCommentFetchCount.values) {
+          expect(
+            count.displayCapacity,
+            lessThanOrEqualTo(timeshiftTimelineCapacity),
+          );
+        }
       });
 
       test('reset after the limit returns to idle for the next '
