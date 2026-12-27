@@ -7,12 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'package:comerune/domain/connection/ndgr_timeshift_client.dart';
 import 'package:comerune/domain/models/app_message.dart';
+import 'package:comerune/domain/models/app_settings.dart';
 
 void main() {
   group('TimeshiftFetchController', () {
     test('starts in idle status', () {
       final FakeTimeshiftClient client = FakeTimeshiftClient();
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -170,6 +172,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -187,6 +190,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -203,6 +207,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('test error')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -223,6 +228,7 @@ void main() {
         fetchMoreResult: FakeFetchResult(hasMore: true, totalFetched: 5500),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -251,6 +257,7 @@ void main() {
         },
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
         fetchAllBatchSize: 500,
@@ -264,6 +271,106 @@ void main() {
       expect(controller.status, TimeshiftFetchStatus.completed);
       expect(controller.isFetchingAll, isFalse);
       expect(fetchMoreCallCount, 3);
+    });
+
+    group('stops when the timeline is full (#1068)', () {
+      // The timeline keeps `capacity` comments; each fetch adds `batch`.
+      const int capacity = 6000;
+      late int retained;
+      late int fetchMoreCalls;
+      late FakeTimeshiftClient client;
+      late TimeshiftFetchController controller;
+
+      setUp(() {
+        retained = 0;
+        fetchMoreCalls = 0;
+        client = FakeTimeshiftClient(
+          fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
+          fetchMoreHandler: (int count) async {
+            fetchMoreCalls += 1;
+            retained += count;
+            client.setTotalFetched(client.totalFetched + count);
+          },
+        );
+        controller = TimeshiftFetchController(
+          client: client,
+          onMessages: (_) {},
+          isTimelineFull: () => retained >= capacity,
+          fetchAllBatchSize: 500,
+          fetchAllBatchDelay: Duration.zero,
+        );
+        addTearDown(controller.dispose);
+      });
+
+      Future<void> fetchInitial() async {
+        await controller.fetchInitial(Uri.parse('http://example.com/view'));
+        retained = 5000;
+      }
+
+      test('fetchAll stops at the limit with limitReached instead of '
+          'completed, while older comments remain', () async {
+        await fetchInitial();
+
+        await controller.fetchAll();
+
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+        expect(controller.hasMore, isTrue);
+        expect(controller.isFetchingAll, isFalse);
+        expect(fetchMoreCalls, 2);
+      });
+
+      test('fetchMore reports limitReached, and later fetches do not reach '
+          'the client', () async {
+        await fetchInitial();
+
+        await controller.fetchMore(500);
+        expect(controller.status, TimeshiftFetchStatus.paused);
+        await controller.fetchMore(1000);
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+
+        await controller.fetchMore(500);
+        await controller.fetchAll();
+
+        expect(fetchMoreCalls, 2);
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+      });
+
+      test('limitReached wins over completed when the last batch fills the '
+          'timeline, because it may have dropped older comments', () async {
+        client.fetchMoreHandler = (int count) async {
+          fetchMoreCalls += 1;
+          retained += count;
+          client.setHasMore(false);
+        };
+        await fetchInitial();
+
+        await controller.fetchMore(1000);
+
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
+      });
+
+      // The panel shows this value as the number of comments on the screen,
+      // so no setting may keep more than this.
+      test('timeshiftTimelineCapacity is the largest capacity of the past '
+          'comment settings', () {
+        for (final PastCommentFetchCount count
+            in PastCommentFetchCount.values) {
+          expect(
+            count.displayCapacity,
+            lessThanOrEqualTo(timeshiftTimelineCapacity),
+          );
+        }
+      });
+
+      test('reset after the limit returns to idle for the next '
+          'program', () async {
+        await fetchInitial();
+        await controller.fetchAll();
+
+        controller.reset();
+
+        expect(controller.status, TimeshiftFetchStatus.idle);
+      });
     });
 
     test('cancel stops fetchAll', () async {
@@ -282,6 +389,7 @@ void main() {
         },
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
         fetchAllBatchSize: 500,
@@ -311,6 +419,7 @@ void main() {
         fetchPastHandler: () => release.future,
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -349,6 +458,7 @@ void main() {
           ),
         );
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
         );
@@ -389,6 +499,7 @@ void main() {
         ],
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: receivedMessages.addAll,
       );
@@ -404,6 +515,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -422,6 +534,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('no session')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -445,6 +558,7 @@ void main() {
       );
       client.setHasMore(true);
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
@@ -474,6 +588,7 @@ void main() {
         );
         client.setHasMore(true);
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: const Duration(milliseconds: 100),
@@ -513,6 +628,7 @@ void main() {
           },
         );
         controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: Duration.zero,
@@ -692,6 +808,7 @@ void main() {
         );
         client.setHasMore(true);
         final TimeshiftFetchController controller = TimeshiftFetchController(
+          isTimelineFull: () => false,
           client: client,
           onMessages: (_) {},
           fetchAllBatchDelay: const Duration(milliseconds: 100),
@@ -727,6 +844,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 10),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
+        isTimelineFull: () => false,
         client: client,
         onMessages: (_) {},
       );
