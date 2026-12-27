@@ -1839,19 +1839,44 @@ void main() {
         expect(reconnectCalls, 2);
       });
 
-      testWidgets('waits for a comment that is being posted', (
-        WidgetTester tester,
-      ) async {
+      testWidgets('does not start twice when the user leaves and returns '
+          'while the reconnect is being prepared', (WidgetTester tester) async {
         final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-        final Completer<CommentPostResult> post =
-            Completer<CommentPostResult>();
+        final Completer<void> preparing = Completer<void>();
         int reconnectCalls = 0;
         await tester.pumpWidget(
           _buildScreen(
             supervisor: supervisor,
             messages: const <AppMessage>[],
-            onReconnectSameLv: () async {
+            onReconnectSameLv: () {
               reconnectCalls += 1;
+              return preparing.future;
+            },
+          ),
+        );
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+
+        await leaveAndReturn(tester);
+        await leaveAndReturn(tester);
+        expect(reconnectCalls, 1);
+
+        preparing.complete();
+        await tester.pump();
+      });
+
+      testWidgets('waits for a comment that is being posted, and for the next '
+          'return when the user has left again', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        Completer<CommentPostResult> post = Completer<CommentPostResult>();
+        final List<AppLifecycleState?> reconnectedWhile =
+            <AppLifecycleState?>[];
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: const <AppMessage>[],
+            onReconnectSameLv: () async {
+              reconnectedWhile.add(tester.binding.lifecycleState);
               supervisor.retryConnectionFromTerminal();
             },
             commentPostController: CommentPostController(
@@ -1873,24 +1898,48 @@ void main() {
               userSession: 'test',
             );
         await tester.pump();
-        await tester.tap(find.byType(CommentPostFab));
-        await tester.pumpAndSettle();
         supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
         await tester.pump();
-        await tester.enterText(
-          find.byKey(const Key('comment-post-textfield')),
-          'hello',
-        );
-        await tester.pump();
-        await tester.testTextInput.receiveAction(TextInputAction.send);
-        await tester.pump();
+        Future<void> startPost() async {
+          post = Completer<CommentPostResult>();
+          // The notice of the failure covers the button until it closes.
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(CommentPostFab));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('comment-post-textfield')),
+            'hello',
+          );
+          await tester.pump();
+          await tester.testTextInput.receiveAction(TextInputAction.send);
+          await tester.pump();
+        }
 
+        await startPost();
         await leaveAndReturn(tester);
-        expect(reconnectCalls, 0);
+        expect(reconnectedWhile, isEmpty);
 
         post.complete(const CommentPostResult(success: true));
         await tester.pump();
-        expect(reconnectCalls, 1);
+        expect(reconnectedWhile, <AppLifecycleState>[
+          AppLifecycleState.resumed,
+        ]);
+
+        supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+        await tester.pump();
+        reconnectedWhile.clear();
+        await startPost();
+        await leaveAndReturn(tester);
+        await leaveAndReturn(
+          tester,
+          whileAway: () =>
+              post.complete(const CommentPostResult(success: true)),
+        );
+        expect(reconnectedWhile, <AppLifecycleState>[
+          AppLifecycleState.resumed,
+        ]);
       });
     });
 
