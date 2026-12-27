@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
+import 'package:comerune/data/connection/program_info_resolver.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
+import 'package:comerune/domain/models/follow_program.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/strings/app_strings.dart';
@@ -225,84 +228,69 @@ void main() {
     );
 
     testWidgets(
-      'connection failed also cancels the in-flight auto-extend timer',
+      'a failed connection does not stop the auto-extension (Issue #888)',
       (WidgetTester tester) async {
-        // Issue #876 follow-up: the AC "配信終了で Timer が停止" must
-        // also cover network-failure transitions. A Timer firing on a
-        // failed session would burn 3 retries against a dead
-        // connection, so the on-air gate must engage for `failed` too.
+        // The broadcast may go on without the comment connection; the
+        // controller asks the server whether it is on air before it extends.
         final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
         final _RecordingBroadcastControlRepository repo =
             _RecordingBroadcastControlRepository();
-
-        await tester.pumpWidget(
-          _buildScreen(
-            supervisor: supervisor,
-            broadcastControlRepository: repo,
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
-        await tester.pumpAndSettle();
+        await _pumpBroadcasterScreen(tester, supervisor, repo);
 
         supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
-        await tester.pumpAndSettle();
-
+        await tester.pump();
         expect(repo.extendCalls, isEmpty);
+
+        await tester.pump(_untilDue);
+        expect(repo.extendCalls, hasLength(1));
+
+        await _unmount(tester);
       },
     );
 
     testWidgets(
       'broadcast ended cancels the in-flight auto-extend timer (AC #876)',
       (WidgetTester tester) async {
-        // The auto-extend Switch can stay ON when the broadcast ends
-        // (the user has not toggled it off yet). Without the
-        // `_handleConnectionChanged` hook the Timer scheduled for
-        // `endAt - 5min` would still fire and waste API attempts on an
-        // already-ended program. We verify the wiring by asserting
-        // that pushing the supervisor to `ended` triggers a fresh
-        // controller evaluation; the integration uses observable
-        // outputs (no extendBroadcast call) to pin the disable.
         final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
         final _RecordingBroadcastControlRepository repo =
             _RecordingBroadcastControlRepository();
+        await _pumpBroadcasterScreen(tester, supervisor, repo);
 
-        await tester.pumpWidget(
-          _buildScreen(
-            supervisor: supervisor,
-            broadcastControlRepository: repo,
-            // The Switch is initially ON — auto-extend would normally
-            // arm a Timer. We expect the broadcast-ended hook to
-            // disable it before any firing happens.
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
-        await tester.pumpAndSettle();
-
-        // End the broadcast — `_handleConnectionChanged` must reach
-        // `_evaluateAutoExtendController()` and pass `enabled: false`
-        // so the controller's Timer is cancelled.
         supervisor.endBroadcast();
-        await tester.pumpAndSettle();
-
-        // No extendBroadcast call may be made after the broadcast ends.
-        // (We do not advance fake time here because Timer cancellation
-        // is the assertion of interest — the screen's evaluator path
-        // is what we want to pin.)
+        await tester.pump();
+        await tester.pump(_untilDue);
         expect(repo.extendCalls, isEmpty);
+
+        await _unmount(tester);
+      },
+    );
+
+    testWidgets(
+      'opening the notification shade does not stop it, hiding the app does '
+      '(Issue #888)',
+      (WidgetTester tester) async {
+        for (final bool hides in <bool>[false, true]) {
+          final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+          final _RecordingBroadcastControlRepository repo =
+              _RecordingBroadcastControlRepository();
+          await _pumpBroadcasterScreen(tester, supervisor, repo);
+
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          if (hides) {
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.hidden,
+            );
+          }
+          await tester.pump(_untilDue);
+          expect(repo.extendCalls, hasLength(hides ? 0 : 1));
+
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await _unmount(tester);
+        }
       },
     );
 
@@ -332,6 +320,7 @@ void main() {
           _buildScreen(
             supervisor: supervisor,
             broadcastControlRepository: repo,
+            broadcastExtensionGuard: _guardFor(endAt),
             endAt: endAt,
             autoExtendBroadcastEnabled: true,
           ),
@@ -345,7 +334,7 @@ void main() {
         // Simulate the production async resolution flipping
         // `_isBroadcaster=true` + non-empty session. The screen state
         // setter must re-evaluate the controller; the controller's
-        // already-past-threshold path arms a zero-delay Timer.
+        // already-past-threshold path checks the program at once.
         (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
                 as CommentScreenTestAccess)
             .setBroadcasterForTesting(
@@ -417,6 +406,7 @@ Widget _buildScreen({
   required ConnectionSupervisor supervisor,
   String lv = 'lv345678901',
   BroadcastControlRepository? broadcastControlRepository,
+  BroadcastExtensionGuard? broadcastExtensionGuard,
   List<AppMessage> messages = const <AppMessage>[],
   void Function(DateTime newEndAt)? onBroadcastEndTimeExtended,
   void Function(AppMessage message)? onAutoExtendSystemMessage,
@@ -437,10 +427,59 @@ Widget _buildScreen({
       ),
       themeMode: AppThemeMode.light,
       broadcastControlRepository: broadcastControlRepository,
+      broadcastExtensionGuard: broadcastExtensionGuard,
       autoExtendBroadcastEnabled: autoExtendBroadcastEnabled,
     ),
   );
 }
+
+/// Time after which the check of a program shown by [_pumpBroadcasterScreen]
+/// is due.
+const Duration _untilDue = Duration(minutes: 2);
+
+/// A guard whose server says that the program is on air until [endAt], with
+/// one minute left whenever it is asked.
+BroadcastExtensionGuard _guardFor(DateTime endAt) => BroadcastExtensionGuard(
+  readProgramInfo:
+      ({required String programId, required String userSession}) async =>
+          ProgramInfo(
+            viewUri: Uri.parse('https://example.invalid/view'),
+            programStatus: ProgramStatus.onAir,
+            endAt: endAt,
+            serverTime: endAt.subtract(const Duration(minutes: 1)),
+          ),
+);
+
+/// Shows the screen to the broadcaster of a program that ends in 6 minutes,
+/// with the Switch ON.
+Future<void> _pumpBroadcasterScreen(
+  WidgetTester tester,
+  ConnectionSupervisor supervisor,
+  BroadcastControlRepository repository,
+) async {
+  final DateTime endAt = DateTime.now().add(const Duration(minutes: 6));
+  await tester.pumpWidget(
+    _buildScreen(
+      supervisor: supervisor,
+      broadcastControlRepository: repository,
+      broadcastExtensionGuard: _guardFor(endAt),
+      endAt: endAt,
+      autoExtendBroadcastEnabled: true,
+    ),
+  );
+  await tester.pump();
+  (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+          as CommentScreenTestAccess)
+      .setBroadcasterForTesting(
+        isBroadcaster: true,
+        userSession: 'session-xyz',
+      );
+  await tester.pump();
+}
+
+/// Removes the screen, so that its timers do not outlive the test.
+Future<void> _unmount(WidgetTester tester) =>
+    tester.pumpWidget(const SizedBox.shrink());
 
 ConnectionSupervisor _buildStreamingSupervisor() {
   final ConnectionSupervisor supervisor = ConnectionSupervisor();
