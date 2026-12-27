@@ -364,6 +364,10 @@ void main() {
     ) async {
       final SharedPreferencesSettingsStore settingsStore =
           SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+      // 折りたたむ前からギフトをオンにしていた人の設定。
+      await settingsStore.save(
+        AppSettings.defaults.copyWith(readGiftComment: true),
+      );
       const Key tileKey = Key('read-message-types-tile');
       Finder inTile(String text) =>
           find.descendant(of: find.byKey(tileKey), matching: find.text(text));
@@ -372,11 +376,12 @@ void main() {
       await tester.pumpAndSettle();
       await scrollToKeyInList(tester, _listKey, tileKey);
 
-      expect(inTile('オン: なし（通常のコメントのみ）'), findsOneWidget);
+      expect(inTile('オン: ギフト'), findsOneWidget);
       expect(find.byKey(const Key('read-gift-comment-switch')), findsNothing);
 
       await expandExpansionTileByKey(tester, _listKey, tileKey);
       for (final (String key, String summary) in <(String, String)>[
+        ('read-gift-comment-switch', 'オン: なし（通常のコメントのみ）'),
         ('read-nicoad-comment-switch', 'オン: ニコニ広告'),
         ('read-gift-comment-switch', 'オン: ギフト、ニコニ広告'),
         ('read-emotion-switch', 'オン: エモーション、ギフト、ニコニ広告'),
