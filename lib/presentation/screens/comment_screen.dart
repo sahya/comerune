@@ -14,6 +14,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../app_logging.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
 import '../../application/broadcast/broadcast_extension_guard.dart';
+import '../../application/broadcast/manual_broadcast_extender.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
@@ -52,6 +53,7 @@ import '../widgets/anchored_comment_list.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
 import '../widgets/extend_broadcast_dialog.dart';
+import '../widgets/extend_broadcast_result_snack_bar.dart';
 import '../widgets/first_connect_retry_banner.dart';
 import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
@@ -852,6 +854,17 @@ class _CommentScreenState extends State<CommentScreen>
   /// と `broadcastExtensionGuard` が wired な場合のみ生成される（未配線環境では
   /// `null`）。State から所有して initState で生成、dispose で解放。
   AutoExtendBroadcastController? _autoExtendController;
+
+  /// Issue #888: what is known about the extensions sent, shared by the manual
+  /// and the automatic one. Hosts that wire none get one for this screen, so
+  /// that the manual extension still works.
+  late final BroadcastExtensionGuard _extensionGuard =
+      widget.broadcastExtensionGuard ??
+      BroadcastExtensionGuard(
+        readProgramInfo:
+            ({required String programId, required String userSession}) async =>
+                throw UnsupportedError('no program information'),
+      );
 
   /// 自動延長 UI 一時非表示フラグ（Issue #876）。
   ///
@@ -5332,9 +5345,9 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Opens the "放送を延長" dialog and dispatches the extension API call
-  /// for the currently viewed program (Issue #872). Surfaces success /
-  /// failure as a 2-値 SnackBar; intentionally does not differentiate
-  /// error codes (kept as a follow-up scope).
+  /// for the currently viewed program (Issue #872), then tells the result in a
+  /// SnackBar. The error codes are intentionally not told apart, but an
+  /// extension that may have gone through is not called a failure (Issue #888).
   Future<void> _extendBroadcastFromMenu() async {
     if (_isExtendingBroadcast) {
       return;
@@ -5356,49 +5369,44 @@ class _CommentScreenState extends State<CommentScreen>
     setState(() {
       _isExtendingBroadcast = true;
     });
+    final String programId = widget.programInfo.lv;
+    final BroadcastExtensionGuard guard = _extensionGuard;
+    final DateTime? knownEndAt = guard.latestEndAt(programId);
+    ManualExtensionResult result = const ManualExtensionResult(
+      ManualExtensionStatus.unconfirmed,
+    );
     try {
       final ExtendBroadcastDialogResult? outcome =
           await showExtendBroadcastDialog(
             context,
             onConfirm: (int minutes) async {
-              final BroadcastControlResult result = await repo.extendBroadcast(
-                programId: widget.programInfo.lv,
-                userSession: _commentPostUserSession,
-                minutes: minutes,
-              );
-              // Issue #876: propagate the server-authoritative new
-              // end time upstream so `FollowProgram.endAt` updates and
-              // the auto-extend controller can re-schedule. Closes the
-              // #872 follow-up TODO.
-              final int? endTimeSec = result.endTime;
-              if (result.success && endTimeSec != null) {
-                final DateTime newEndAt = DateTime.fromMillisecondsSinceEpoch(
-                  endTimeSec * 1000,
-                );
-                widget.callbacks.onBroadcastEndTimeExtended?.call(newEndAt);
+              result =
+                  await ManualBroadcastExtender(
+                    repository: repo,
+                    guard: guard,
+                  ).extend(
+                    programId: programId,
+                    userSession: _commentPostUserSession,
+                    minutes: minutes,
+                    knownEndAt: knownEndAt,
+                  );
+              // Issue #876: hand the new end time to the host, so that
+              // `FollowProgram.endAt` updates and the auto-extend controller
+              // re-schedules.
+              final DateTime? endAt = guard.latestEndAt(programId);
+              if (mounted && endAt != null && endAt != knownEndAt) {
+                widget.callbacks.onBroadcastEndTimeExtended?.call(endAt);
               }
-              return result.success;
+              return result.status == ManualExtensionStatus.extended;
             },
           );
       if (!mounted || outcome == null) {
         // null = ユーザーがキャンセル。SnackBar は出さない。
         return;
       }
-      final ExtendBroadcastStrings strings = AppStrings.extendBroadcast;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            key: outcome.success
-                ? const Key('extend-broadcast-success-snackbar')
-                : const Key('extend-broadcast-failure-snackbar'),
-            content: Text(
-              outcome.success
-                  ? strings.success(outcome.minutes)
-                  : strings.failure,
-            ),
-          ),
-        );
+        ..showSnackBar(extendBroadcastResultSnackBar(result));
     } finally {
       if (mounted) {
         setState(() {

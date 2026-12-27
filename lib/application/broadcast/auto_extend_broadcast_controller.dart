@@ -21,7 +21,6 @@ class AutoExtendBroadcastConfig {
     this.checkBeforeEnd = const Duration(minutes: 4, seconds: 40),
     this.giveUpBeforeEnd = const Duration(minutes: 1),
     this.recheckInterval = const Duration(seconds: 30),
-    this.maxPlausibleRemaining = const Duration(hours: 24),
     this.extendMinutes = 30,
     this.maxSends = 2,
     this.confirmReads = 2,
@@ -39,9 +38,6 @@ class AutoExtendBroadcastConfig {
 
   /// 番組情報を読み直す間隔。
   final Duration recheckInterval;
-
-  /// 残りがこれより長い終了時刻は、おかしい値として使わない。
-  final Duration maxPlausibleRemaining;
 
   /// 自動延長 API に渡す `minutes`。Issue #876 では 30 分固定。
   final int extendMinutes;
@@ -132,6 +128,9 @@ class AutoExtendBroadcastController {
 
   bool _isChecking = false;
 
+  /// The end time that was the latest when the Timer was last armed.
+  DateTime? _scheduledEndAt;
+
   /// Reads in a row that showed the end time unchanged after an extension was
   /// sent. Negative while the next read must not count, because it may come
   /// right after the sending.
@@ -168,7 +167,6 @@ class AutoExtendBroadcastController {
     if (_disposed) {
       return;
     }
-    final DateTime? previousEndAt = guard.latestEndAt(programId);
     if (programId.isNotEmpty && endAt != null) {
       guard.noteEndAt(programId, endAt);
     }
@@ -187,7 +185,7 @@ class AutoExtendBroadcastController {
       if (isSwitchedOff && _hasOpenResult()) {
         _timer = Timer(Duration.zero, _reportOpenResult);
       }
-    } else if (guard.latestEndAt(programId) != previousEndAt) {
+    } else if (guard.latestEndAt(programId) != _scheduledEndAt) {
       _reschedule();
     }
   }
@@ -249,6 +247,7 @@ class AutoExtendBroadcastController {
     _cancelTimer();
     _unchangedReads = -1;
     final DateTime? endAt = guard.latestEndAt(_programId);
+    _scheduledEndAt = endAt;
     if (!_isActive || endAt == null) {
       return;
     }
@@ -321,19 +320,14 @@ class AutoExtendBroadcastController {
     }
 
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
-    if (record == null || guard.hasMoved(_programId, record)) {
+    if (record == null || guard.isSettled(_programId, record)) {
       return _send(generation);
     }
-    switch (record.state) {
-      case BroadcastExtensionState.refused:
-      case BroadcastExtensionState.unconfirmed:
-        return _NextStep.stop;
-      case BroadcastExtensionState.unresolved:
-      case BroadcastExtensionState.accepted:
-        break;
+    if (!record.isOpen) {
+      return _NextStep.stop;
     }
     if (record.isSending) {
-      // Sent from a screen that was closed since; its response is awaited.
+      // Sent by the user, or from a screen that was closed since.
       _unchangedReads = -1;
       return _NextStep.recheck;
     }
@@ -366,18 +360,11 @@ class AutoExtendBroadcastController {
   /// Takes over the end time and the clock of [info], and returns the time
   /// left, or `null` when [info] cannot be relied on.
   Duration? _noteReading(ProgramInfo? info) {
-    final DateTime? endAt = info?.endAt;
-    final DateTime? serverTime = info?.serverTime;
-    final DateTime? beginAt = info?.beginAt;
-    if (info?.programStatus != ProgramStatus.onAir ||
-        endAt == null ||
-        serverTime == null ||
-        (beginAt != null && !endAt.isAfter(beginAt)) ||
-        endAt.difference(serverTime) > _config.maxPlausibleRemaining) {
+    if (info == null || !guard.noteProgramInfo(_programId, info)) {
       return null;
     }
+    final DateTime serverTime = info.serverTime!;
     _clockOffset = serverTime.difference(_clock());
-    guard.noteEndAt(_programId, endAt);
     return guard.latestEndAt(_programId)!.difference(serverTime);
   }
 
@@ -388,7 +375,7 @@ class AutoExtendBroadcastController {
     }
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
     if (record != null && !guard.hasMoved(_programId, record)) {
-      if (!record.isReported) {
+      if (record.isOpen) {
         guard.markUnconfirmed(record);
         return _reportResult();
       }
@@ -421,8 +408,7 @@ class AutoExtendBroadcastController {
     }
     // Noted even when this check was cancelled, so that the next one, maybe
     // from another screen, knows about it.
-    guard.finishSending(record, result.outcome);
-    _noteNewEndAt(record, result);
+    guard.finishSending(record, result);
     if (generation != _generation) {
       // The Switch was turned OFF or the app was hidden meanwhile. What the
       // extension did still has to be told; a check that started since then
@@ -445,31 +431,11 @@ class AutoExtendBroadcastController {
         : _NextStep.recheck;
   }
 
-  void _noteNewEndAt(
-    BroadcastExtensionRecord record,
-    BroadcastControlResult result,
-  ) {
-    final int? endTimeSec = result.endTime;
-    if (!result.success || endTimeSec == null) {
-      return;
-    }
-    final Duration sinceEpoch = Duration(seconds: endTimeSec);
-    final Duration limit =
-        Duration(milliseconds: record.endAt.millisecondsSinceEpoch) +
-        _config.maxPlausibleRemaining;
-    if (sinceEpoch <= limit) {
-      guard.noteEndAt(
-        record.programId,
-        DateTime.fromMillisecondsSinceEpoch(sinceEpoch.inMilliseconds),
-      );
-    }
-  }
-
   /// Whether the last extension came to a result the user was not told about,
   /// possibly while the app was in the background or the screen was closed.
   bool _hasResultToReport() {
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
-    if (record == null || record.isReported) {
+    if (record == null || record.isManual || record.isReported) {
       return false;
     }
     return record.state == BroadcastExtensionState.refused ||
@@ -480,7 +446,10 @@ class AutoExtendBroadcastController {
   /// Whether an extension was sent whose result is not known yet.
   bool _hasOpenResult() {
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
-    return record != null && !record.isReported && !record.isSending;
+    return record != null &&
+        !record.isManual &&
+        !record.isReported &&
+        !record.isSending;
   }
 
   /// Tells the user, after the Switch was turned OFF, about the extension from
@@ -508,8 +477,7 @@ class AutoExtendBroadcastController {
     }
     final DateTime endAt = guard.latestEndAt(_programId)!;
     onEndTimeUpdated(endAt);
-    final int seconds = endAt.difference(record.endAt).inSeconds;
-    _emitSuccess((seconds / Duration.secondsPerMinute).round());
+    _emitSuccess(extendedMinutes(record.endAt!, endAt));
     return _NextStep.reschedule;
   }
 
