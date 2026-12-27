@@ -334,19 +334,52 @@ void main() {
 
       test('ends without the WebSocket when the page says the program has '
           'ended', () async {
+        for (final WatchPageWebSocketUrlResult page
+            in <WatchPageWebSocketUrlResult>[
+              WatchPageWebSocketUrlResult.resolved(pageUrl, programEnded: true),
+              const WatchPageWebSocketUrlResult.notWatchable(
+                programEnded: true,
+              ),
+            ]) {
+          timeshifts.clear();
+          final SessionWsConnectException failure = await failureOf(
+            build(
+              _FailingProgramInfoResolver(TimeoutException('slow')),
+              () => page,
+            ),
+          );
+
+          final String reason = 'page ${page.status.name}';
+          expect(
+            failure.kind,
+            SessionWsConnectFailureKind.broadcastEnded,
+            reason: reason,
+          );
+          expect(timeshifts, <Uri?>[null], reason: reason);
+          expect(opened, isEmpty, reason: reason);
+        }
+      });
+
+      test('a disconnect for an unknown reason is not tried again with the '
+          'authenticated URL (Issue #1037)', () async {
         final SessionWsConnectException failure = await failureOf(
           build(
-            _FailingProgramInfoResolver(TimeoutException('slow')),
-            () => WatchPageWebSocketUrlResult.resolved(
-              pageUrl,
-              programEnded: true,
+            _FailingProgramInfoResolver(
+              ProgramInfoResolveException('401', statusCode: 401),
             ),
+            () => WatchPageWebSocketUrlResult.resolved(pageUrl),
+            open: (_) => FakeSessionWsChannel()
+              ..pushIncoming(
+                '{"type":"disconnect","data":{"reason":"SOMETHING_NEW"}}',
+              ),
           ),
         );
 
-        expect(failure.kind, SessionWsConnectFailureKind.broadcastEnded);
-        expect(timeshifts, <Uri?>[null]);
-        expect(opened, isEmpty);
+        expect(
+          failure.kind,
+          SessionWsConnectFailureKind.unknownDisconnectReason,
+        );
+        expect(opened.single.$1, pageUrl);
       });
 
       test('drops the page when another program was opened, or the user '
