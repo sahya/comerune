@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:developer';
 import 'dart:io';
 
+import '../../app_logging.dart';
 import 'follow_program.dart';
 import 'program_parser.dart';
 
@@ -24,6 +24,8 @@ class FollowProgramRepository {
 
   static const String _baseUrl =
       'https://live.nicovideo.jp/front/api/pages/follow/v1/programs';
+
+  static const String _logName = 'FollowProgramRepository';
 
   final HttpClient _httpClient;
   final String _userAgent;
@@ -49,9 +51,10 @@ class FollowProgramRepository {
       final HttpClientResponse response = await request.close();
       if (response.statusCode != 200) {
         await response.drain<void>();
-        log(
-          'Failed to fetch follow programs: HTTP ${response.statusCode}',
-          name: 'FollowProgramRepository',
+        appErrorLog(
+          name: _logName,
+          message:
+              'Failed to fetch follow programs: HTTP ${response.statusCode}',
         );
         return const <FollowProgram>[];
       }
@@ -59,9 +62,11 @@ class FollowProgramRepository {
       final String body = await response.transform(utf8.decoder).join();
       return _parseResponse(body);
     } on Exception catch (e) {
-      log(
-        'Error fetching follow programs: ${e.runtimeType}',
-        name: 'FollowProgramRepository',
+      // Only the type: the text of a FormatException can hold part of the
+      // response or a header value.
+      appErrorLog(
+        name: _logName,
+        message: 'Error fetching follow programs: ${e.runtimeType}',
       );
       return const <FollowProgram>[];
     }
@@ -69,17 +74,17 @@ class FollowProgramRepository {
 
   List<FollowProgram> _parseResponse(String body) {
     final Object? decoded = jsonDecode(body);
-    if (decoded is! Map<String, dynamic>) {
-      return const <FollowProgram>[];
-    }
-
-    final Object? data = decoded['data'];
-    if (data is! Map<String, dynamic>) {
-      return const <FollowProgram>[];
-    }
-
-    final Object? programs = data['programs'];
+    final Object? data = decoded is Map<String, dynamic>
+        ? decoded['data']
+        : null;
+    final Object? programs = data is Map<String, dynamic>
+        ? data['programs']
+        : null;
     if (programs is! List) {
+      appErrorLog(
+        name: _logName,
+        message: 'Unexpected follow programs response: no "data.programs" list',
+      );
       return const <FollowProgram>[];
     }
 

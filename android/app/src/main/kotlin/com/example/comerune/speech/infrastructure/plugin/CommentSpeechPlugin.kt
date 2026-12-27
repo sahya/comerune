@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import com.example.comerune.BuildConfig
 import com.example.comerune.speech.domain.controller.SpeechController
 import com.example.comerune.speech.domain.controller.SpeechControllerImpl
 import com.example.comerune.speech.domain.engine.VoicevoxEngine
@@ -56,6 +57,14 @@ class CommentSpeechPlugin :
         private const val TAG = "CommentSpeechPlugin"
         const val METHOD_CHANNEL = "com.example.comerune.speech/methods"
         const val EVENT_CHANNEL = "com.example.comerune.speech/events"
+
+        /**
+         * Logs only in debug builds. Never pass comment text, in any build:
+         * logs are attached to bug reports.
+         */
+        private inline fun debugLog(message: () -> String) {
+            if (BuildConfig.DEBUG) Log.d(TAG, message())
+        }
     }
 
     private var methodChannel: MethodChannel? = null
@@ -177,7 +186,7 @@ class CommentSpeechPlugin :
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        Log.d(TAG, "[onMethodCall] method=${call.method}")
+        debugLog { "[onMethodCall] method=${call.method}" }
         val ctrl = controller
         if (ctrl == null) {
             Log.e(TAG, "[onMethodCall] controller is null — plugin not attached")
@@ -187,7 +196,7 @@ class CommentSpeechPlugin :
 
         when (call.method) {
             "initialize" -> {
-                Log.d(TAG, "[onMethodCall] → initialize")
+                debugLog { "[onMethodCall] → initialize" }
                 handleAsync(result) {
                     val initResult = ctrl.initialize()
                     if (initResult.isSuccess) {
@@ -222,42 +231,52 @@ class CommentSpeechPlugin :
                 }
             }
             "start" -> {
-                Log.d(TAG, "[onMethodCall] → start")
+                debugLog { "[onMethodCall] → start" }
                 handleAsync(result) { ctrl.start() }
             }
             "stop" -> {
                 val clearQueue = call.argument<Boolean>("clearQueue") ?: false
-                Log.d(TAG, "[onMethodCall] → stop(clearQueue=$clearQueue)")
+                debugLog { "[onMethodCall] → stop(clearQueue=$clearQueue)" }
                 handleAsync(result) { ctrl.stop(clearQueue) }
             }
             "skip" -> handleAsync(result) { ctrl.skip() }
             "clearQueue" -> handleAsync(result) { ctrl.clearQueue() }
             "submitComment" -> {
                 val rawComment = parseRawComment(call, result) ?: return
-                Log.d(TAG, "[onMethodCall] → submitComment id=${rawComment.id}, text=${rawComment.text.take(30)}")
+                debugLog { "[onMethodCall] → submitComment id=${rawComment.id}, chars=${rawComment.text.length}" }
                 handleAsync(result) {
                     val submitResult = ctrl.submitComment(rawComment)
-                    Log.d(TAG, "[onMethodCall] submitComment result=$submitResult")
+                    // Not the whole result: it holds the comment text.
+                    debugLog {
+                        val summary = submitResult.fold(
+                            onSuccess = {
+                                "accepted=${it.accepted}, skipped=${it.skipped}, " +
+                                    "skipReason=${it.skipReason}, queue=${it.queueSize}"
+                            },
+                            onFailure = { "failed: ${it.javaClass.simpleName}" }
+                        )
+                        "[onMethodCall] submitComment result: $summary"
+                    }
                     submitResult.map { it.toMap() }
                 }
             }
             "updateSettings" -> {
                 val settings = parseSpeechSettings(call)
-                Log.d(TAG, "[onMethodCall] → updateSettings enabled=${settings.enabled}, speaker=${settings.speakerId}, speed=${settings.speedScale}, playerType=${settings.playerType}")
+                debugLog { "[onMethodCall] → updateSettings enabled=${settings.enabled}, speaker=${settings.speakerId}, speed=${settings.speedScale}, playerType=${settings.playerType}" }
                 switchablePlayer?.switchPlayerType(settings.playerType)
                 applyDuckOtherAudio(settings.duckOtherAudio)
                 handleAsync(result) { ctrl.updateSettings(settings) }
             }
             "getStatus" -> {
-                Log.d(TAG, "[onMethodCall] → getStatus")
+                debugLog { "[onMethodCall] → getStatus" }
                 handleAsync(result) {
                     val status = ctrl.getStatus()
-                    Log.d(TAG, "[onMethodCall] getStatus result: engine=${status.engineState}, player=${status.playerState}, queue=${status.queueSize}")
+                    debugLog { "[onMethodCall] getStatus result: engine=${status.engineState}, player=${status.playerState}, queue=${status.queueSize}" }
                     Result.success(status.toMap())
                 }
             }
             "release" -> {
-                Log.d(TAG, "[onMethodCall] → release")
+                debugLog { "[onMethodCall] → release" }
                 try {
                     ctrl.release()
                     result.success(mapOf("ok" to true))
@@ -417,12 +436,11 @@ class CommentSpeechPlugin :
                 }
                 handleAsync(result) {
                     val engineStateBefore = eng.currentState()
-                    Log.d(
-                        TAG,
+                    debugLog {
                         "loadModel request: modelId=$modelId path=${modelFile.absolutePath} " +
                             "exists=${modelFile.exists()} size=${modelFile.length()} " +
                             "engineStateBefore=$engineStateBefore"
-                    )
+                    }
                     val loadResult = eng.loadModel(modelFile.absolutePath)
                     val engineStateAfter = eng.currentState()
                     if (loadResult.isSuccess) {
@@ -614,7 +632,7 @@ class CommentSpeechPlugin :
         val controller = audioFocusController ?: return
         val guard = audioFocusGuard ?: return
         if (applyDuckOtherAudioMode(controller, guard, enabled)) {
-            Log.d(TAG, "[applyDuckOtherAudio] duckOtherAudio=$enabled")
+            debugLog { "[applyDuckOtherAudio] duckOtherAudio=$enabled" }
         }
     }
 

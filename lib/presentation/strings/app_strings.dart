@@ -446,7 +446,7 @@ final class NgWordListStrings {
 
 /// 接続エラーのスナックバー等で使用する文字列の集約。
 ///
-/// 再試行可能/不可の案内文は、
+/// 再試行可能/不可の案内文は、原因ごとの案内文がないとき、
 /// [ConnectionErrorCodeExtension.isRetryable] の分類と対応する。
 final class ConnectionStrings {
   const ConnectionStrings._();
@@ -469,6 +469,13 @@ final class ConnectionStrings {
   String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
+
+  /// サーバーが、アプリの知らない理由で接続を切ったとき（Issue #1037）。
+  /// 自動では再接続しないが、手動ではできるので、[retryGuidance] を添える。
+  String get unknownDisconnectReason => 'サーバーから切断されました（理由不明）';
+
+  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。
+  String get unknownDisconnectReasonSpeech => 'サーバーから切断されました。再接続ボタンで再開できます。';
 
   /// 番組が見つからないときのダイアログのタイトル。
   ///
@@ -537,6 +544,15 @@ final class TimeshiftStrings {
       count > 0 ? 'タイムシフト 取得中... ${_grouped(count)}件' : 'タイムシフト 取得中...';
   String fetchedCount(int count) => 'タイムシフト 取得済み ${_grouped(count)}件';
   String fetchComplete(int count) => 'タイムシフト 取得完了 ${_grouped(count)}件';
+
+  /// Issue #1068: タイムラインが表示の上限に達して、取得を止めたときの表示。
+  /// それより古いコメントは表示されないことを、「取得完了」と区別して伝える。
+  /// [limit] は取得した件数ではなく、表示の上限（＝表示している件数）。
+  String fetchLimitReached(int limit) =>
+      'タイムシフト 表示の上限に達しました ${_grouped(limit)}件';
+
+  /// [fetchLimitReached] の下に出す説明。取得ボタンが消えた理由を伝える。
+  String get limitReachedNotice => 'これより古いコメントは表示できません。';
 
   /// 取得済みのコメントの統計を開くボタン（Issue #1071）。
   String get showStats => '統計を見る';

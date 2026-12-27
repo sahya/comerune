@@ -36,5 +36,18 @@ void main() {
 
       expect(printed, kDebugMode ? 1 : 0);
     });
+
+    test('appErrorLog prefixes the name once', () {
+      final List<String?> lines = <String?>[];
+      debugPrint = (String? message, {int? wrapWidth}) => lines.add(message);
+
+      appErrorLog(name: 'Repo', message: 'fetch failed', error: 'boom');
+      appErrorLog(name: 'Repo', message: '[Repo] save failed');
+
+      expect(lines, <String>[
+        '[Repo] fetch failed: boom',
+        '[Repo] save failed',
+      ]);
+    });
   });
 }
