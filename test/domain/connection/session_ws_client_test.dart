@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:comerune/domain/connection/session_ws_client.dart';
 import 'package:comerune/domain/models/comment_post_result.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/fake_session_ws_channel.dart';
@@ -884,6 +885,54 @@ void main() {
         ),
         isFalse,
       );
+
+      await client.dispose();
+      await subscription.cancel();
+    });
+
+    test('keeps the unknown disconnect reason short, masked and on one line '
+        '(Issue #1037)', () async {
+      final FakeSessionWsChannel fakeChannel = FakeSessionWsChannel();
+      final SessionWsClient client = SessionWsClient(
+        lv: 'lv123456789',
+        channelFactory: (_, _) async => fakeChannel,
+      );
+      final List<SessionWsEvent> failures = <SessionWsEvent>[];
+      final StreamSubscription<SessionWsEvent> subscription = client.events
+          .where((SessionWsEvent e) => e.type == SessionWsEventType.failed)
+          .listen(failures.add);
+      final List<String> logs = <String>[];
+      final DebugPrintCallback originalDebugPrint = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) =>
+          logs.add(message ?? '');
+      addTearDown(() => debugPrint = originalDebugPrint);
+
+      await client.connect();
+      fakeChannel.pushIncoming(
+        jsonEncode(<String, Object?>{
+          'type': 'disconnect',
+          'data': <String, Object?>{
+            'reason':
+                'A\nB wss://example.com/x?token=secret-value ${'z' * 500}',
+          },
+        }),
+      );
+      await pumpEventQueue();
+      debugPrint = originalDebugPrint;
+
+      final String text =
+          '${failures.single.error} ${failures.single.errorDetail}';
+
+      expect(text, contains('A B wss://example.com/x'));
+      expect(text, isNot(contains('secret-value')));
+      expect(text, isNot(contains('\n')));
+      expect(text.length, lessThan(400));
+      final String log = logs.singleWhere(
+        (String line) => line.contains('unknown reason='),
+      );
+      expect(log, contains('A B wss://example.com/x'));
+      expect(log, isNot(contains('secret-value')));
+      expect(log, isNot(contains('\n')));
 
       await client.dispose();
       await subscription.cancel();

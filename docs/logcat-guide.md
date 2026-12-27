@@ -126,6 +126,7 @@ adb logcat -d -v time -b crash
 | 必須 | `[CommentScreen] newComment:` | × | コメント画面を開いている間に、チャットのコメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
 | 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した。最初の接続に失敗して、自動でやり直したとき（最大 3 回）も出る |
 | 任意 | `[SessionWsClient] no ping for` | ○ | 視聴 WebSocket の `ping` が途絶えたので、切断として扱った。`mode` の意味は「視聴 WebSocket の読み方」を参照 |
+| 任意 | `[SessionWsClient] disconnect: unknown reason=` | ○ | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。`=` の後が届いた理由（マスク済み、40 文字まで）。自動では再接続しない。`mode=commentOnly` なら投稿用の接続だけが切れ、受信は続く |
 
 同じ接続先に NDGR でつなぎ直したときは、どちらの行も手がかりになりません。コメントの少ない番組では `newComment:` の間隔も空くので、画面の再接続回数と合わせて判断してください。
 
@@ -194,6 +195,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | `ENDPOINT_RESOLVE_FAILED` | コメントサーバーの接続先の取得 |
 | `NDGR_STREAM_FAILED` | NDGR の接続または受信 |
 | `LEGACY_WS_FAILED` | 旧方式の接続または受信 |
+| `UNKNOWN_DISCONNECT_REASON` | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。届いた理由は、logcat の `[SessionWsClient] disconnect: unknown reason=` で確認する |
 
 ## 5. 再現時のチェックリスト
 

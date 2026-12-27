@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -467,6 +468,100 @@ void main() {
           ),
           isNull,
         );
+      });
+    });
+
+    group('when the server disconnects (Issue #1037)', () {
+      const String endpoint =
+          '{"viewUri":"https://example.com/api/view/v4/abc"}';
+      String disconnectMessage(String reason) => jsonEncode(<String, Object>{
+        'type': 'disconnect',
+        'data': <String, Object>{'reason': reason},
+      });
+
+      late FakeSessionWsChannel channel;
+      late List<FakeSessionWsChannel> postChannels;
+      late SessionWsClient adapter;
+      late List<SessionWsEventType> events;
+
+      setUp(() {
+        channel = FakeSessionWsChannel();
+        postChannels = <FakeSessionWsChannel>[];
+        adapter = createSessionWsClientAdapterForTest(
+          lvProvider: () => 'lv123456789',
+          // Not logged in: programinfo refuses, and the WebSocket is used.
+          programInfoResolver: _FailingProgramInfoResolver(
+            ProgramInfoResolveException('401', statusCode: 401),
+          ),
+          commentPostConnector: CommentPostWsConnector(
+            userSessionProvider: () async => '',
+            channelFactory: (_, _) {
+              postChannels.add(respondingSessionWsChannel());
+              return postChannels.last;
+            },
+          ),
+          sessionChannelFactory: (_, _) => channel,
+        );
+        events = <SessionWsEventType>[];
+        adapter.events.listen((SessionWsEvent event) => events.add(event.type));
+      });
+
+      test('before the endpoint is known: reports an unknown reason, without '
+          'its text, and a known one as the end', () async {
+        for (final (String reason, SessionWsConnectFailureKind kind)
+            in <(String, SessionWsConnectFailureKind)>[
+              (
+                'SOMETHING_NEW',
+                SessionWsConnectFailureKind.unknownDisconnectReason,
+              ),
+              ('END_PROGRAM', SessionWsConnectFailureKind.broadcastEnded),
+            ]) {
+          channel = FakeSessionWsChannel()
+            ..pushIncoming(disconnectMessage(reason));
+          await expectLater(
+            adapter.connectAndResolveEndpoints(),
+            throwsA(
+              isA<SessionWsConnectException>()
+                  .having((e) => e.kind, 'kind', kind)
+                  .having(
+                    (e) => '${e.cause}',
+                    'cause',
+                    isNot(contains('SOMETHING_NEW')),
+                  ),
+            ),
+            reason: reason,
+          );
+        }
+        await adapter.disconnect();
+      });
+
+      test('after the endpoint is known: tells an unknown reason apart from a '
+          'plain disconnect', () async {
+        channel.pushIncoming(endpoint);
+        await adapter.connectAndResolveEndpoints();
+
+        channel.pushIncoming(disconnectMessage('SOMETHING_NEW'));
+        await pumpEventQueue();
+
+        expect(events.first, SessionWsEventType.unknownDisconnectReason);
+        await adapter.disconnect();
+      });
+
+      test('only the connection for posts: receiving is not told, and it is '
+          'not reopened before the next post', () async {
+        Future<CommentPostResult> post() =>
+            adapter.postComment(text: 'hello', vpos: 0, isAnonymous: false);
+        expect((await post()).success, isTrue);
+
+        postChannels.single.pushIncoming(disconnectMessage('SOMETHING_NEW'));
+        await pumpEventQueue();
+        expect(events, isEmpty);
+        expect(postChannels, hasLength(1));
+        expect(postChannels.single.closeCount, 1);
+
+        expect((await post()).success, isTrue);
+        expect(postChannels, hasLength(2));
+        await adapter.disconnect();
       });
     });
   });
