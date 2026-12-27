@@ -795,10 +795,18 @@ final class AutoExtendBroadcastStrings {
 
 /// 読み上げ設定画面で使う文字列。
 ///
-/// Issue #474 で追加した、種別ごとの読み上げトグルの分だけを集約している。
+/// 種別ごとの読み上げトグル（Issue #474）の分だけを集約している。
 /// この画面のほかの文言は継続課題（[AppStrings] のスコープ説明を参照）。
 final class TtsSettingsStrings {
   const TtsSettingsStrings._();
+
+  String get readMessageTypesTitle => '読み上げるメッセージ種別';
+
+  /// 折りたたみの見出しの下に出す、オンの種別の一覧。
+  String readMessageTypesSummary(List<String> enabledNames) =>
+      enabledNames.isEmpty
+      ? 'オン: なし（通常のコメントのみ）'
+      : 'オン: ${enabledNames.join('、')}';
 
   String get readOperatorCommentTitle => '運営コメントを読み上げる';
   String get readOperatorCommentSubtitle => '本文のみ読み上げます';
@@ -808,4 +816,10 @@ final class TtsSettingsStrings {
 
   String get readEmotionTitle => 'エモーションを読み上げる';
   String get readEmotionSubtitle => '続けて届いたときは、一部だけを読み上げます';
+
+  String get readGiftCommentTitle => 'ギフトコメントを読み上げる';
+  String get readGiftCommentSubtitle => '本文のみ読み上げます';
+
+  String get readNicoadCommentTitle => 'ニコニ広告コメントを読み上げる';
+  String get readNicoadCommentSubtitle => '本文のみ読み上げます';
 }

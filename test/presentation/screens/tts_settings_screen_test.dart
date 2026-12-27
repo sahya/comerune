@@ -49,19 +49,6 @@ Future<List<String>> _captureDebugLogs(Future<void> Function() action) async {
 }
 
 void main() {
-  // The list builds only the rows near the viewport. The default 600px height
-  // no longer reaches the engine sections below the per-type read toggles
-  // (Issue #474), which would also let `findsNothing` checks pass for the
-  // wrong reason. The extra height matches the rows that were added.
-  setUp(() {
-    final TestFlutterView view = TestWidgetsFlutterBinding.ensureInitialized()
-        .platformDispatcher
-        .views
-        .first;
-    view.physicalSize = const Size(800, 840) * view.devicePixelRatio;
-    addTearDown(view.resetPhysicalSize);
-  });
-
   group('TtsSettingsScreen', () {
     testWidgets('shows VOICEVOX section without engine selection', (
       WidgetTester tester,
@@ -287,10 +274,10 @@ void main() {
       AppSettings loaded = await settingsStore.load();
       expect(loaded.readGiftComment, isFalse);
 
-      await scrollToKeyInList(
+      await expandExpansionTileByKey(
         tester,
         _listKey,
-        const Key('read-gift-comment-switch'),
+        const Key('read-message-types-tile'),
       );
       await toggleSwitchByKey(
         tester,
@@ -314,10 +301,10 @@ void main() {
       AppSettings loaded = await settingsStore.load();
       expect(loaded.readNicoadComment, isFalse);
 
-      await scrollToKeyInList(
+      await expandExpansionTileByKey(
         tester,
         _listKey,
-        const Key('read-nicoad-comment-switch'),
+        const Key('read-message-types-tile'),
       );
       await toggleSwitchByKey(
         tester,
@@ -357,7 +344,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(read(await settingsStore.load()), isFalse);
 
-        await scrollToKeyInList(tester, _listKey, Key(key));
+        await expandExpansionTileByKey(
+          tester,
+          _listKey,
+          const Key('read-message-types-tile'),
+        );
         expect(
           find.descendant(of: find.byKey(Key(key)), matching: find.text(title)),
           findsOneWidget,
@@ -367,6 +358,40 @@ void main() {
         expect(read(await settingsStore.load()), isTrue);
       });
     }
+
+    testWidgets('read message types are folded and list the enabled names', (
+      WidgetTester tester,
+    ) async {
+      final SharedPreferencesSettingsStore settingsStore =
+          SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+      const Key tileKey = Key('read-message-types-tile');
+      Finder inTile(String text) =>
+          find.descendant(of: find.byKey(tileKey), matching: find.text(text));
+
+      await tester.pumpWidget(_buildScreen(settingsStore));
+      await tester.pumpAndSettle();
+      await scrollToKeyInList(tester, _listKey, tileKey);
+
+      expect(inTile('オン: なし（通常のコメントのみ）'), findsOneWidget);
+      expect(find.byKey(const Key('read-gift-comment-switch')), findsNothing);
+
+      await expandExpansionTileByKey(tester, _listKey, tileKey);
+      for (final (String key, String summary) in <(String, String)>[
+        ('read-nicoad-comment-switch', 'オン: ニコニ広告'),
+        ('read-gift-comment-switch', 'オン: ギフト、ニコニ広告'),
+        ('read-emotion-switch', 'オン: エモーション、ギフト、ニコニ広告'),
+        ('read-system-message-switch', 'オン: システム、エモーション、ギフト、ニコニ広告'),
+        ('read-operator-comment-switch', 'オン: 運営、システム、エモーション、ギフト、ニコニ広告'),
+      ]) {
+        await toggleSwitchByKey(tester, _listKey, Key(key));
+        expect(inTile(summary), findsOneWidget);
+      }
+
+      await tester.tap(inTile('読み上げるメッセージ種別'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('read-gift-comment-switch')), findsNothing);
+      expect(inTile('オン: 運営、システム、エモーション、ギフト、ニコニ広告'), findsOneWidget);
+    });
 
     // Issue #1014: duck-other-audio Switch persists and reaches the engine.
     testWidgets('duck other audio switch persists and pushes to platform', (
