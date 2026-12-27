@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/onboarding/onboarding_store.dart';
@@ -130,85 +130,6 @@ void main() {
       expect(opened.single.closeCount, 1);
     });
 
-    group('when programinfo fails (Issue #1035)', () {
-      /// Connects while programinfo answers [error], and returns the kind of
-      /// the failure, or `null` when the fallback found the endpoint.
-      Future<SessionWsConnectFailureKind?> connect(
-        ProgramInfoResolveException error, {
-        required SessionWsChannel Function() openFallback,
-        void Function()? onProgramNotFound,
-      }) async {
-        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
-          lvProvider: () => 'lv123456789',
-          programInfoResolver: _FailingProgramInfoResolver(error),
-          commentPostConnector: CommentPostWsConnector(
-            userSessionProvider: () async => '',
-          ),
-          sessionChannelFactory: (_, _) => openFallback(),
-          onProgramNotFound: onProgramNotFound,
-        );
-        try {
-          await adapter.connectAndResolveEndpoints();
-          return null;
-        } on SessionWsConnectException catch (failure) {
-          return failure.kind;
-        } finally {
-          await adapter.disconnect();
-        }
-      }
-
-      test('reports a missing program without trying the fallback', () async {
-        int fallbacks = 0;
-        int notices = 0;
-
-        final SessionWsConnectFailureKind? kind = await connect(
-          ProgramInfoResolveException('404', programNotFound: true),
-          openFallback: () {
-            fallbacks += 1;
-            return FakeSessionWsChannel();
-          },
-          onProgramNotFound: () => notices += 1,
-        );
-
-        expect(kind, SessionWsConnectFailureKind.programNotFound);
-        expect(notices, 1);
-        expect(fallbacks, 0);
-      });
-
-      test('reports why programinfo refused when the fallback fails too, and '
-          'any other failure as temporary', () async {
-        const Map<int, SessionWsConnectFailureKind> expected =
-            <int, SessionWsConnectFailureKind>{
-              401: SessionWsConnectFailureKind.loginRequired,
-              403: SessionWsConnectFailureKind.notWatchable,
-              500: SessionWsConnectFailureKind.connectFailed,
-            };
-        for (final int status in expected.keys) {
-          expect(
-            await connect(
-              ProgramInfoResolveException('$status', statusCode: status),
-              openFallback: () => throw StateError('refused'),
-            ),
-            expected[status],
-            reason: 'HTTP $status',
-          );
-        }
-      });
-
-      test('still connects when only the fallback works', () async {
-        expect(
-          await connect(
-            ProgramInfoResolveException('401', statusCode: 401),
-            openFallback: () => FakeSessionWsChannel()
-              ..pushIncoming(
-                '{"viewUri":"https://example.com/api/view/v4/abc"}',
-              ),
-          ),
-          isNull,
-        );
-      });
-    });
-
     group('fallback through the watch page (Issue #1109)', () {
       const String token = 'secret-token';
       final Uri pageUrl = Uri.parse(
@@ -307,17 +228,21 @@ void main() {
       });
 
       test('uses the page that the program info lookup has read', () async {
+        late FakeSessionWsChannel channel;
         final SessionWsClient adapter = build(
           _FailingProgramInfoResolver(
             ProgramInfoResolveException('401', statusCode: 401),
             readsWatchPage: true,
           ),
           () => WatchPageWebSocketUrlResult.resolved(pageUrl),
+          open: (_) => channel = channelWithEndpoint(),
         );
 
         await adapter.connectAndResolveEndpoints();
         expect(pageReads, 1);
         expect(opened.single.$1, pageUrl);
+        // With `true`, the server does not name the comment server (Issue #1033).
+        expect(channel.sentMessages.single, contains('"reconnect":false'));
 
         // The URL is read again for the next attempt.
         await adapter.connectAndResolveEndpoints();
@@ -360,7 +285,8 @@ void main() {
       test('a failure with the authenticated URL may be tried again also '
           'after 401 and 403, and never logs the token', () async {
         final List<String> logs = <String>[];
-        final DebugPrintCallback originalDebugPrint = debugPrint;
+        final void Function(String?, {int? wrapWidth}) originalDebugPrint =
+            debugPrint;
         debugPrint = (String? message, {int? wrapWidth}) =>
             logs.add(message ?? '');
         addTearDown(() => debugPrint = originalDebugPrint);
@@ -462,6 +388,85 @@ void main() {
             lv = 'lv123456789';
           }
         }
+      });
+    });
+
+    group('when programinfo fails (Issue #1035)', () {
+      /// Connects while programinfo answers [error], and returns the kind of
+      /// the failure, or `null` when the fallback found the endpoint.
+      Future<SessionWsConnectFailureKind?> connect(
+        ProgramInfoResolveException error, {
+        required SessionWsChannel Function() openFallback,
+        void Function()? onProgramNotFound,
+      }) async {
+        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+          lvProvider: () => 'lv123456789',
+          programInfoResolver: _FailingProgramInfoResolver(error),
+          commentPostConnector: CommentPostWsConnector(
+            userSessionProvider: () async => '',
+          ),
+          sessionChannelFactory: (_, _) => openFallback(),
+          onProgramNotFound: onProgramNotFound,
+        );
+        try {
+          await adapter.connectAndResolveEndpoints();
+          return null;
+        } on SessionWsConnectException catch (failure) {
+          return failure.kind;
+        } finally {
+          await adapter.disconnect();
+        }
+      }
+
+      test('reports a missing program without trying the fallback', () async {
+        int fallbacks = 0;
+        int notices = 0;
+
+        final SessionWsConnectFailureKind? kind = await connect(
+          ProgramInfoResolveException('404', programNotFound: true),
+          openFallback: () {
+            fallbacks += 1;
+            return FakeSessionWsChannel();
+          },
+          onProgramNotFound: () => notices += 1,
+        );
+
+        expect(kind, SessionWsConnectFailureKind.programNotFound);
+        expect(notices, 1);
+        expect(fallbacks, 0);
+      });
+
+      test('reports why programinfo refused when the fallback fails too, and '
+          'any other failure as temporary', () async {
+        const Map<int, SessionWsConnectFailureKind> expected =
+            <int, SessionWsConnectFailureKind>{
+              401: SessionWsConnectFailureKind.loginRequired,
+              403: SessionWsConnectFailureKind.notWatchable,
+              500: SessionWsConnectFailureKind.connectFailed,
+            };
+        for (final int status in expected.keys) {
+          expect(
+            await connect(
+              ProgramInfoResolveException('$status', statusCode: status),
+              openFallback: () => throw StateError('refused'),
+            ),
+            expected[status],
+            reason: 'HTTP $status',
+          );
+        }
+      });
+
+      test('still connects when only the fallback works', () async {
+        expect(
+          await connect(
+            ProgramInfoResolveException('401', statusCode: 401),
+            openFallback: () => FakeSessionWsChannel()
+              ..pushIncoming(
+                '{"viewUri":"https://example.com/api/view/v4/abc"}',
+              ),
+          ),
+          isNull,
+        );
       });
     });
   });
