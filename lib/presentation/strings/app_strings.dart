@@ -471,9 +471,8 @@ final class ConnectionStrings {
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
 
   /// サーバーが、アプリの知らない理由で接続を切ったとき（Issue #1037）。
-  /// 手動の再接続はできるが、自動では再接続しない。
+  /// 自動では再接続しないが、手動ではできるので、[retryGuidance] を添える。
   String get unknownDisconnectReason => 'サーバーから切断されました（理由不明）';
-  String get unknownDisconnectReasonGuidance => '自動では再接続しません。$retryGuidance';
 
   /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。
   String get unknownDisconnectReasonSpeech => 'サーバーから切断されました。再接続ボタンで再開できます。';

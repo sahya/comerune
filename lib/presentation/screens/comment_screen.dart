@@ -4523,13 +4523,16 @@ class _CommentScreenState extends State<CommentScreen>
     if (_lastStatus != ConnectionStatus.failed &&
         currentStatus == ConnectionStatus.failed) {
       final String message = _buildFailedSnackbarMessage();
-      final bool isRetryable =
-          widget.connectionSupervisor.lastError?.isRetryable ?? true;
+      final ConnectionErrorCode? error = widget.connectionSupervisor.lastError;
+      final bool asksForReconnectButton =
+          (error?.isRetryable ?? true) ||
+          error == ConnectionErrorCode.unknownDisconnectReason;
       final SnackBar notice = SnackBar(
         content: Text(message),
-        // The reasons that the app does not retry by itself also say what to
-        // do, so they take longer to read.
-        duration: Duration(seconds: isRetryable ? 4 : 8),
+        // The notice covers the reconnect button, so it is short when it asks
+        // to press that button. The other reasons say what else to do, which
+        // takes longer to read.
+        duration: Duration(seconds: asksForReconnectButton ? 4 : 8),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -4615,7 +4618,7 @@ class _CommentScreenState extends State<CommentScreen>
       ConnectionErrorCode.notWatchable =>
         AppStrings.connection.notWatchableGuidance,
       ConnectionErrorCode.unknownDisconnectReason =>
-        AppStrings.connection.unknownDisconnectReasonGuidance,
+        AppStrings.connection.retryGuidance,
       _ when errorCode?.isRetryable ?? true =>
         AppStrings.connection.retryGuidance,
       _ => AppStrings.connection.nonRetryableNotice,
