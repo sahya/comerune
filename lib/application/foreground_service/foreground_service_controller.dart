@@ -215,6 +215,9 @@ class ForegroundServiceController {
   }
 
   String _notificationTextForStatus(ConnectionStatus status) {
+    if (_connectionSupervisor.firstConnectRetryCount > 0) {
+      return '接続を再試行中...';
+    }
     switch (status) {
       case ConnectionStatus.connectingSessionWs:
       case ConnectionStatus.resolvingEndpoints:

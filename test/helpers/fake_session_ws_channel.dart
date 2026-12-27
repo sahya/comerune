@@ -102,3 +102,25 @@ class FakeSessionWsSink implements StreamSink<dynamic> {
   @override
   Future<void> get done => _done.future;
 }
+
+/// A channel that answers every `postComment` with a successful
+/// `postCommentResult`.
+FakeSessionWsChannel respondingSessionWsChannel() {
+  final FakeSessionWsChannel channel = FakeSessionWsChannel();
+  final FakeSessionWsSink sink = channel.sink as FakeSessionWsSink;
+  final void Function(dynamic data)? record = sink.onAdd;
+  sink.onAdd = (dynamic data) {
+    record?.call(data);
+    final Map<String, dynamic> decoded =
+        jsonDecode(data as String) as Map<String, dynamic>;
+    if (decoded['type'] == 'postComment') {
+      channel.pushIncoming(
+        jsonEncode(<String, Object>{
+          'type': 'postCommentResult',
+          'data': <String, Object>{'chat': <String, Object>{}},
+        }),
+      );
+    }
+  };
+  return channel;
+}

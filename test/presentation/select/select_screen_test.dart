@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
+import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'package:comerune/data/follow/favorite_user_live_checker.dart';
 import 'package:comerune/domain/models/follow_program.dart';
 import 'package:comerune/data/follow/follow_program_repository.dart';
@@ -17,8 +18,10 @@ import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
+import 'package:comerune/presentation/screens/comment_screen_config.dart';
 
 import '../../helpers/fake_broadcaster_embed_resolver.dart';
+import '../../helpers/fake_broadcaster_ng_store.dart';
 import '../../helpers/in_memory_shared_preferences.dart';
 import '../../helpers/in_memory_user_attribute_store.dart';
 import '../../helpers/in_memory_user_session_store.dart';
@@ -131,6 +134,41 @@ void main() {
 
     expect(supervisor.status, ConnectionStatus.ended);
     expect(userStops, 1);
+  });
+
+  testWidgets('shows and removes the reason why an ended program cannot be '
+      'fetched on the comment screen', (WidgetTester tester) async {
+    final ValueNotifier<TimeshiftUnavailableReason?> reason =
+        ValueNotifier<TimeshiftUnavailableReason?>(null);
+    addTearDown(reason.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: ConnectionSupervisor(),
+          timeshiftUnavailableReason: reason,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(inputField(), 'lv345678901');
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+    final Finder notice = find.byKey(const Key('timeshift-unavailable-notice'));
+    expect(notice, findsNothing);
+    // The list must not be rebuilt from scratch, or it loses its position.
+    final Finder list = find.byKey(const Key('comment-list'));
+    final Element listElement = tester.element(list);
+
+    reason.value = TimeshiftUnavailableReason.notWatchable;
+    await tester.pump();
+    expect(notice, findsOneWidget);
+    expect(tester.element(list), same(listElement));
+
+    reason.value = null;
+    await tester.pump();
+    expect(notice, findsNothing);
+    expect(tester.element(list), same(listElement));
   });
 
   testWidgets('connect button extracts lv from URL and navigates', (
@@ -844,6 +882,110 @@ void main() {
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pumpAndSettle();
         expect(notifications(), hasLength(1), reason: 'after $from -> $to');
+      }
+    },
+  );
+
+  testWidgets(
+    'a reconnect still being prepared does not start after the user left the '
+    'comment screen (#1039)',
+    (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = ConnectionSupervisor();
+      Completer<void>? preparing;
+      final List<String> preparedLvs = <String>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: supervisor,
+            onPrepareConnection: (String lv, AppSettings settings) {
+              preparedLvs.add(lv);
+              return preparing?.future ?? Future<void>.value();
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(inputField(), 'lv345678901');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+      final CommentCallbacks callbacks = tester
+          .widget<CommentScreen>(find.byType(CommentScreen))
+          .callbacks;
+      supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+      await tester.pumpAndSettle();
+
+      // Staying on the screen, the reconnect starts.
+      await callbacks.onReconnectSameLv();
+      expect(supervisor.status, ConnectionStatus.connectingSessionWs);
+      expect(preparedLvs, <String>['lv345678901', 'lv345678901']);
+      supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+
+      preparing = Completer<void>();
+      final Future<void> reconnect = callbacks.onReconnectSameLv();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(CommentScreen), findsNothing);
+      preparing.complete();
+      await reconnect;
+      expect(supervisor.status, ConnectionStatus.failed);
+
+      // The screen can still ask while its closing animation runs.
+      preparedLvs.clear();
+      await callbacks.onReconnectSameLv();
+      expect(preparedLvs, isEmpty);
+      expect(supervisor.status, ConnectionStatus.failed);
+    },
+  );
+
+  testWidgets(
+    'the NG users of the broadcaster stay hidden while a reconnect has not '
+    'succeeded (#1039)',
+    (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = ConnectionSupervisor();
+      final ValueNotifier<String?> supplierUserId = ValueNotifier<String?>(
+        null,
+      );
+      addTearDown(supplierUserId.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: supervisor,
+            supplierUserIdNotifier: supplierUserId,
+            userAttributeStore: InMemoryUserAttributeStore(),
+            broadcasterNgStore: FakeBroadcasterNgStore()
+              ..seedBroadcaster(
+                'broadcaster-1',
+                userIds: const <String>{'ng-user'},
+              ),
+            onPrepareConnection: (String lv, AppSettings settings) async {
+              supplierUserId.value = null;
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(inputField(), 'lv345678901');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+      supplierUserId.value = 'broadcaster-1';
+      await tester.pumpAndSettle();
+      CommentScreen screen() =>
+          tester.widget<CommentScreen>(find.byType(CommentScreen));
+      expect(screen().contentFilter.ngUserIds, <String>{'ng-user'});
+      supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+
+      for (int attempt = 1; attempt <= 2; attempt++) {
+        await screen().callbacks.onReconnectSameLv();
+        await tester.pump();
+        supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+        await tester.pumpAndSettle();
+        expect(screen().contentFilter.ngUserIds, <String>{
+          'ng-user',
+        }, reason: 'after attempt $attempt');
       }
     },
   );

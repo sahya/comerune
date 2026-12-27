@@ -24,8 +24,6 @@ class _Harness {
   int resets = 0;
   int cancels = 0;
   int unsupportedDialogs = 0;
-  final List<TimeshiftViewUriFailure?> unavailableDialogs =
-      <TimeshiftViewUriFailure?>[];
   Future<TimeshiftViewUriResult> Function(String lv) lookUp =
       (String lv) async =>
           TimeshiftViewUriResult.resolved(Uri.parse('https://example.com/$lv'));
@@ -55,8 +53,9 @@ class _Harness {
       return lookUp(lv);
     },
     onUnsupported: () => unsupportedDialogs += 1,
-    onUnavailable: unavailableDialogs.add,
   );
+
+  TimeshiftUnavailableReason? get reason => starter.unavailableReason.value;
 }
 
 final Uri _programInfoViewUri = Uri.parse('https://example.com/programinfo');
@@ -97,36 +96,128 @@ void main() {
       await notWatchable.starter.onTimeshiftDetected(null);
 
       expect(watchable.fetched, <Uri>[Uri.parse('https://example.com/lv1')]);
-      expect(watchable.unavailableDialogs, isEmpty);
+      expect(watchable.reason, isNull);
       expect(notWatchable.fetched, isEmpty);
-      expect(notWatchable.unavailableDialogs, <TimeshiftViewUriFailure?>[
-        TimeshiftViewUriFailure.notWatchable,
-      ]);
+      expect(notWatchable.reason, TimeshiftUnavailableReason.notWatchable);
     });
 
-    test('reports the failure once through onUnavailable and does not '
-        'fetch', () async {
-      final _Harness h = _Harness()
-        ..lookUp = (String lv) async => const TimeshiftViewUriResult.failed(
-          TimeshiftViewUriFailure.notWatchable,
-        );
+    for (final (
+          TimeshiftViewUriFailure failure,
+          TimeshiftUnavailableReason reason,
+        )
+        in <(TimeshiftViewUriFailure, TimeshiftUnavailableReason)>[
+          (
+            TimeshiftViewUriFailure.notLoggedIn,
+            TimeshiftUnavailableReason.notLoggedIn,
+          ),
+          (
+            TimeshiftViewUriFailure.notWatchable,
+            TimeshiftUnavailableReason.notWatchable,
+          ),
+          (
+            TimeshiftViewUriFailure.watchPageUnavailable,
+            TimeshiftUnavailableReason.failed,
+          ),
+          (
+            TimeshiftViewUriFailure.sessionFailed,
+            TimeshiftUnavailableReason.failed,
+          ),
+          (TimeshiftViewUriFailure.timedOut, TimeshiftUnavailableReason.failed),
+        ]) {
+      test('keeps the reason when the lookup fails with ${failure.name}, and '
+          'does not fetch', () async {
+        final _Harness h = _Harness()
+          ..lookUp = (String lv) async =>
+              TimeshiftViewUriResult.failed(failure);
 
-      await h.starter.onTimeshiftDetected(null);
+        await h.starter.onTimeshiftDetected(null);
 
-      expect(h.unavailableDialogs, <TimeshiftViewUriFailure?>[
-        TimeshiftViewUriFailure.notWatchable,
-      ]);
-      expect(h.fetched, isEmpty);
-    });
+        expect(h.reason, reason);
+        expect(h.fetched, isEmpty);
+      });
+    }
 
-    test('reports a lookup that throws as an unavailable failure', () async {
+    test('reports a lookup that throws as a failed fetch', () async {
       final _Harness h = _Harness()
         ..lookUp = (String lv) async => throw StateError('storage failed');
 
       await h.starter.onTimeshiftDetected(null);
 
-      expect(h.unavailableDialogs, <TimeshiftViewUriFailure?>[null]);
+      expect(h.reason, TimeshiftUnavailableReason.failed);
       expect(h.fetched, isEmpty);
+    });
+
+    test('clears the reason on every new connection, and reports it again '
+        'when the same program still cannot be watched', () async {
+      final _Harness h = _Harness()
+        ..lookUp = (String lv) async => const TimeshiftViewUriResult.failed(
+          TimeshiftViewUriFailure.notWatchable,
+        );
+      await h.starter.onProgramChanged('lv1');
+      await h.starter.onTimeshiftDetected(null);
+      expect(h.reason, TimeshiftUnavailableReason.notWatchable);
+
+      // Opening the same program again.
+      final Future<void> reopening = h.starter.onProgramChanged('lv1');
+      expect(h.reason, isNull);
+      await reopening;
+      await h.starter.onTimeshiftDetected(null);
+      expect(h.reason, TimeshiftUnavailableReason.notWatchable);
+
+      // Another program never shows this one's reason.
+      h.lv = 'lv2';
+      final Future<void> switching = h.starter.onProgramChanged('lv2');
+      expect(h.reason, isNull);
+      await switching;
+    });
+
+    test('keeps the reason when the user stops watching', () async {
+      final _Harness h = _Harness()..starter.onLoginRequired();
+
+      await h.starter.onUserStopped();
+
+      expect(h.reason, TimeshiftUnavailableReason.notLoggedIn);
+    });
+
+    test('clears the reason when a fetch starts', () async {
+      final _Harness h = _Harness()..starter.onLoginRequired();
+      TimeshiftUnavailableReason? reasonDuringFetch =
+          TimeshiftUnavailableReason.failed;
+      h.fetchHook = (Uri uri) async => reasonDuringFetch = h.reason;
+
+      await h.starter.onTimeshiftDetected(_programInfoViewUri);
+
+      expect(h.fetched, hasLength(1));
+      expect(reasonDuringFetch, isNull);
+    });
+
+    test('asks for a login when the program info needs one (#1064)', () {
+      final _Harness h = _Harness()..starter.onLoginRequired();
+
+      expect(h.reason, TimeshiftUnavailableReason.notLoggedIn);
+      expect(h.unsupportedDialogs, 0);
+    });
+
+    test('ignores a login requirement while no program is open, after live '
+        'streaming, and after dispose', () {
+      final _Harness closed = _Harness()..lv = '';
+      closed.starter.onLoginRequired();
+      expect(closed.reason, isNull);
+
+      final _Harness live = _Harness()..streamedLive = true;
+      live.starter.onLoginRequired();
+      expect(live.reason, isNull);
+
+      final _Harness disposed = _Harness()..starter.dispose();
+      expect(disposed.starter.onLoginRequired, returnsNormally);
+    });
+
+    test('shows the unsupported notice for a login requirement when '
+        'disabled', () {
+      final _Harness h = _Harness(enabled: false)..starter.onLoginRequired();
+
+      expect(h.unsupportedDialogs, 1);
+      expect(h.reason, isNull);
     });
 
     test('runs only one lookup at a time for the same program', () async {
@@ -160,7 +251,7 @@ void main() {
       await detecting;
 
       expect(h.fetched, isEmpty);
-      expect(h.unavailableDialogs, isEmpty);
+      expect(h.reason, isNull);
     });
 
     test('drops a lookup result after switching away and back to the same '
@@ -181,7 +272,7 @@ void main() {
       await detecting;
 
       expect(h.fetched, isEmpty);
-      expect(h.unavailableDialogs, isEmpty);
+      expect(h.reason, isNull);
     });
 
     test('drops a lookup result after dispose', () async {
@@ -230,7 +321,7 @@ void main() {
       await detecting;
 
       expect(h.fetched, isEmpty);
-      expect(h.unavailableDialogs, isEmpty);
+      expect(h.reason, isNull);
 
       h.lookUp = (String lv) async =>
           TimeshiftViewUriResult.resolved(Uri.parse('https://example.com/new'));
@@ -302,7 +393,7 @@ void main() {
 
         expect(h.lookups, isEmpty);
         expect(h.fetched, isEmpty);
-        expect(h.unavailableDialogs, isEmpty);
+        expect(h.reason, isNull);
         expect(h.unsupportedDialogs, 0);
       },
     );

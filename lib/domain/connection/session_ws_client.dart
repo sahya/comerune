@@ -145,18 +145,20 @@ class SessionWsClient {
     Uri? webSocketUri,
     SessionWsChannelFactory? channelFactory,
     Duration endpointFallbackDelay = const Duration(milliseconds: 300),
-    Duration endpointResolveTimeout = const Duration(seconds: 5),
+    Duration endpointResolveTimeout = defaultEndpointResolveTimeout,
     Map<String, Map<String, Object>>? keepaliveResponses,
     SessionWsStartWatchingMode startWatchingMode =
         SessionWsStartWatchingMode.full,
     Map<String, String>? connectHeaders,
     String userAgent = defaultAndroidUserAgent,
+    Duration pingTimeout = defaultPingTimeout,
     Duration connectTimeout = defaultConnectTimeout,
     Duration postCommentTimeout = defaultPostCommentTimeout,
     bool disconnectOnPostTimeout = false,
   }) : _webSocketUriOverride = webSocketUri,
        _channelFactory =
            channelFactory ?? channelFactoryWithConnectTimeout(connectTimeout),
+       _pingTimeout = pingTimeout,
        _postCommentTimeout = postCommentTimeout,
        _disconnectOnPostTimeout = disconnectOnPostTimeout,
        _endpointFallbackDelay = endpointFallbackDelay,
@@ -184,12 +186,21 @@ class SessionWsClient {
   /// (Issue #1029).
   static const Duration defaultConnectTimeout = Duration(seconds: 10);
 
+  /// How long to wait for the endpoint after `startWatching`.
+  static const Duration defaultEndpointResolveTimeout = Duration(seconds: 5);
+
   /// How long [postComment] waits for `postCommentResult`.
   static const Duration defaultPostCommentTimeout = Duration(seconds: 10);
+
+  /// How long the connection may go without a `ping` before it counts as dead.
+  /// The server sends one every 30 seconds in both the full and the
+  /// comment-only mode, so this allows for two missing ones (Issue #1036).
+  static const Duration defaultPingTimeout = Duration(seconds: 75);
 
   final String lv;
   final Uri? _webSocketUriOverride;
   final SessionWsChannelFactory _channelFactory;
+  final Duration _pingTimeout;
   final Duration _postCommentTimeout;
 
   /// When true, a [postComment] timeout is treated as a dead connection and
@@ -212,6 +223,7 @@ class SessionWsClient {
   Timer? _legacyFallbackTimer;
   Timer? _endpointResolveTimer;
   Timer? _keepSeatTimer;
+  Timer? _pingTimeoutTimer;
   String? _ndgrViewUri;
   String? _legacyWebSocketUrl;
   int? _keepSeatIntervalSec;
@@ -318,6 +330,7 @@ class SessionWsClient {
         );
         return;
       }
+      _restartPingTimeoutTimer();
       _emit(const SessionWsEvent(type: SessionWsEventType.connected));
       if (_startWatchingMode != SessionWsStartWatchingMode.commentOnly) {
         _startEndpointResolveTimer();
@@ -372,6 +385,7 @@ class SessionWsClient {
     _endpointResolveTimer?.cancel();
     _endpointResolveTimer = null;
     _stopKeepSeatTimer();
+    _stopPingTimeoutTimer();
 
     final SessionWsChannel? channel = _channel;
     _channel = null;
@@ -539,6 +553,9 @@ class SessionWsClient {
     }
 
     final String? messageType = decoded['type']?.toString();
+    if (messageType?.toLowerCase() == 'ping') {
+      _restartPingTimeoutTimer();
+    }
     if (messageType == 'postCommentResult') {
       _handlePostCommentResult(decoded);
       return;
@@ -685,6 +702,7 @@ class SessionWsClient {
     _endpointResolveTimer?.cancel();
     _endpointResolveTimer = null;
     _stopKeepSeatTimer();
+    _stopPingTimeoutTimer();
     _cancelPendingPostComment();
     _channel = null;
     _isConnected = false;
@@ -883,6 +901,7 @@ class SessionWsClient {
     _endpointResolveTimer?.cancel();
     _endpointResolveTimer = null;
     _stopKeepSeatTimer();
+    _stopPingTimeoutTimer();
     _ndgrViewUri = null;
     _legacyWebSocketUrl = null;
     _keepSeatIntervalSec = null;
@@ -896,6 +915,7 @@ class SessionWsClient {
     _endpointResolveTimer?.cancel();
     _endpointResolveTimer = null;
     _stopKeepSeatTimer();
+    _stopPingTimeoutTimer();
     _cancelPendingPostComment();
 
     await _subscription?.cancel();
@@ -918,6 +938,39 @@ class SessionWsClient {
     _keepSeatTimer?.cancel();
     _keepSeatTimer = null;
     _keepSeatIntervalSec = null;
+  }
+
+  void _restartPingTimeoutTimer() {
+    _pingTimeoutTimer?.cancel();
+    _pingTimeoutTimer = Timer(_pingTimeout, _handlePingTimeout);
+  }
+
+  void _stopPingTimeoutTimer() {
+    _pingTimeoutTimer?.cancel();
+    _pingTimeoutTimer = null;
+  }
+
+  /// The socket died without telling us (half-open). Reports `disconnected`
+  /// right away, like a regular close, and closes the socket in the background:
+  /// closing a dead one can take seconds or fail.
+  void _handlePingTimeout() {
+    debugPrint(
+      '[SessionWsClient] no ping for ${_pingTimeout.inSeconds}s, '
+      'treating the connection as dead (mode=${_startWatchingMode.name})',
+    );
+    final StreamSubscription<dynamic>? subscription = _subscription;
+    final SessionWsChannel? channel = _channel;
+    _subscription = null;
+    unawaited(subscription?.cancel());
+    _handleDone();
+    unawaited(
+      channel?.close().catchError((Object error) {
+        debugPrint(
+          '[SessionWsClient] closing the dead connection failed: '
+          '${SessionWsLogSanitizer.sanitizeText('$error')}',
+        );
+      }),
+    );
   }
 
   void _startEndpointResolveTimer() {

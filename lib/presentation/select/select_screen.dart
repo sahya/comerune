@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_logging.dart';
@@ -9,6 +10,7 @@ import '../../application/app_update/version_update_checker.dart';
 import '../../application/comment_log/broadcast_history_recorder.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
+import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
 import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
@@ -147,6 +149,7 @@ class SelectScreen extends StatefulWidget {
     this.broadcastHistoryStore,
     this.commentPostController,
     this.timeshiftFetchController,
+    this.timeshiftUnavailableReason,
     this.onUserStopped,
     this.androidTtsAvailability,
     this.broadcasterEmbedResolver,
@@ -209,6 +212,10 @@ class SelectScreen extends StatefulWidget {
   final CommentPostController? commentPostController;
   final TimeshiftFetchController? timeshiftFetchController;
 
+  /// Forwarded to [CommentScreen.timeshiftUnavailableReason].
+  final ValueListenable<TimeshiftUnavailableReason?>?
+  timeshiftUnavailableReason;
+
   /// Called when the user stops watching (leaves the comment screen), so
   /// work that runs apart from the connection, such as the timeshift
   /// comment fetch, stops too (Issue #645). Not awaited: leaving the screen
@@ -260,6 +267,11 @@ class _SelectScreenState extends State<SelectScreen>
   late ConnectionStatus _previousStatus;
   ConnectionMethod? _connectionMethod;
   String? _lastConnectedLv;
+
+  /// Whether the user is watching [_lastConnectedLv]: from the start of the
+  /// connection until they leave the comment screen. A reconnect that is still
+  /// being prepared must not start after that (Issue #1039).
+  bool _isWatching = false;
   String? _followBroadcasterName;
   String? _followBroadcasterIconUrl;
   DateTime? _followBeginAt;
@@ -653,6 +665,7 @@ class _SelectScreenState extends State<SelectScreen>
     }
 
     _lastConnectedLv = lv;
+    _isWatching = true;
 
     _isCommentScreenActive = true;
     _scheduleFavoriteRefresh();
@@ -797,6 +810,8 @@ class _SelectScreenState extends State<SelectScreen>
       if (widget.vposBaseAtNotifier != null) widget.vposBaseAtNotifier!,
       if (widget.recentBroadcastStatsHolder != null)
         widget.recentBroadcastStatsHolder!,
+      if (widget.timeshiftUnavailableReason != null)
+        widget.timeshiftUnavailableReason!,
     ];
 
     return ListenableBuilder(
@@ -976,6 +991,7 @@ class _SelectScreenState extends State<SelectScreen>
           commentPostController: widget.commentPostController,
           userSessionLoader: widget.userSessionStore?.load,
           timeshiftFetchController: widget.timeshiftFetchController,
+          timeshiftUnavailableReason: widget.timeshiftUnavailableReason?.value,
           // Plumbed through so the comment screen's AppBar overflow
           // "配信を終了" entry can call the same niconico segment API used
           // by the slide-to-end control on the program list (#750). The
@@ -1004,6 +1020,7 @@ class _SelectScreenState extends State<SelectScreen>
   }
 
   Future<void> _stopAllConnections() async {
+    _isWatching = false;
     widget.connectionSupervisor.stopByUser();
     final Future<void> Function()? onUserStopped = widget.onUserStopped;
     if (onUserStopped != null) {
@@ -1013,7 +1030,7 @@ class _SelectScreenState extends State<SelectScreen>
 
   Future<void> _reconnectSameLv() async {
     final String? lv = _lastConnectedLv;
-    if (lv == null) {
+    if (lv == null || !_isWatching) {
       return;
     }
 
@@ -1021,13 +1038,20 @@ class _SelectScreenState extends State<SelectScreen>
     widget.timelineStore?.setCapacity(
       settings.pastCommentFetchCount.displayCapacity,
     );
+    // Read first: preparing clears the notifier, and without an ID the NG
+    // filter of this broadcaster is off until the connection succeeds. After
+    // a reconnect that failed, only `_currentBroadcasterId` still has it.
+    final String? knownSupplierId =
+        widget.supplierUserIdNotifier?.value ?? _currentBroadcasterId;
     await widget.onPrepareConnection?.call(lv, settings);
+    if (!mounted || !_isWatching) {
+      return;
+    }
     // Same broadcaster — do NOT clear `_userAttrNotifier`. The in-memory
     // colors/nicknames must survive the reconnect so they remain visible.
     // Reset `_currentBroadcasterId` to force a reload pass once the supplier
     // ID is re-observed, but use the already-known supplier ID (not `lv`)
     // as the load key so we never create an orphan `lv*.json` file.
-    final String? knownSupplierId = widget.supplierUserIdNotifier?.value;
     _currentBroadcasterId = null;
     if (knownSupplierId != null) {
       unawaited(_loadUserAttributes(knownSupplierId));

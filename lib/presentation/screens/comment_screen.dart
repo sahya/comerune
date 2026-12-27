@@ -15,6 +15,7 @@ import '../../app_logging.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../application/timeshift_fetch/timeshift_fetch_controller.dart';
+import '../../application/timeshift_fetch/timeshift_fetch_starter.dart';
 import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
@@ -49,10 +50,12 @@ import '../theme/app_theme.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
 import '../widgets/extend_broadcast_dialog.dart';
+import '../widgets/first_connect_retry_banner.dart';
 import 'comment_log_stats_sheet.dart';
 import 'comment_screen_config.dart';
 import 'tts_settings_screen.dart';
 import '../widgets/timeshift_fetch_panel.dart';
+import '../widgets/timeshift_notice_area.dart';
 import 'user_detail_sheet.dart';
 
 const String kLegacyUnsupportedFormatMessage = 'legacy: 未対応フォーマット';
@@ -612,6 +615,7 @@ class CommentScreen extends StatefulWidget {
     this.commentPostController,
     this.userSessionLoader,
     this.timeshiftFetchController,
+    this.timeshiftUnavailableReason,
     this.broadcastControlRepository,
     this.clock,
     this.recentBroadcastStats,
@@ -713,6 +717,10 @@ class CommentScreen extends StatefulWidget {
   /// open stats again (Issue #1071). When `null`, both are skipped.
   final TimeshiftFetchController? timeshiftFetchController;
 
+  /// Why this ended program's comments could not be fetched, shown above the
+  /// comment list while it is non-null.
+  final TimeshiftUnavailableReason? timeshiftUnavailableReason;
+
   /// Optional repository used to end the user's own broadcast from the
   /// AppBar overflow menu. When `null`, the "配信を終了" menu entry is
   /// hidden regardless of [_CommentScreenState._isBroadcaster].
@@ -759,6 +767,23 @@ class _CommentScreenState extends State<CommentScreen>
   late ConnectionStatus _lastStatus;
   bool _autoScrollEnabled = true;
   bool _isStoppingForExit = false;
+
+  /// Issue #1039: whether the app has been out of sight since it was last in
+  /// use. Losing only the focus (notification shade, permission dialog) does
+  /// not count.
+  bool _wasAppHidden = false;
+
+  /// Whether the return to the app calls for a reconnect that has not been
+  /// started yet, because a comment is still being posted.
+  bool _isReturnReconnectPending = false;
+
+  /// Whether the reconnect started by the return to the app is still being
+  /// prepared or tried. Ends when the connection reaches a resting state.
+  bool _isAutoReconnecting = false;
+
+  /// The notice of a failure, kept while it is not known yet whether the
+  /// return to the app reconnects by itself. See [_showOrHoldFailedNotice].
+  SnackBar? _heldFailedNotice;
   bool _isSavingLog = false;
 
   /// In-flight guard for the AppBar overflow "配信を終了" entry. While
@@ -1830,6 +1855,18 @@ class _CommentScreenState extends State<CommentScreen>
       kCommentPostFeatureEnabled &&
       _commentInputExpanded &&
       widget.commentPostController != null;
+
+  /// How far the floating buttons sit from the bottom of the comment list.
+  ///
+  /// Keeps them above the system navigation buttons. The stats panel and the
+  /// input bar reserve that space themselves when they are below the list.
+  double _floatingButtonBottom(BuildContext context) {
+    const double margin = 12;
+    if (_pendingStats != null || _isCommentInputBarShown) {
+      return margin;
+    }
+    return margin + MediaQuery.paddingOf(context).bottom;
+  }
 
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
@@ -3140,6 +3177,8 @@ class _CommentScreenState extends State<CommentScreen>
       return result;
     }
     _showCommentPostFeedback(result, asOperator: asOperator);
+    _reconnectAfterReturn();
+    _settleHeldFailedNotice();
     return result;
   }
 
@@ -3663,6 +3702,13 @@ class _CommentScreenState extends State<CommentScreen>
                       : null,
                   onShowRecentBroadcastStats: _showRecentBroadcastStats,
                 ),
+                if (widget.connectionSupervisor.firstConnectRetryCount > 0)
+                  FirstConnectRetryBanner(
+                    key: const Key('first-connect-retry-banner'),
+                    retryCount:
+                        widget.connectionSupervisor.firstConnectRetryCount,
+                    maxRetries: ConnectionSupervisor.maxFirstConnectRetries,
+                  ),
                 if (widget.timeshiftFetchController != null)
                   TimeshiftFetchPanel(
                     key: const Key('timeshift-fetch-panel'),
@@ -3713,7 +3759,8 @@ class _CommentScreenState extends State<CommentScreen>
                   child: LayoutBuilder(
                     builder: (BuildContext context, BoxConstraints area) => Column(
                       children: <Widget>[
-                        Expanded(
+                        TimeshiftNoticeArea(
+                          reason: widget.timeshiftUnavailableReason,
                           child: Stack(
                             children: <Widget>[
                               if (showSearchEmptyState)
@@ -3839,10 +3886,11 @@ class _CommentScreenState extends State<CommentScreen>
                                 Positioned(
                                   right: 12,
                                   bottom:
-                                      _shouldShowCommentPostFab ||
-                                          _shouldShowReconnectFab(status)
-                                      ? 72
-                                      : 12,
+                                      _floatingButtonBottom(context) +
+                                      (_shouldShowCommentPostFab ||
+                                              _shouldShowReconnectFab(status)
+                                          ? 60
+                                          : 0),
                                   child: FloatingActionButton.small(
                                     key: const Key('scroll-to-latest-button'),
                                     onPressed: _scrollToLatest,
@@ -3857,15 +3905,17 @@ class _CommentScreenState extends State<CommentScreen>
                               if (_shouldShowCommentPostFab)
                                 Positioned(
                                   right: 12,
-                                  bottom: 12,
+                                  bottom: _floatingButtonBottom(context),
                                   child: CommentPostFab(
                                     onPressed: _expandCommentInput,
                                   ),
                                 ),
                               if (_shouldShowReconnectFab(status))
                                 Positioned(
-                                  right: 12,
-                                  bottom: 12,
+                                  // Beside the post button, not above it: the
+                                  // list is low while the stats panel is open.
+                                  right: _shouldShowCommentPostFab ? 72 : 12,
+                                  bottom: _floatingButtonBottom(context),
                                   child: _ReconnectFab(
                                     key: const Key('reconnect-button'),
                                     onPressed:
@@ -4429,8 +4479,21 @@ class _CommentScreenState extends State<CommentScreen>
     final ConnectionStatus currentStatus = widget.connectionSupervisor.status;
     _syncWakelockForStatus(currentStatus);
 
+    // The failure before the automatic reconnect has already saved the log,
+    // and nothing was received since. Without this, every return to the app
+    // while offline would add another copy.
+    final bool isLogAlreadySaved =
+        _isAutoReconnecting &&
+        currentStatus == ConnectionStatus.failed &&
+        !widget.connectionSupervisor.hasStreamedSinceConnectionStart;
+    if (_lastStatus != currentStatus &&
+        widget.connectionSupervisor.canStartConnection) {
+      _isAutoReconnecting = false;
+    }
+
     if (widget.logConfig.autoSaveCommentLog &&
-        _isAutoSaveTrigger(currentStatus)) {
+        _isAutoSaveTrigger(currentStatus) &&
+        !isLogAlreadySaved) {
       unawaited(_saveLogAuto());
     }
 
@@ -4460,19 +4523,18 @@ class _CommentScreenState extends State<CommentScreen>
     if (_lastStatus != ConnectionStatus.failed &&
         currentStatus == ConnectionStatus.failed) {
       final String message = _buildFailedSnackbarMessage();
+      final bool isRetryable =
+          widget.connectionSupervisor.lastError?.isRetryable ?? true;
+      final SnackBar notice = SnackBar(
+        content: Text(message),
+        // The reasons that a retry cannot help with also say what to do, so
+        // they take longer to read.
+        duration: Duration(seconds: isRetryable ? 4 : 8),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
+        if (mounted) {
+          _showOrHoldFailedNotice(notice);
         }
-
-        final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-        messenger.clearSnackBars();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(message),
-            duration: const Duration(seconds: 4),
-          ),
-        );
       });
     }
 
@@ -4495,15 +4557,66 @@ class _CommentScreenState extends State<CommentScreen>
     _evaluateAutoExtendController();
   }
 
+  /// Shows [notice], unless the return to the app reconnects by itself: the
+  /// notice asks to press the reconnect button (Issue #1039).
+  ///
+  /// Nothing is drawn while the app is out of sight, so a failure there gets
+  /// here on the return. Flutter draws again from `inactive`, which comes
+  /// before the `resumed` that starts the reconnect, so the notice may have to
+  /// wait for that decision.
+  void _showOrHoldFailedNotice(SnackBar notice) {
+    if (_isReturnReconnectUndecided) {
+      _heldFailedNotice = notice;
+      return;
+    }
+    if (_isAutoReconnecting) {
+      return;
+    }
+    _showFailedNotice(notice);
+  }
+
+  /// Whether the app has not returned yet, or a post delays the reconnect.
+  bool get _isReturnReconnectUndecided =>
+      _wasAppHidden || _isReturnReconnectPending;
+
+  /// Once it is decided, shows the held notice, or drops it when the
+  /// connection is no longer waiting for the user.
+  void _settleHeldFailedNotice() {
+    final SnackBar? notice = _heldFailedNotice;
+    if (notice == null || _isReturnReconnectUndecided) {
+      return;
+    }
+    _heldFailedNotice = null;
+    if (_isAutoReconnecting ||
+        widget.connectionSupervisor.status != ConnectionStatus.failed) {
+      return;
+    }
+    _showFailedNotice(notice);
+  }
+
+  void _showFailedNotice(SnackBar notice) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(notice);
+  }
+
   String _buildFailedSnackbarMessage() {
     final ConnectionErrorCode? errorCode =
         widget.connectionSupervisor.lastError;
     final String base = _failedMessage(errorCode);
     // Unknown なエラーコード（null）は一時的事象の可能性を排除できないため
     // retryable 扱いで誘導文を表示する（既存挙動の踏襲）。
-    final String guidance = (errorCode?.isRetryable ?? true)
-        ? AppStrings.connection.retryGuidance
-        : AppStrings.connection.nonRetryableNotice;
+    final String guidance = switch (errorCode) {
+      ConnectionErrorCode.programNotFound =>
+        AppStrings.connection.programNotFoundGuidance,
+      ConnectionErrorCode.loginRequired =>
+        AppStrings.connection.loginRequiredGuidance,
+      ConnectionErrorCode.notWatchable =>
+        AppStrings.connection.notWatchableGuidance,
+      _ when errorCode?.isRetryable ?? true =>
+        AppStrings.connection.retryGuidance,
+      _ => AppStrings.connection.nonRetryableNotice,
+    };
 
     if (widget.debugMode) {
       final String detail = widget.connectionSupervisor.lastErrorDetail ?? '';
@@ -4536,6 +4649,12 @@ class _CommentScreenState extends State<CommentScreen>
         return '接続に失敗しました';
       case ConnectionErrorCode.broadcastEnded:
         return '放送が終了しました';
+      case ConnectionErrorCode.programNotFound:
+        return AppStrings.connection.programNotFound;
+      case ConnectionErrorCode.loginRequired:
+        return AppStrings.connection.loginRequired;
+      case ConnectionErrorCode.notWatchable:
+        return AppStrings.connection.notWatchable;
     }
   }
 
@@ -5091,6 +5210,7 @@ class _CommentScreenState extends State<CommentScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    _updateReturnReconnect(state);
     final AutoExtendBroadcastController? controller = _autoExtendController;
     if (controller == null) {
       return;
@@ -5103,6 +5223,59 @@ class _CommentScreenState extends State<CommentScreen>
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
         controller.pause();
+    }
+  }
+
+  /// Issue #1039: one return to the app is worth one reconnect of a failed
+  /// connection.
+  void _updateReturnReconnect(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        _wasAppHidden = true;
+        _isReturnReconnectPending = false;
+      case AppLifecycleState.resumed:
+        if (!_wasAppHidden) {
+          return;
+        }
+        _wasAppHidden = false;
+        _isReturnReconnectPending =
+            widget.connectionSupervisor.canReconnectAutomatically;
+        _reconnectAfterReturn();
+        _settleHeldFailedNotice();
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  /// Starts the reconnect that the return to the app called for, the same way
+  /// as the reconnect button. While a comment is being posted it waits, since
+  /// reconnecting would close the connection the post uses; the end of the
+  /// post calls this again.
+  void _reconnectAfterReturn() {
+    if (!_isReturnReconnectPending ||
+        (widget.commentPostController?.isSending ?? false)) {
+      return;
+    }
+    _isReturnReconnectPending = false;
+    if (_isAutoReconnecting ||
+        !widget.connectionSupervisor.canReconnectAutomatically) {
+      return;
+    }
+    unawaited(_runAutoReconnect());
+  }
+
+  Future<void> _runAutoReconnect() async {
+    _isAutoReconnecting = true;
+    try {
+      await widget.callbacks.onReconnectSameLv();
+    } finally {
+      final bool didNotStart =
+          widget.connectionSupervisor.status == ConnectionStatus.failed;
+      if (didNotStart) {
+        _isAutoReconnecting = false;
+      }
     }
   }
 

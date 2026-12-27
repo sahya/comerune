@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import 'connection_attempt_time_budget.dart';
 import 'connection_clients.dart';
 // Only the static log sanitizer; the supervisor still talks to the session
 // WebSocket through the abstractions in connection_clients.dart.
@@ -31,6 +32,9 @@ enum ConnectionErrorCode {
   speechVoicevoxFailed,
   userStopped,
   broadcastEnded,
+  programNotFound,
+  loginRequired,
+  notWatchable,
 }
 
 enum WifiIndicatorColor { green, red }
@@ -97,18 +101,27 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
         return 'USER_STOPPED';
       case ConnectionErrorCode.broadcastEnded:
         return 'BROADCAST_ENDED';
+      case ConnectionErrorCode.programNotFound:
+        return 'PROGRAM_NOT_FOUND';
+      case ConnectionErrorCode.loginRequired:
+        return 'LOGIN_REQUIRED';
+      case ConnectionErrorCode.notWatchable:
+        return 'NOT_WATCHABLE';
     }
   }
 
   /// 再接続ボタンでの再試行に意味があるかを示す分類フラグ。
   ///
   /// UI はこの値に基づき「再接続ボタンで再試行できます」という誘導表示を
-  /// 切り替える（Issue #639 cause 3）。値の意味は以下の通り:
+  /// 切り替える（Issue #639 cause 3）。[ConnectionSupervisor] は、初回接続の
+  /// 失敗を自動でやり直すかどうかと、アプリに戻ったときに自動でつなぎ直すか
+  /// どうかも、この値で決める（Issue #1035, #1039）。
+  /// 値の意味は以下の通り:
   ///
   /// - `true`: ネットワークやサーバ側の一時的な要因の可能性があり、
-  ///   再接続で回復し得るエラー。
-  /// - `false`: 放送終了・ユーザ停止・入力値不正など、同じ操作の再試行
-  ///   では状況が変わらないエラー。
+  ///   再接続で回復し得るエラー。確かに見分けられない失敗も含む。
+  /// - `false`: 放送終了・ユーザ停止・入力値不正・番組なし・未ログインなど、
+  ///   同じ操作の再試行では状況が変わらないエラー。
   bool get isRetryable {
     switch (this) {
       case ConnectionErrorCode.sessionWsConnectFailed:
@@ -121,6 +134,9 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
       case ConnectionErrorCode.lvParseFailed:
       case ConnectionErrorCode.userStopped:
       case ConnectionErrorCode.broadcastEnded:
+      case ConnectionErrorCode.programNotFound:
+      case ConnectionErrorCode.loginRequired:
+      case ConnectionErrorCode.notWatchable:
         return false;
     }
   }
@@ -136,6 +152,7 @@ class ConnectionSupervisor extends ChangeNotifier {
     LegacyCommentClient? legacyCommentClient,
     int maxReconnectAttempts = 9,
     int legacySameUrlFailureThreshold = 3,
+    int ndgrSameUrlFailureThreshold = 3,
     DelayExecutor? delayExecutor,
     JitterProvider? jitterProvider,
   }) : assert(
@@ -152,6 +169,7 @@ class ConnectionSupervisor extends ChangeNotifier {
        _legacyCommentClient = legacyCommentClient,
        _maxReconnectAttempts = maxReconnectAttempts,
        _legacySameUrlFailureThreshold = legacySameUrlFailureThreshold,
+       _ndgrSameUrlFailureThreshold = ndgrSameUrlFailureThreshold,
        _delayExecutor = delayExecutor ?? _defaultDelayExecutor,
        _jitterProvider = jitterProvider ?? _defaultJitterProvider {
     if (_hasReconnectClients) {
@@ -167,6 +185,11 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   static const List<int> _backoffSeconds = <int>[1, 2, 4, 6, 8, 10, 15, 20, 30];
   static final math.Random _random = math.Random();
+
+  /// How many times a first connection that fails for a possibly temporary
+  /// reason is retried before FAILED. Counted apart from the reconnects of a
+  /// connection that has streamed, which keep their own limit.
+  static const int maxFirstConnectRetries = 3;
 
   /// How long a stream must last before the reconnect count returns to 0 even
   /// if no live message arrives. Programs without comments need this, or the
@@ -251,6 +274,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   final LegacyCommentClient? _legacyCommentClient;
   final int _maxReconnectAttempts;
   final int _legacySameUrlFailureThreshold;
+  final int _ndgrSameUrlFailureThreshold;
   final DelayExecutor _delayExecutor;
   final JitterProvider _jitterProvider;
 
@@ -260,7 +284,15 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   ConnectionStatus _status = ConnectionStatus.idle;
   int _reconnectCount = 0;
+  int _firstConnectRetryCount = 0;
   int _legacyConsecutiveFailures = 0;
+
+  /// Failures in a row of [_currentNdgrViewApiUri] (Issue #1038): connects
+  /// that failed, and reconnected streams that dropped or stalled before they
+  /// proved stable. At [_ndgrSameUrlFailureThreshold] the next attempt looks
+  /// the URL up again. Separate from [_reconnectCount], which a new URL must
+  /// not clear, or a program that never recovers would be retried forever.
+  int _ndgrConsecutiveFailures = 0;
 
   /// Advances on every [startConnection], so that the async work of an
   /// earlier connection (endpoint resolution, a reconnect loop) can tell it
@@ -268,10 +300,27 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// state (Issue #1048).
   int _connectionGeneration = 0;
 
+  /// Advances whenever the running connection attempt stops counting: another
+  /// attempt starts, this one times out, the user stops, the broadcast ends,
+  /// or the supervisor is disposed. One connection makes many attempts, so
+  /// [_connectionGeneration] cannot tell a late one apart (Issue #1035).
+  int _attemptGeneration = 0;
+
   /// The [_connectionGeneration] whose reconnect loop is running, or `null`.
   /// A loop left over from an earlier connection does not block the loop of
   /// the current one.
   int? _reconnectLoopGeneration;
+
+  /// Whether the running reconnect loop replaces the session WebSocket, rather
+  /// than only the comment stream. Meaningful while [_status] is
+  /// [ConnectionStatus.reconnecting].
+  bool _isReconnectingSessionWs = false;
+
+  /// Whether the session WebSocket dropped while a loop that does not replace
+  /// it was running. That loop cannot be interrupted, so the session WebSocket
+  /// is reconnected once it ends (Issue #1036).
+  bool _hasLostSessionWsDuringReconnect = false;
+
   DateTime? _lastReceivedAt;
   ConnectionErrorCode? _lastError;
   String? _lastErrorDetail;
@@ -287,6 +336,10 @@ class ConnectionSupervisor extends ChangeNotifier {
   Timer? _quietStabilityTimer;
   Timer? _liveStabilityTimer;
 
+  bool get _isStreaming =>
+      _status == ConnectionStatus.streamingNdgr ||
+      _status == ConnectionStatus.streamingLegacy;
+
   bool get _hasReconnectClients =>
       _sessionWsClient != null &&
       _ndgrClient != null &&
@@ -298,6 +351,15 @@ class ConnectionSupervisor extends ChangeNotifier {
   /// reconnect alone does not clear it; see [quietStreamStableDuration] and
   /// [_liveStreamStableDuration].
   int get reconnectCount => _reconnectCount;
+
+  /// Which retry of the first connection is running or being waited for, up
+  /// to [maxFirstConnectRetries]; 0 when none is.
+  int get firstConnectRetryCount => switch (_status) {
+    ConnectionStatus.connectingSessionWs ||
+    ConnectionStatus.resolvingEndpoints ||
+    ConnectionStatus.reconnecting => _firstConnectRetryCount,
+    _ => 0,
+  };
   DateTime? get lastReceivedAt => _lastReceivedAt;
   ConnectionErrorCode? get lastError => _lastError;
   String? get lastErrorDetail => _lastErrorDetail;
@@ -335,6 +397,11 @@ class ConnectionSupervisor extends ChangeNotifier {
   bool get canRetryFromTerminal =>
       _status == ConnectionStatus.ended || _status == ConnectionStatus.failed;
 
+  /// Whether reconnecting without the user asking is worth it: the connection
+  /// failed, and the reason may be temporary (Issue #1039).
+  bool get canReconnectAutomatically =>
+      _status == ConnectionStatus.failed && (_lastError?.isRetryable ?? false);
+
   Future<CommentPostResult> postComment({
     required String text,
     required int vpos,
@@ -346,6 +413,21 @@ class ConnectionSupervisor extends ChangeNotifier {
         success: false,
         errorCode: CommentPostErrorCode.networkError,
         errorMessage: 'Session WebSocket client not available',
+      );
+    }
+    // The session WebSocket is being connected, or will be right after the
+    // comment stream. A post now would open its own connection and drop the
+    // one being set up, or be dropped by it (Issue #1036). Every retry of the
+    // first connection starts with the session WebSocket (Issue #1035).
+    if (_status == ConnectionStatus.connectingSessionWs ||
+        (_status == ConnectionStatus.reconnecting &&
+            (!_hasStreamedSinceConnectionStart ||
+                _isReconnectingSessionWs ||
+                _hasLostSessionWsDuringReconnect))) {
+      return const CommentPostResult(
+        success: false,
+        errorCode: CommentPostErrorCode.networkError,
+        errorMessage: 'Session WebSocket is being connected',
       );
     }
     return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
@@ -395,7 +477,12 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     _connectionGeneration += 1;
     if (_hasReconnectClients) {
-      unawaited(_resolveEndpointsAndConnectAfterStart(_connectionGeneration));
+      unawaited(
+        _connectForFirstTime(
+          _connectionGeneration,
+          _resolveEndpointsAndConnect,
+        ),
+      );
     }
 
     return true;
@@ -456,12 +543,17 @@ class ConnectionSupervisor extends ChangeNotifier {
     return _attemptReconnect(
       errorCode: ConnectionErrorCode.sessionWsConnectFailed,
       reconnectOperation: _reconnectViaSessionWsOperation,
+      isSessionWsReconnect: true,
     );
   }
 
   Future<bool> onNdgrStreamStalled({NdgrResumeCursor? resumeCursor}) {
     if (resumeCursor != null) {
       _lastNdgrResumeCursor = resumeCursor;
+    }
+    final bool droppedBeforeStable = _quietStabilityTimer != null;
+    if (droppedBeforeStable) {
+      _ndgrConsecutiveFailures += 1;
     }
 
     if (!_hasReconnectClients) {
@@ -554,6 +646,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   @override
   void dispose() {
+    _attemptGeneration += 1;
     _cancelStabilityTimers();
     unawaited(_sessionEventSubscription?.cancel());
     unawaited(_ndgrEventSubscription?.cancel());
@@ -561,26 +654,79 @@ class ConnectionSupervisor extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _resolveEndpointsAndConnectAfterStart(int generation) async {
+  /// Runs [operation] as one attempt of a connection that has not streamed
+  /// yet.
+  Future<void> _connectForFirstTime(
+    int generation,
+    Future<void> Function(int generation) operation,
+  ) async {
     try {
-      await _resolveEndpointsAndConnect(generation);
+      await _runAttempt(operation);
     } on _SupersededConnection {
       return;
     } on _ConnectionFailure catch (failure) {
-      if (!_isCurrentConnection(generation)) {
-        return;
-      }
-      if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
-        endBroadcast(errorDetail: failure.errorDetail);
-        return;
-      }
-      fail(failure.errorCode, errorDetail: failure.errorDetail);
+      await _onFirstConnectFailed(generation, failure);
     } catch (_) {
-      if (!_isCurrentConnection(generation)) {
-        return;
-      }
-      fail(ConnectionErrorCode.sessionWsConnectFailed);
+      await _onFirstConnectFailed(
+        generation,
+        const _ConnectionFailure(ConnectionErrorCode.sessionWsConnectFailed),
+      );
     }
+  }
+
+  /// Waits and tries again when the failure may be temporary. Otherwise, or
+  /// after [maxFirstConnectRetries], ends the connection with its reason.
+  Future<void> _onFirstConnectFailed(
+    int generation,
+    _ConnectionFailure failure,
+  ) async {
+    if (!_isCurrentConnection(generation)) {
+      return;
+    }
+    if (failure.errorCode == ConnectionErrorCode.broadcastEnded) {
+      endBroadcast(errorDetail: failure.errorDetail);
+      return;
+    }
+    if (!failure.errorCode.isRetryable ||
+        _firstConnectRetryCount >= maxFirstConnectRetries) {
+      fail(failure.errorCode, errorDetail: failure.errorDetail);
+      return;
+    }
+
+    // Read before the listeners run, because one of them may stop.
+    final int attempt = _attemptGeneration;
+    _firstConnectRetryCount += 1;
+    final bool toReconnecting = _transitionTo(
+      ConnectionStatus.reconnecting,
+      errorCode: failure.errorCode,
+      errorDetail: failure.errorDetail,
+    );
+    if (!toReconnecting) {
+      return;
+    }
+
+    await _delayExecutor(backoffDelayForAttempt(_firstConnectRetryCount));
+    if (attempt != _attemptGeneration) {
+      return;
+    }
+    await _connectForFirstTime(generation, _reconnectViaSessionWsOperation);
+  }
+
+  /// Handles a session WebSocket that dropped before the first stream opened.
+  void _onSessionWsLostDuringFirstConnect() {
+    // Before the endpoints are known the attempt itself fails, with a more
+    // exact reason. During the wait for a retry there is nothing to give up.
+    if (_status != ConnectionStatus.resolvingEndpoints) {
+      return;
+    }
+    _attemptGeneration += 1;
+    unawaited(_disconnectAllClients());
+    unawaited(
+      _onFirstConnectFailed(
+        _connectionGeneration,
+        const _ConnectionFailure(ConnectionErrorCode.sessionWsConnectFailed),
+      ),
+    );
   }
 
   void _onSessionWsEvent(SessionWsEvent event) {
@@ -590,6 +736,15 @@ class ConnectionSupervisor extends ChangeNotifier {
             _status == ConnectionStatus.stopped ||
             _status == ConnectionStatus.ended ||
             _status == ConnectionStatus.failed) {
+          return;
+        }
+        if (!_hasStreamedSinceConnectionStart) {
+          _onSessionWsLostDuringFirstConnect();
+          return;
+        }
+        if (_reconnectLoopGeneration == _connectionGeneration &&
+            !_isReconnectingSessionWs) {
+          _hasLostSessionWsDuringReconnect = true;
           return;
         }
         unawaited(onSessionWsDisconnected());
@@ -645,6 +800,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   void _onStreamStable() {
     _cancelStabilityTimers();
     _reconnectCount = 0;
+    _ndgrConsecutiveFailures = 0;
     notifyListeners();
   }
 
@@ -663,15 +819,19 @@ class ConnectionSupervisor extends ChangeNotifier {
   void _updateStabilityTimersForStatus() {
     _cancelStabilityTimers();
 
-    final bool isStreaming =
-        _status == ConnectionStatus.streamingNdgr ||
-        _status == ConnectionStatus.streamingLegacy;
-    if (isStreaming && _hasReconnectClients && _reconnectCount > 0) {
+    if (_isStreaming && _hasReconnectClients && _reconnectCount > 0) {
       _quietStabilityTimer = Timer(quietStreamStableDuration, _onStreamStable);
     }
   }
 
-  Future<void> _resolveEndpointsAndConnect(int generation) async {
+  /// [afterNdgrFailures] is for the lookup that takes the place of a plain
+  /// NDGR reconnect. When it returns the URL in use, the stream goes on from
+  /// the last received position. With another URL the position is dropped, and
+  /// the past comments fetched on connect fill the gap.
+  Future<void> _resolveEndpointsAndConnect(
+    int generation, {
+    bool afterNdgrFailures = false,
+  }) async {
     if (!_hasReconnectClients) {
       throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
     }
@@ -702,10 +862,20 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     if (endpoints.ndgrViewApiUri != null) {
+      final bool keepCursor =
+          afterNdgrFailures &&
+          endpoints.ndgrViewApiUri == _currentNdgrViewApiUri;
+      if (!keepCursor) {
+        _lastNdgrResumeCursor = null;
+      }
       _currentNdgrViewApiUri = endpoints.ndgrViewApiUri;
-      _lastNdgrResumeCursor = null;
+      _ndgrConsecutiveFailures = 0;
       _currentLegacyWsUrl = null;
-      await _connectNdgr(endpoints.ndgrViewApiUri!, generation: generation);
+      await _connectNdgr(
+        endpoints.ndgrViewApiUri!,
+        generation: generation,
+        resumeCursor: _lastNdgrResumeCursor,
+      );
       return;
     }
 
@@ -732,6 +902,12 @@ class ConnectionSupervisor extends ChangeNotifier {
         return ConnectionErrorCode.endpointResolveFailed;
       case SessionWsConnectFailureKind.broadcastEnded:
         return ConnectionErrorCode.broadcastEnded;
+      case SessionWsConnectFailureKind.programNotFound:
+        return ConnectionErrorCode.programNotFound;
+      case SessionWsConnectFailureKind.loginRequired:
+        return ConnectionErrorCode.loginRequired;
+      case SessionWsConnectFailureKind.notWatchable:
+        return ConnectionErrorCode.notWatchable;
     }
   }
 
@@ -746,6 +922,7 @@ class ConnectionSupervisor extends ChangeNotifier {
       await ndgrClient.connect(viewApiUri, resumeCursor: resumeCursor);
     } catch (_) {
       _throwIfSuperseded(generation);
+      _ndgrConsecutiveFailures += 1;
       throw const _ConnectionFailure(ConnectionErrorCode.ndgrStreamFailed);
     }
     _throwIfSuperseded(generation);
@@ -775,9 +952,13 @@ class ConnectionSupervisor extends ChangeNotifier {
     _legacyConsecutiveFailures = 0;
   }
 
-  Future<void> _reconnectViaSessionWsOperation(int generation) async {
+  Future<void> _reconnectViaSessionWsOperation(
+    int generation, {
+    bool afterNdgrFailures = false,
+  }) async {
     await _disconnectAllClients();
     _throwIfSuperseded(generation);
+    _hasLostSessionWsDuringReconnect = false;
 
     final bool toConnecting = _transitionTo(
       ConnectionStatus.connectingSessionWs,
@@ -788,19 +969,27 @@ class ConnectionSupervisor extends ChangeNotifier {
       );
     }
 
-    await _resolveEndpointsAndConnect(generation);
+    await _resolveEndpointsAndConnect(
+      generation,
+      afterNdgrFailures: afterNdgrFailures,
+    );
   }
 
   Future<void> _reconnectToNdgrStreamOperation(int generation) async {
-    final NdgrClient ndgrClient = _ndgrClient!;
-
-    await _safeDisconnect(ndgrClient.disconnect, 'ndgr stream');
-    _throwIfSuperseded(generation);
-
     final Uri? viewApiUri = _currentNdgrViewApiUri;
-    if (viewApiUri == null) {
-      throw const _ConnectionFailure(ConnectionErrorCode.endpointResolveFailed);
+    // The URL is null when an earlier lookup of this loop switched the program
+    // to the legacy WebSocket and that connect failed.
+    if (viewApiUri == null ||
+        _ndgrConsecutiveFailures >= _ndgrSameUrlFailureThreshold) {
+      await _reconnectViaSessionWsOperation(
+        generation,
+        afterNdgrFailures: true,
+      );
+      return;
     }
+
+    await _safeDisconnect(_ndgrClient!.disconnect, 'ndgr stream');
+    _throwIfSuperseded(generation);
 
     await _connectNdgr(
       viewApiUri,
@@ -836,6 +1025,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   Future<bool> _attemptReconnect({
     required ConnectionErrorCode errorCode,
     required Future<void> Function(int generation) reconnectOperation,
+    bool isSessionWsReconnect = false,
   }) async {
     final int generation = _connectionGeneration;
     if (_shouldSuppressReconnect()) {
@@ -858,6 +1048,8 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     _reconnectLoopGeneration = generation;
+    _isReconnectingSessionWs = isSessionWsReconnect;
+    _hasLostSessionWsDuringReconnect = false;
 
     try {
       while (_isCurrentConnection(generation) && !_shouldSuppressReconnect()) {
@@ -883,7 +1075,7 @@ class ConnectionSupervisor extends ChangeNotifier {
         }
 
         try {
-          await reconnectOperation(generation);
+          await _runAttempt(reconnectOperation);
           return true;
         } on _SupersededConnection {
           return false;
@@ -923,8 +1115,40 @@ class ConnectionSupervisor extends ChangeNotifier {
     } finally {
       if (_reconnectLoopGeneration == generation) {
         _reconnectLoopGeneration = null;
+        if (_hasLostSessionWsDuringReconnect && _isStreaming) {
+          unawaited(onSessionWsDisconnected());
+        }
       }
     }
+  }
+
+  /// Runs one connection attempt and gives it up after
+  /// [ConnectionAttemptTimeBudget.overall].
+  ///
+  /// `Future.timeout` does not stop [operation]. Advancing
+  /// [_attemptGeneration] makes its late result count as superseded, and
+  /// closing the clients ends what it left open.
+  Future<void> _runAttempt(Future<void> Function(int generation) operation) {
+    final int attempt = _attemptGeneration += 1;
+    return operation(attempt).timeout(
+      ConnectionAttemptTimeBudget.overall,
+      onTimeout: () {
+        _throwIfSuperseded(attempt);
+        _attemptGeneration += 1;
+        unawaited(_disconnectAllClients());
+        throw _ConnectionFailure(_attemptTimeoutErrorCode);
+      },
+    );
+  }
+
+  /// Names the step that [_status] says the attempt was stuck in.
+  ConnectionErrorCode get _attemptTimeoutErrorCode {
+    if (_status == ConnectionStatus.connectingSessionWs) {
+      return ConnectionErrorCode.sessionWsTimeout;
+    }
+    return _currentLegacyWsUrl == null
+        ? ConnectionErrorCode.ndgrStreamFailed
+        : ConnectionErrorCode.legacyWsFailed;
   }
 
   Future<void> _disconnectAllClients() async {
@@ -957,9 +1181,10 @@ class ConnectionSupervisor extends ChangeNotifier {
   bool _isCurrentConnection(int generation) =>
       generation == _connectionGeneration;
 
-  /// Stops the work of a connection that [startConnection] has replaced.
+  /// Stops the work of an attempt that no longer counts. [generation] is the
+  /// [_attemptGeneration] it was started with.
   void _throwIfSuperseded(int generation) {
-    if (!_isCurrentConnection(generation)) {
+    if (generation != _attemptGeneration) {
       throw const _SupersededConnection();
     }
   }
@@ -984,7 +1209,9 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (resetDiagnostics) {
       _reconnectCount = 0;
+      _firstConnectRetryCount = 0;
       _legacyConsecutiveFailures = 0;
+      _ndgrConsecutiveFailures = 0;
       _lastReceivedAt = null;
       _lastError = null;
       _lastErrorDetail = null;
@@ -997,6 +1224,12 @@ class ConnectionSupervisor extends ChangeNotifier {
     if (next == ConnectionStatus.streamingNdgr ||
         next == ConnectionStatus.streamingLegacy) {
       _hasStreamedSinceConnectionStart = true;
+      _firstConnectRetryCount = 0;
+    }
+
+    // Before the listeners run, because one of them may start a new attempt.
+    if (next == ConnectionStatus.stopped || next == ConnectionStatus.ended) {
+      _attemptGeneration += 1;
     }
 
     if (incrementReconnectCount) {
@@ -1039,9 +1272,9 @@ class _ConnectionFailure implements Exception {
   final String? errorDetail;
 }
 
-/// Thrown inside the supervisor when the connection that started the work
-/// has been replaced by a newer [ConnectionSupervisor.startConnection]; the
-/// work then ends without changing state.
+/// Thrown inside the supervisor when the attempt that started the work has
+/// been replaced, timed out or stopped; the work then ends without changing
+/// state.
 class _SupersededConnection implements Exception {
   const _SupersededConnection();
 }
