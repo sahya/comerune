@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:developer';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -117,31 +118,24 @@ class TimeshiftFetchController extends ChangeNotifier {
   TimeshiftFetchController({
     required NdgrTimeshiftClient client,
     required void Function(List<AppMessage> messages) onMessages,
-    required bool Function() isTimelineFull,
-    int fetchAllBatchSize = 500,
-    Duration fetchAllBatchDelay = const Duration(milliseconds: 100),
+    required int Function() remainingTimelineCapacity,
   }) : _client = client,
        _onMessages = onMessages,
-       _isTimelineFull = isTimelineFull,
-       _fetchAllBatchSize = fetchAllBatchSize,
-       _fetchAllBatchDelay = fetchAllBatchDelay {
+       _remainingTimelineCapacity = remainingTimelineCapacity {
     _subscription = _client.events.listen(_handleTimeshiftEvent);
   }
 
   final NdgrTimeshiftClient _client;
   final void Function(List<AppMessage> messages) _onMessages;
 
-  /// Whether the timeline that receives [_onMessages] is full (Issue
-  /// #1068). Once it is, fetching more would only add comments that are
-  /// dropped right away, so the fetch stops with
+  /// How many more comments the timeline that receives [_onMessages] can
+  /// keep (Issue #1068). Anything fetched past that would be dropped right
+  /// away, so a fetch asks for no more than this, and at 0 it stops with
   /// [TimeshiftFetchStatus.limitReached].
-  final bool Function() _isTimelineFull;
-  final int _fetchAllBatchSize;
-  final Duration _fetchAllBatchDelay;
+  final int Function() _remainingTimelineCapacity;
+  bool _isTimelineFull() => _remainingTimelineCapacity() <= 0;
 
   StreamSubscription<NdgrTimeshiftEvent>? _subscription;
-  bool _isFetchingAll = false;
-  bool _cancelRequested = false;
   TimeshiftFetchError? _lastError;
 
   TimeshiftFetchStatus _status = TimeshiftFetchStatus.idle;
@@ -171,7 +165,6 @@ class TimeshiftFetchController extends ChangeNotifier {
   TimeshiftFetchStatus get status => _status;
   bool get hasMore => _client.hasMore;
   int get totalFetched => _client.totalFetched;
-  bool get isFetchingAll => _isFetchingAll;
 
   /// The last fetch failure, or `null` when the controller is not in the
   /// error state. Callers should use [TimeshiftFetchError.retryable] to
@@ -208,6 +201,8 @@ class TimeshiftFetchController extends ChangeNotifier {
     }
   }
 
+  /// Fetches about [count] more comments, or as many as the timeline can
+  /// still keep if that is less.
   Future<void> fetchMore(int count) async {
     if (_resetting || _disposed || _status == TimeshiftFetchStatus.fetching) {
       return;
@@ -236,62 +231,12 @@ class TimeshiftFetchController extends ChangeNotifier {
     _lastError = null;
 
     try {
-      await _track(_client.fetchMore(count: count));
+      await _track(
+        _client.fetchMore(count: math.min(count, _remainingTimelineCapacity())),
+      );
       _finish(generation);
     } on Object catch (error) {
       _fail(generation, error);
-    }
-  }
-
-  Future<void> fetchAll() async {
-    if (_resetting ||
-        _disposed ||
-        _status == TimeshiftFetchStatus.fetching ||
-        _isFetchingAll) {
-      return;
-    }
-    if (_sessionNeedsReset) {
-      // Never continue the previous program's session (see fetchMore).
-      // Only the initial batch is fetched here; the user can fetch the rest
-      // afterwards. Unreachable from the current panel, which hides this
-      // button in the error state.
-      final Uri? initialUri = _lastInitialViewApiUri;
-      if (initialUri != null) {
-        await fetchInitial(initialUri);
-      }
-      return;
-    }
-    if (!_client.hasMore || _isTimelineFull()) {
-      _setStatus(_statusWithoutFetching());
-      return;
-    }
-
-    final int generation = _generation;
-    _isFetchingAll = true;
-    _cancelRequested = false;
-    _lastError = null;
-    _setStatus(TimeshiftFetchStatus.fetching);
-
-    try {
-      while (generation == _generation &&
-          _client.hasMore &&
-          !_cancelRequested &&
-          !_isTimelineFull()) {
-        await _track(_client.fetchMore(count: _fetchAllBatchSize));
-        if (_client.hasMore && !_cancelRequested && !_isTimelineFull()) {
-          await Future<void>.delayed(_fetchAllBatchDelay);
-        }
-      }
-      _finish(generation);
-    } on Object catch (error) {
-      _fail(generation, error);
-    } finally {
-      // A reset during this loop already cleared these flags; a fetch
-      // started after the reset owns them now.
-      if (generation == _generation) {
-        _isFetchingAll = false;
-        _cancelRequested = false;
-      }
     }
   }
 
@@ -355,7 +300,6 @@ class TimeshiftFetchController extends ChangeNotifier {
   }
 
   Future<void> _stop() async {
-    _cancelRequested = true;
     try {
       await _client.stop();
     } on Object catch (error, stackTrace) {
@@ -369,7 +313,6 @@ class TimeshiftFetchController extends ChangeNotifier {
     if (_status == TimeshiftFetchStatus.fetching) {
       _setStatus(_statusAfterFetch());
     }
-    _isFetchingAll = false;
   }
 
   /// Cancels any running fetch, waits for it to stop, and returns to idle.
@@ -415,8 +358,6 @@ class TimeshiftFetchController extends ChangeNotifier {
       // Return to idle even if the client refuses to reset, so the next
       // program is not mistaken for one that was already fetched. The
       // session itself is reset again before the next initial fetch.
-      _isFetchingAll = false;
-      _cancelRequested = false;
       _lastError = null;
       _setStatus(TimeshiftFetchStatus.idle);
     }

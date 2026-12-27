@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_controller.dart';
@@ -14,7 +14,7 @@ void main() {
     test('starts in idle status', () {
       final FakeTimeshiftClient client = FakeTimeshiftClient();
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -23,7 +23,6 @@ void main() {
       expect(controller.status, TimeshiftFetchStatus.idle);
       expect(controller.totalFetched, 0);
       expect(controller.hasMore, isFalse);
-      expect(controller.isFetchingAll, isFalse);
     });
 
     group('TimeshiftFetchError.classify', () {
@@ -172,7 +171,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -190,7 +189,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -207,7 +206,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('test error')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -228,7 +227,7 @@ void main() {
         fetchMoreResult: FakeFetchResult(hasMore: true, totalFetched: 5500),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -241,53 +240,21 @@ void main() {
       expect(controller.totalFetched, 5500);
     });
 
-    test('fetchAll fetches in batches until no more', () async {
-      int fetchMoreCallCount = 0;
-      late final FakeTimeshiftClient client;
-      client = FakeTimeshiftClient(
-        fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
-        fetchMoreHandler: (int count) async {
-          fetchMoreCallCount += 1;
-          if (fetchMoreCallCount >= 3) {
-            client.setHasMore(false);
-            client.setTotalFetched(6500);
-          } else {
-            client.setTotalFetched(5000 + fetchMoreCallCount * 500);
-          }
-        },
-      );
-      final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
-        client: client,
-        onMessages: (_) {},
-        fetchAllBatchSize: 500,
-        fetchAllBatchDelay: Duration.zero,
-      );
-      addTearDown(controller.dispose);
-
-      await controller.fetchInitial(Uri.parse('http://example.com/view'));
-      await controller.fetchAll();
-
-      expect(controller.status, TimeshiftFetchStatus.completed);
-      expect(controller.isFetchingAll, isFalse);
-      expect(fetchMoreCallCount, 3);
-    });
-
     group('stops when the timeline is full (#1068)', () {
       // The timeline keeps `capacity` comments; each fetch adds `batch`.
       const int capacity = 6000;
       late int retained;
-      late int fetchMoreCalls;
+      late List<int> requested;
       late FakeTimeshiftClient client;
       late TimeshiftFetchController controller;
 
       setUp(() {
         retained = 0;
-        fetchMoreCalls = 0;
+        requested = <int>[];
         client = FakeTimeshiftClient(
           fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
           fetchMoreHandler: (int count) async {
-            fetchMoreCalls += 1;
+            requested.add(count);
             retained += count;
             client.setTotalFetched(client.totalFetched + count);
           },
@@ -295,9 +262,7 @@ void main() {
         controller = TimeshiftFetchController(
           client: client,
           onMessages: (_) {},
-          isTimelineFull: () => retained >= capacity,
-          fetchAllBatchSize: 500,
-          fetchAllBatchDelay: Duration.zero,
+          remainingTimelineCapacity: () => math.max(0, capacity - retained),
         );
         addTearDown(controller.dispose);
       });
@@ -307,38 +272,35 @@ void main() {
         retained = 5000;
       }
 
-      test('fetchAll stops at the limit with limitReached instead of '
-          'completed, while older comments remain', () async {
+      test('a fetch asks for no more than the timeline can keep, and stops '
+          'with limitReached while older comments remain', () async {
         await fetchInitial();
 
-        await controller.fetchAll();
+        await controller.fetchMore(5000);
 
+        expect(requested, <int>[1000]);
         expect(controller.status, TimeshiftFetchStatus.limitReached);
         expect(controller.hasMore, isTrue);
-        expect(controller.isFetchingAll, isFalse);
-        expect(fetchMoreCalls, 2);
       });
 
-      test('fetchMore reports limitReached, and later fetches do not reach '
-          'the client', () async {
+      test('a fetch that fits is paused, and once the timeline is full, '
+          'later fetches do not reach the client', () async {
         await fetchInitial();
 
-        await controller.fetchMore(500);
+        await controller.fetchMore(400);
         expect(controller.status, TimeshiftFetchStatus.paused);
         await controller.fetchMore(1000);
         expect(controller.status, TimeshiftFetchStatus.limitReached);
 
-        await controller.fetchMore(500);
-        await controller.fetchAll();
+        await controller.fetchMore(1000);
 
-        expect(fetchMoreCalls, 2);
+        expect(requested, <int>[400, 600]);
         expect(controller.status, TimeshiftFetchStatus.limitReached);
       });
 
       test('limitReached wins over completed when the last batch fills the '
           'timeline, because it may have dropped older comments', () async {
         client.fetchMoreHandler = (int count) async {
-          fetchMoreCalls += 1;
           retained += count;
           client.setHasMore(false);
         };
@@ -365,7 +327,8 @@ void main() {
       test('reset after the limit returns to idle for the next '
           'program', () async {
         await fetchInitial();
-        await controller.fetchAll();
+        await controller.fetchMore(1000);
+        expect(controller.status, TimeshiftFetchStatus.limitReached);
 
         controller.reset();
 
@@ -373,42 +336,33 @@ void main() {
       });
     });
 
-    test('cancel stops fetchAll', () async {
-      int fetchMoreCallCount = 0;
-      final Completer<void> secondBatchStarted = Completer<void>();
-      late final FakeTimeshiftClient client;
-      client = FakeTimeshiftClient(
-        fetchPastResult: FakeFetchResult(hasMore: true, totalFetched: 5000),
-        fetchMoreHandler: (int count) async {
-          fetchMoreCallCount += 1;
-          if (fetchMoreCallCount == 2) {
-            secondBatchStarted.complete();
-            await Future<void>.delayed(const Duration(milliseconds: 100));
-          }
-          client.setTotalFetched(5000 + fetchMoreCallCount * 500);
-        },
+    test('cancel during fetchMore keeps what was fetched, and more can be '
+        'fetched later', () async {
+      final Completer<void> stopped = Completer<void>();
+      final FakeTimeshiftClient client = FakeTimeshiftClient(
+        fetchPastResult: const FakeFetchResult(
+          hasMore: true,
+          totalFetched: 5000,
+        ),
+        fetchMoreHandler: (_) => stopped.future,
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
-        fetchAllBatchSize: 500,
-        fetchAllBatchDelay: Duration.zero,
       );
       addTearDown(controller.dispose);
 
       await controller.fetchInitial(Uri.parse('http://example.com/view'));
-      final Future<void> fetchAllFuture = controller.fetchAll();
+      final Future<void> fetching = controller.fetchMore(5000);
+      expect(controller.status, TimeshiftFetchStatus.fetching);
 
-      await secondBatchStarted.future;
       await controller.cancel();
-      await fetchAllFuture;
+      stopped.complete();
+      await fetching;
 
-      expect(controller.isFetchingAll, isFalse);
-      expect(
-        controller.status,
-        anyOf(TimeshiftFetchStatus.paused, TimeshiftFetchStatus.completed),
-      );
+      expect(controller.status, TimeshiftFetchStatus.paused);
+      expect(controller.totalFetched, 5000);
     });
 
     test('cancel during the initial fetch returns to idle instead of '
@@ -419,7 +373,7 @@ void main() {
         fetchPastHandler: () => release.future,
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -458,7 +412,7 @@ void main() {
           ),
         );
         final TimeshiftFetchController controller = TimeshiftFetchController(
-          isTimelineFull: () => false,
+          remainingTimelineCapacity: () => 100000,
           client: client,
           onMessages: (_) {},
         );
@@ -499,7 +453,7 @@ void main() {
         ],
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: receivedMessages.addAll,
       );
@@ -515,7 +469,7 @@ void main() {
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 100),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -534,7 +488,7 @@ void main() {
         fetchPastResult: FakeFetchResult(error: StateError('no session')),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -558,7 +512,7 @@ void main() {
       );
       client.setHasMore(true);
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );
@@ -580,37 +534,6 @@ void main() {
       controller.dispose();
     });
 
-    test('a reset during the fetch-all batch delay is not overwritten when '
-        'the loop wakes up (#654)', () {
-      fakeAsync((FakeAsync async) {
-        final FakeTimeshiftClient client = FakeTimeshiftClient(
-          fetchMoreHandler: (_) async {},
-        );
-        client.setHasMore(true);
-        final TimeshiftFetchController controller = TimeshiftFetchController(
-          isTimelineFull: () => false,
-          client: client,
-          onMessages: (_) {},
-          fetchAllBatchDelay: const Duration(milliseconds: 100),
-        );
-
-        unawaited(controller.fetchAll());
-        async.flushMicrotasks();
-        expect(controller.status, TimeshiftFetchStatus.fetching);
-
-        // The user switches programs while the loop waits between batches.
-        unawaited(controller.cancelAndReset());
-        async.flushMicrotasks();
-        expect(controller.status, TimeshiftFetchStatus.idle);
-
-        async.elapse(const Duration(milliseconds: 200));
-
-        expect(controller.status, TimeshiftFetchStatus.idle);
-        expect(controller.isFetchingAll, isFalse);
-        controller.dispose();
-      });
-    });
-
     group('reset and dispose while a fetch is running (#654)', () {
       late Completer<void> release;
       late int fetchMoreCalls;
@@ -628,10 +551,9 @@ void main() {
           },
         );
         controller = TimeshiftFetchController(
-          isTimelineFull: () => false,
+          remainingTimelineCapacity: () => 100000,
           client: client,
           onMessages: (_) {},
-          fetchAllBatchDelay: Duration.zero,
         );
         await controller.fetchInitial(Uri.parse('https://example.com/view'));
         client.setHasMore(true);
@@ -655,22 +577,18 @@ void main() {
         },
       );
 
-      test(
-        'a reset during a fetch-all batch leaves the controller idle',
-        () async {
-          final Future<void> fetchingAll = controller.fetchAll();
-          expect(controller.isFetchingAll, isTrue);
+      test('a reset during a fetch leaves the controller idle', () async {
+        final Future<void> fetching = controller.fetchMore(5000);
+        expect(controller.status, TimeshiftFetchStatus.fetching);
 
-          final Future<void> resetting = controller.cancelAndReset();
-          release.complete();
-          await resetting;
-          await fetchingAll;
+        final Future<void> resetting = controller.cancelAndReset();
+        release.complete();
+        await resetting;
+        await fetching;
 
-          expect(controller.status, TimeshiftFetchStatus.idle);
-          expect(controller.isFetchingAll, isFalse);
-          controller.dispose();
-        },
-      );
+        expect(controller.status, TimeshiftFetchStatus.idle);
+        controller.dispose();
+      });
 
       test(
         'fetch requests made while a reset is waiting are ignored',
@@ -681,7 +599,6 @@ void main() {
           final Future<void> resetting = controller.cancelAndReset();
           // The user presses a fetch button while the reset waits.
           await controller.fetchMore(500);
-          await controller.fetchAll();
           release.complete();
           await resetting;
           await fetching;
@@ -762,22 +679,19 @@ void main() {
         expect(controller.status, TimeshiftFetchStatus.error);
         final int resetsBefore = client.resetSessionCalls;
 
-        // The panel's retry button calls fetchMore; fetch-all goes the same
-        // way. While the session still cannot be reset, neither may read
-        // the previous program's session.
+        // The panel's retry button calls fetchMore. While the session still
+        // cannot be reset, it may not read the previous program's session.
         client.resetSessionError = StateError('still refused');
         await controller.fetchMore(500);
-        client.resetSessionError = StateError('still refused');
-        await controller.fetchAll();
 
         expect(fetchMoreCalls, 0);
         expect(client.fetchPastCalls, 1);
-        expect(client.resetSessionCalls, resetsBefore + 2);
+        expect(client.resetSessionCalls, resetsBefore + 1);
         expect(controller.status, TimeshiftFetchStatus.error);
 
         // Once the reset goes through, the retry starts the new program.
         await controller.fetchMore(500);
-        expect(client.resetSessionCalls, resetsBefore + 3);
+        expect(client.resetSessionCalls, resetsBefore + 2);
         expect(client.fetchPastCalls, 2);
         expect(controller.status, TimeshiftFetchStatus.paused);
         expect(controller.lastError, isNull);
@@ -800,51 +714,12 @@ void main() {
       );
     });
 
-    test('an old fetch-all loop does not clear the flags of a fetch-all '
-        'started after a reset (#654)', () {
-      fakeAsync((FakeAsync async) {
-        final FakeTimeshiftClient client = FakeTimeshiftClient(
-          fetchMoreHandler: (_) async {},
-        );
-        client.setHasMore(true);
-        final TimeshiftFetchController controller = TimeshiftFetchController(
-          isTimelineFull: () => false,
-          client: client,
-          onMessages: (_) {},
-          fetchAllBatchDelay: const Duration(milliseconds: 100),
-        );
-
-        // The first loop waits between batches when the reset happens.
-        unawaited(controller.fetchAll());
-        async.flushMicrotasks();
-        unawaited(controller.cancelAndReset());
-        async.flushMicrotasks();
-
-        // A new fetch-all starts for the next program and is still running
-        // when the old loop wakes up.
-        final Completer<void> release = Completer<void>();
-        client.fetchMoreHandler = (_) => release.future;
-        client.setHasMore(true);
-        unawaited(controller.fetchAll());
-        async.flushMicrotasks();
-        async.elapse(const Duration(milliseconds: 200));
-
-        expect(controller.isFetchingAll, isTrue);
-        expect(controller.status, TimeshiftFetchStatus.fetching);
-
-        release.complete();
-        client.setHasMore(false);
-        async.elapse(const Duration(milliseconds: 200));
-        controller.dispose();
-      });
-    });
-
     test('notifies listeners on status change', () async {
       final FakeTimeshiftClient client = FakeTimeshiftClient(
         fetchPastResult: FakeFetchResult(hasMore: false, totalFetched: 10),
       );
       final TimeshiftFetchController controller = TimeshiftFetchController(
-        isTimelineFull: () => false,
+        remainingTimelineCapacity: () => 100000,
         client: client,
         onMessages: (_) {},
       );

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
@@ -16,6 +17,7 @@ import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
+import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
@@ -134,6 +136,36 @@ void main() {
 
     expect(supervisor.status, ConnectionStatus.ended);
     expect(userStops, 1);
+  });
+
+  testWidgets('hands the extension guard to the comment screen (Issue #888)', (
+    WidgetTester tester,
+  ) async {
+    final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+      readProgramInfo:
+          ({required String programId, required String userSession}) async =>
+              throw UnimplementedError(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: ConnectionSupervisor(),
+          broadcastExtensionGuard: guard,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(inputField(), 'lv345678901');
+    await tester.pump();
+    await tester.tap(connectButton());
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<CommentScreen>(find.byType(CommentScreen))
+          .broadcastExtensionGuard,
+      same(guard),
+    );
   });
 
   testWidgets('shows and removes the reason why an ended program cannot be '
@@ -511,8 +543,8 @@ void main() {
     // `_scrollToEdge` runs in a postFrameCallback so `pumpAndSettle`
     // above guarantees the controller is already at the tail.
     final ScrollController controller = tester
-        .widget<ListView>(find.byKey(const Key('comment-list')))
-        .controller!;
+        .widget<AnchoredCommentList>(find.byKey(const Key('comment-list')))
+        .controller;
     final double extentBefore = controller.position.maxScrollExtent;
     expect(
       controller.position.pixels,
@@ -605,8 +637,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final ScrollController controller = tester
-          .widget<ListView>(find.byKey(const Key('comment-list')))
-          .controller!;
+          .widget<AnchoredCommentList>(find.byKey(const Key('comment-list')))
+          .controller;
 
       // Simulate a user dragging the list upward to read older comments.
       // A large upward swipe flips `_autoScrollEnabled` off via

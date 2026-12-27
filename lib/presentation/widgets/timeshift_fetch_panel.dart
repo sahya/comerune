@@ -7,9 +7,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
   const TimeshiftFetchPanel({
     super.key,
     required this.controller,
-    required this.onFetch500,
     required this.onFetch1000,
-    required this.onFetchAll,
+    required this.onFetch5000,
     required this.onCancel,
     required this.onRetry,
     this.isStatsOpen = false,
@@ -17,9 +16,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
   });
 
   final TimeshiftFetchController controller;
-  final VoidCallback onFetch500;
   final VoidCallback onFetch1000;
-  final VoidCallback onFetchAll;
+  final VoidCallback onFetch5000;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
 
@@ -92,14 +90,7 @@ class TimeshiftFetchPanel extends StatelessWidget {
             totalFetched,
             showsStatsButton: showsStatsButton,
           ),
-          if (isFetching && controller.isFetchingAll)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: LinearProgressIndicator(
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          if (isFetching && !controller.isFetchingAll)
+          if (isFetching)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: LinearProgressIndicator(),
@@ -211,14 +202,6 @@ class TimeshiftFetchPanel extends StatelessWidget {
         children: <Widget>[
           Expanded(
             child: _FetchButton(
-              key: const Key('timeshift-fetch-500'),
-              label: AppStrings.timeshift.fetch500,
-              onPressed: onFetch500,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _FetchButton(
               key: const Key('timeshift-fetch-1000'),
               label: AppStrings.timeshift.fetch1000,
               onPressed: onFetch1000,
@@ -227,9 +210,9 @@ class TimeshiftFetchPanel extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: _FetchButton(
-              key: const Key('timeshift-fetch-all'),
-              label: AppStrings.timeshift.fetchAll,
-              onPressed: onFetchAll,
+              key: const Key('timeshift-fetch-5000'),
+              label: AppStrings.timeshift.fetch5000,
+              onPressed: onFetch5000,
             ),
           ),
         ],

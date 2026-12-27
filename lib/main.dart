@@ -15,6 +15,7 @@ import 'application/app_update/update_prompt_store.dart';
 import 'application/app_update/version_update_checker.dart';
 import 'application/auth/oauth_auth_controller.dart';
 import 'application/auth/oauth_auth_scope.dart';
+import 'application/broadcast/broadcast_extension_guard.dart';
 import 'application/comment_post/comment_post_controller.dart';
 import 'application/filter/broadcaster_ng_migrator.dart';
 import 'application/foreground_service/foreground_service_controller.dart';
@@ -451,6 +452,17 @@ class _ComeruneAppState extends State<ComeruneApp> {
       WatchPageWebSocketUrlResolver();
   // Closed by _SessionWsClientAdapter.dispose.
   final ProgramInfoResolver _programInfoResolver = ProgramInfoResolver();
+  // Issue #888: アプリが動いている間は 1 つだけ持ち、同じ終了時刻で 2 回
+  // 延長しないための記録を保つ。
+  late final BroadcastExtensionGuard _broadcastExtensionGuard =
+      BroadcastExtensionGuard(
+        readProgramInfo:
+            ({required String programId, required String userSession}) =>
+                _programInfoResolver.resolve(
+                  lv: programId,
+                  userSession: userSession,
+                ),
+      );
   late final TimeshiftViewUriResolver _timeshiftViewUriResolver =
       TimeshiftViewUriResolver(
         watchPageResolver: _watchPageWebSocketUrlResolver,
@@ -666,7 +678,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
         }
       },
       // Issue #1068: stop once older comments would only be dropped.
-      isTimelineFull: () => _timelineStore.isAtCapacity,
+      remainingTimelineCapacity: () => _timelineStore.remainingCapacity,
     );
     _timeshiftFetchStarter = TimeshiftFetchStarter(
       enabled: kTimeshiftFetchEnabled,
@@ -968,6 +980,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
               followProgramRepository: _followProgramRepository,
               myProgramRepository: _myProgramRepository,
               broadcastControlRepository: _broadcastControlRepository,
+              broadcastExtensionGuard: _broadcastExtensionGuard,
               userAttributeStore: widget.userAttributeStore,
               broadcasterNgStore: widget.broadcasterNgStore,
               broadcasterNameStore: widget.broadcasterNameStore,
