@@ -21,8 +21,8 @@ abstract final class ConnectionAttemptTimeBudget {
   /// Program info API: from the response headers to the end of the body.
   static const Duration programInfoBody = Duration(seconds: 10);
 
-  /// The watch page, read when the program info API answers 404 or 401
-  /// (the whole fetch, every redirect included).
+  /// The watch page, read at most once when the program info API gives no
+  /// comment server (the whole fetch, every redirect included).
   static const Duration watchPageFetch = Duration(seconds: 20);
 
   /// Opening the session WebSocket.
@@ -43,8 +43,8 @@ abstract final class ConnectionAttemptTimeBudget {
   /// shorter than they are, so it is not part of [stepsTotal].
   static const Duration legacyConnect = Duration(seconds: 10);
 
-  /// Sum of the steps above on the longest path: the program info API and the
-  /// watch page give no URL, and the session WebSocket leads to NDGR.
+  /// Sum of the steps above on the longest path: the program info API gives no
+  /// URL, and the session WebSocket named by the watch page leads to NDGR.
   static Duration get stepsTotal =>
       programInfoConnect +
       programInfoResponse +

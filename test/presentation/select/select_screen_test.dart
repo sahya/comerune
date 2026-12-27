@@ -17,6 +17,7 @@ import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
+import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
@@ -542,8 +543,8 @@ void main() {
     // `_scrollToEdge` runs in a postFrameCallback so `pumpAndSettle`
     // above guarantees the controller is already at the tail.
     final ScrollController controller = tester
-        .widget<ListView>(find.byKey(const Key('comment-list')))
-        .controller!;
+        .widget<AnchoredCommentList>(find.byKey(const Key('comment-list')))
+        .controller;
     final double extentBefore = controller.position.maxScrollExtent;
     expect(
       controller.position.pixels,
@@ -636,8 +637,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final ScrollController controller = tester
-          .widget<ListView>(find.byKey(const Key('comment-list')))
-          .controller!;
+          .widget<AnchoredCommentList>(find.byKey(const Key('comment-list')))
+          .controller;
 
       // Simulate a user dragging the list upward to read older comments.
       // A large upward swipe flips `_autoScrollEnabled` off via

@@ -86,11 +86,12 @@ adb logcat -d -v time -b crash
 
 ### 接続失敗とフォールバック
 
-番組情報から接続先を得られないと、視聴 WebSocket に切り替えます。
+番組情報から接続先を得られないと、視聴 WebSocket に切り替えます。接続には、視聴ページにある認証つき URL を使います。
 
 | 区分 | キーワード | リリース | わかること |
 |---|---|---|---|
 | 必須 | `falling back to WebSocket` | × | 番組情報での接続をあきらめて、視聴 WebSocket に切り替えた。続く文言が理由（`HTTP 404` や例外の型名） |
+| 必須 | `watch page for the fallback:` | × | 切り替えのために視聴ページを読んだ結果。`resolved` なら認証つき URL を得られた。`notWatchable`（視聴できない）、`unavailable`（読めない）、`notFound`（404）なら、番組 ID だけの URL を試すが、サーバーに断られる見込み |
 | 必須 | `No program has this ID` | × | 番組情報と視聴ページがどちらも 404 だった。視聴 WebSocket は試さない |
 | 必須 | `[SessionWsClient] connect:` | ○ | 視聴 WebSocket の進み具合。下の「視聴 WebSocket の読み方」を参照 |
 | 必須 | `[FlutterError]` / `[PlatformDispatcher.onError]` | ○ | 捕捉されなかった例外 |
@@ -113,7 +114,7 @@ adb logcat -d -v time -b crash
 
 `mode=full` では、`startWatching sent` の後にコメントサーバーの接続先が届かず時間切れになっても、logcat には何も出ません。[4 章](#4-logcat-に出ないものの調べ方)のエラーコードで確かめてください。
 
-`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。リリースビルドでは `falling back to WebSocket` が出ないので、`mode=full` の行がフォールバックの手がかりになります。
+`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。`override=true` は視聴ページの認証つき URL を、`false` は番組 ID だけの URL を使ったことを表します。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。リリースビルドでは `falling back to WebSocket` が出ないので、`mode=full` の行がフォールバックの手がかりになります。
 
 ### 受信と再接続
 

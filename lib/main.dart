@@ -633,7 +633,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
       // Issue #1069: 番組情報が 404 でも視聴ページが使える終了番組があるため、
       // 404 のときは視聴ページを読む。番組情報と視聴ページがどちらも 404
       // なら、理由を案内する。
-      programInfoWatchPageLookup: WatchPageWebSocketUrlResolver(
+      // Issue #1109: 番組情報を取れないときは、視聴ページにある認証つき URL で
+      // 視聴 WebSocket につなぐ。
+      watchPageLookup: WatchPageWebSocketUrlResolver(
         fetchTimeout: ConnectionAttemptTimeBudget.watchPageFetch,
       ).resolve,
       onProgramNotFound: () {
@@ -676,7 +678,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
         }
       },
       // Issue #1068: stop once older comments would only be dropped.
-      isTimelineFull: () => _timelineStore.isAtCapacity,
+      remainingTimelineCapacity: () => _timelineStore.remainingCapacity,
     );
     _timeshiftFetchStarter = TimeshiftFetchStarter(
       enabled: kTimeshiftFetchEnabled,
@@ -1016,13 +1018,18 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   required CommentPostWsConnector commentPostConnector,
   session_impl.SessionWsChannelFactory? sessionChannelFactory,
   void Function()? onProgramNotFound,
+  String userSession = '',
+  ProgramInfoWatchPageLookup? watchPageLookup,
+  void Function(Uri? viewApiUri)? onTimeshiftDetected,
 }) => _SessionWsClientAdapter(
   lvProvider: lvProvider,
-  userSessionProvider: () async => '',
+  userSessionProvider: () async => userSession,
   programInfoResolver: programInfoResolver,
   commentPostConnector: commentPostConnector,
   sessionChannelFactory: sessionChannelFactory,
   onProgramNotFound: onProgramNotFound,
+  watchPageLookup: watchPageLookup,
+  onTimeshiftDetected: onTimeshiftDetected,
 );
 
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
@@ -1038,7 +1045,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     void Function(DateTime beginAt)? onBeginAtResolved,
     void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
     void Function(Uri? viewApiUri)? onTimeshiftDetected,
-    ProgramInfoWatchPageLookup? programInfoWatchPageLookup,
+    ProgramInfoWatchPageLookup? watchPageLookup,
     void Function()? onProgramNotFound,
     void Function()? onLoginRequiredForEndedProgram,
   }) : _lvProvider = lvProvider,
@@ -1052,7 +1059,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
        _onBeginAtResolved = onBeginAtResolved,
        _onVposBaseAtResolved = onVposBaseAtResolved,
        _onTimeshiftDetected = onTimeshiftDetected,
-       _programInfoWatchPageLookup = programInfoWatchPageLookup,
+       _watchPageLookup = watchPageLookup,
        _onProgramNotFound = onProgramNotFound,
        _onLoginRequiredForEndedProgram = onLoginRequiredForEndedProgram;
 
@@ -1070,8 +1077,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
   final void Function(DateTime vposBaseAt)? _onVposBaseAtResolved;
   final void Function(Uri? viewApiUri)? _onTimeshiftDetected;
 
-  /// Reads the watch page when programinfo answers 404 (Issue #1069).
-  final ProgramInfoWatchPageLookup? _programInfoWatchPageLookup;
+  /// Reads the watch page when programinfo fails: to tell why (Issue #1069),
+  /// and to get the WebSocket URL for the fallback (Issue #1109).
+  final ProgramInfoWatchPageLookup? _watchPageLookup;
   final void Function()? _onProgramNotFound;
 
   /// Called when programinfo answers 401 for an ended program (Issue #1064).
@@ -1125,13 +1133,23 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
     // title (and possibly viewUri) for public broadcasts without auth.
     final String userSession = await _userSessionProvider();
     throwIfSuperseded();
+    // One attempt reads the watch page at most once, so that it stays within
+    // [ConnectionAttemptTimeBudget]: the fallback below uses the page that the
+    // program info lookup has read.
+    final ProgramInfoWatchPageLookup? watchPageLookup = _watchPageLookup;
+    Future<WatchPageWebSocketUrlResult>? watchPage;
+    Future<WatchPageWebSocketUrlResult> readWatchPageOnce({
+      required String lv,
+      required String userSession,
+    }) => watchPage ??= watchPageLookup!(lv: lv, userSession: userSession);
+
     // Reported instead of the fallback's own failure (Issue #1035).
     reconnect.SessionWsConnectFailureKind? permanentFailureKind;
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
-        watchPageLookup: _programInfoWatchPageLookup,
+        watchPageLookup: watchPageLookup == null ? null : readWatchPageOnce,
       );
       throwIfSuperseded();
       // Notify callbacks in dependency order:
@@ -1257,10 +1275,45 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       throwIfSuperseded();
     }
 
-    // Fallback: traditional WebSocket handshake flow
+    // Fallback: the WebSocket handshake. The server refuses a URL that has
+    // only the program ID, so the watch page's authenticated URL is used
+    // (Issue #1109). Without one, the ID-only URL is still tried, and its
+    // failure is handled as before.
+    Uri? webSocketUrl;
+    if (watchPageLookup != null) {
+      final WatchPageWebSocketUrlResult page = await readWatchPageOnce(
+        lv: lv,
+        userSession: userSession,
+      );
+      throwIfSuperseded();
+      if (page.programEnded) {
+        // As for an ended program that programinfo does know.
+        _onTimeshiftDetected?.call(null);
+        throw const reconnect.SessionWsConnectException(
+          reconnect.SessionWsConnectFailureKind.broadcastEnded,
+        );
+      }
+      webSocketUrl = page.url;
+      appDebugLog(
+        '[SessionWsClientAdapter] watch page for the fallback: '
+        '${page.status.name}',
+      );
+      if (webSocketUrl != null) {
+        // The page lets this user watch, so a failure from here on is not
+        // about the login or the right to watch.
+        permanentFailureKind = null;
+      }
+    }
     final session_impl.SessionWsClient client = session_impl.SessionWsClient(
       lv: lv,
+      webSocketUri: webSocketUrl,
       channelFactory: _sessionChannelFactory,
+      connectHeaders: webSocketUrl == null || userSession.trim().isEmpty
+          ? null
+          : <String, String>{
+              'Cookie': 'user_session=$userSession',
+              'X-Niconico-Session': userSession,
+            },
     );
     final Completer<reconnect.SessionEndpoints> completer =
         Completer<reconnect.SessionEndpoints>();
