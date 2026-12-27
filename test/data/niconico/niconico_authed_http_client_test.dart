@@ -166,6 +166,20 @@ void main() {
         client.dispose();
       });
 
+      test('ignores error fields that are not strings', () {
+        final _TestClient client = _TestClient();
+        final NiconicoErrorFields result = client.publicParseErrorBody(
+          '{"meta":{"errorCode":1,"errorMessage":2},"data":{"message":3}}',
+          403,
+          'testOp',
+          'TestRepo',
+        );
+
+        expect(result.errorCode, 'FORBIDDEN');
+        expect(result.errorMessage, isNull);
+        client.dispose();
+      });
+
       test('handles non-JSON error body gracefully', () {
         final _TestClient client = _TestClient();
 

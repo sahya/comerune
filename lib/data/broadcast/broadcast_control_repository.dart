@@ -97,15 +97,18 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
       return const BroadcastControlResult(
         success: false,
         errorCode: BroadcastControlErrorCode.invalidParams,
+        outcome: BroadcastControlOutcome.notSent,
         errorMessage: 'minutes must be strictly positive',
       );
     }
 
     HttpClientRequest? request;
+    bool sendStarted = false;
     try {
       final Uri uri = Uri.parse('$_baseUrl/$programId/extension');
       request = await httpClient.postUrl(uri);
       setAuthHeaders(request, userSession);
+      sendStarted = true;
       request.write(jsonEncode(<String, int>{'minutes': minutes}));
 
       final HttpClientResponse response = await request.close().timeout(
@@ -113,9 +116,14 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
       );
       return await _parseResponse(response, 'extendBroadcast');
     } on TimeoutException catch (e) {
-      return _toTimeoutResult(request, e, 'extendBroadcast');
+      return _toTimeoutResult(
+        request,
+        e,
+        'extendBroadcast',
+        sendStarted: sendStarted,
+      );
     } on Exception catch (e) {
-      return _toExceptionResult(e, 'extendBroadcast');
+      return _toExceptionResult(e, 'extendBroadcast', sendStarted: sendStarted);
     }
   }
 
@@ -134,10 +142,12 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
     }
 
     HttpClientRequest? request;
+    bool sendStarted = false;
     try {
       final Uri uri = Uri.parse('$_baseUrl/$programId/segment');
       request = await httpClient.putUrl(uri);
       setAuthHeaders(request, userSession);
+      sendStarted = true;
       request.write(jsonEncode(<String, String>{'state': state}));
 
       final HttpClientResponse response = await request.close().timeout(
@@ -145,9 +155,14 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
       );
       return await _parseResponse(response, operationName);
     } on TimeoutException catch (e) {
-      return _toTimeoutResult(request, e, operationName);
+      return _toTimeoutResult(
+        request,
+        e,
+        operationName,
+        sendStarted: sendStarted,
+      );
     } on Exception catch (e) {
-      return _toExceptionResult(e, operationName);
+      return _toExceptionResult(e, operationName, sendStarted: sendStarted);
     }
   }
 
@@ -156,25 +171,54 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
   BroadcastControlResult _toTimeoutResult(
     HttpClientRequest? request,
     TimeoutException e,
-    String operationName,
-  ) {
+    String operationName, {
+    required bool sendStarted,
+  }) {
     final String message = handleTimeout(request, e, operationName, _logName);
     return BroadcastControlResult(
       success: false,
       errorCode: BroadcastControlErrorCode.networkError,
+      outcome: _outcomeOfInterrupted(sendStarted: sendStarted),
       errorMessage: message,
     );
   }
 
   /// Maps a non-timeout exception into a [BroadcastControlResult] failure,
   /// delegating the logging to the base class.
-  BroadcastControlResult _toExceptionResult(Exception e, String operationName) {
+  BroadcastControlResult _toExceptionResult(
+    Exception e,
+    String operationName, {
+    required bool sendStarted,
+  }) {
     final String message = handleException(e, operationName, _logName);
     return BroadcastControlResult(
       success: false,
       errorCode: BroadcastControlErrorCode.networkError,
+      outcome: _outcomeOfInterrupted(sendStarted: sendStarted),
       errorMessage: message,
     );
+  }
+
+  /// An operation that broke off before a response could be read. Opening the
+  /// connection sends nothing, so only a break after that is uncertain.
+  static BroadcastControlOutcome _outcomeOfInterrupted({
+    required bool sendStarted,
+  }) {
+    return sendStarted
+        ? BroadcastControlOutcome.unknown
+        : BroadcastControlOutcome.notSent;
+  }
+
+  /// A 4xx is a refusal, except 408, where the server gave up waiting. A 5xx
+  /// may come from a relay after the operation went through.
+  static BroadcastControlOutcome _outcomeOfHttpError(int statusCode) {
+    final bool isRefusal =
+        statusCode >= 400 &&
+        statusCode < 500 &&
+        statusCode != HttpStatus.requestTimeout;
+    return isRefusal
+        ? BroadcastControlOutcome.rejected
+        : BroadcastControlOutcome.unknown;
   }
 
   Future<BroadcastControlResult> _parseResponse(
@@ -214,6 +258,7 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
     return BroadcastControlResult(
       success: false,
       errorCode: error.errorCode,
+      outcome: _outcomeOfHttpError(response.statusCode),
       errorMessage: error.errorMessage,
     );
   }
@@ -235,9 +280,20 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
 
     return BroadcastControlResult(
       success: true,
-      startTime: data['start_time'] as int?,
-      endTime: data['end_time'] as int?,
+      startTime: _readEpochSeconds(data, 'start_time'),
+      endTime: _readEpochSeconds(data, 'end_time'),
     );
+  }
+
+  /// Reads a time that may be absent. Another type throws a
+  /// [FormatException], which callers report as a failure, instead of a cast
+  /// `TypeError`, which would escape them.
+  static int? _readEpochSeconds(Map<String, dynamic> data, String key) {
+    final Object? value = data[key];
+    if (value is int?) {
+      return value;
+    }
+    throw FormatException('"$key" is not an integer');
   }
 
   /// Thin wrapper around [NiconicoAuthedHttpClient.validateCallInputs]
@@ -260,12 +316,14 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
         return const BroadcastControlResult(
           success: false,
           errorCode: BroadcastControlErrorCode.invalidParams,
+          outcome: BroadcastControlOutcome.notSent,
           errorMessage: 'programId and userSession are required',
         );
       case NiconicoInputValidationStatus.malformed:
         return const BroadcastControlResult(
           success: false,
           errorCode: BroadcastControlErrorCode.malformedInput,
+          outcome: BroadcastControlOutcome.notSent,
           errorMessage: 'userSession or programId contains invalid characters',
         );
     }
