@@ -10,18 +10,15 @@ class FakeTimeshiftFetchController extends ChangeNotifier
     TimeshiftFetchStatus status = TimeshiftFetchStatus.idle,
     bool hasMore = false,
     int totalFetched = 0,
-    bool isFetchingAll = false,
     TimeshiftFetchError? lastError,
   }) : _status = status,
        _hasMore = hasMore,
        _totalFetched = totalFetched,
-       _isFetchingAll = isFetchingAll,
        _lastError = lastError;
 
   TimeshiftFetchStatus _status;
   final bool _hasMore;
   final int _totalFetched;
-  final bool _isFetchingAll;
   final TimeshiftFetchError? _lastError;
 
   /// Changes [status] and notifies listeners, like the real controller.
@@ -40,9 +37,6 @@ class FakeTimeshiftFetchController extends ChangeNotifier
   int get totalFetched => _totalFetched;
 
   @override
-  bool get isFetchingAll => _isFetchingAll;
-
-  @override
   TimeshiftFetchError? get lastError => _lastError;
 
   @override
@@ -50,9 +44,6 @@ class FakeTimeshiftFetchController extends ChangeNotifier
 
   @override
   Future<void> fetchMore(int count) async {}
-
-  @override
-  Future<void> fetchAll() async {}
 
   @override
   Future<void> cancel() async {}

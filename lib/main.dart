@@ -666,7 +666,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
         }
       },
       // Issue #1068: stop once older comments would only be dropped.
-      isTimelineFull: () => _timelineStore.isAtCapacity,
+      remainingTimelineCapacity: () => _timelineStore.remainingCapacity,
     );
     _timeshiftFetchStarter = TimeshiftFetchStarter(
       enabled: kTimeshiftFetchEnabled,
