@@ -35,6 +35,7 @@ enum ConnectionErrorCode {
   programNotFound,
   loginRequired,
   notWatchable,
+  unknownDisconnectReason,
 }
 
 enum WifiIndicatorColor { green, red }
@@ -107,6 +108,8 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
         return 'LOGIN_REQUIRED';
       case ConnectionErrorCode.notWatchable:
         return 'NOT_WATCHABLE';
+      case ConnectionErrorCode.unknownDisconnectReason:
+        return 'UNKNOWN_DISCONNECT_REASON';
     }
   }
 
@@ -114,13 +117,18 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
   ///
   /// UI はこの値に基づき「再接続ボタンで再試行できます」という誘導表示を
   /// 切り替える（Issue #639 cause 3）。[ConnectionSupervisor] は、初回接続の
-  /// 失敗を自動でやり直すかどうかも、この値で決める（Issue #1035）。
+  /// 失敗を自動でやり直すかどうかと、アプリに戻ったときに自動でつなぎ直すか
+  /// どうかも、この値で決める（Issue #1035, #1039）。
   /// 値の意味は以下の通り:
   ///
   /// - `true`: ネットワークやサーバ側の一時的な要因の可能性があり、
   ///   再接続で回復し得るエラー。確かに見分けられない失敗も含む。
   /// - `false`: 放送終了・ユーザ停止・入力値不正・番組なし・未ログインなど、
   ///   同じ操作の再試行では状況が変わらないエラー。
+  ///   [ConnectionErrorCode.unknownDisconnectReason] だけは、再接続ボタンで
+  ///   回復し得るが、自動ではやり直さないので `false`。同じアカウントの別の
+  ///   端末と、互いに追い出し合うおそれがあるため（Issue #1037）。UI は専用の
+  ///   文言で再接続ボタンを案内する。
   bool get isRetryable {
     switch (this) {
       case ConnectionErrorCode.sessionWsConnectFailed:
@@ -136,6 +144,7 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
       case ConnectionErrorCode.programNotFound:
       case ConnectionErrorCode.loginRequired:
       case ConnectionErrorCode.notWatchable:
+      case ConnectionErrorCode.unknownDisconnectReason:
         return false;
     }
   }
@@ -301,8 +310,9 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   /// Advances whenever the running connection attempt stops counting: another
   /// attempt starts, this one times out, the user stops, the broadcast ends,
-  /// or the supervisor is disposed. One connection makes many attempts, so
-  /// [_connectionGeneration] cannot tell a late one apart (Issue #1035).
+  /// the connection fails, or the supervisor is disposed. One connection makes
+  /// many attempts, so [_connectionGeneration] cannot tell a late one apart
+  /// (Issue #1035).
   int _attemptGeneration = 0;
 
   /// The [_connectionGeneration] whose reconnect loop is running, or `null`.
@@ -395,6 +405,11 @@ class ConnectionSupervisor extends ChangeNotifier {
 
   bool get canRetryFromTerminal =>
       _status == ConnectionStatus.ended || _status == ConnectionStatus.failed;
+
+  /// Whether reconnecting without the user asking is worth it: the connection
+  /// failed, and the reason may be temporary (Issue #1039).
+  bool get canReconnectAutomatically =>
+      _status == ConnectionStatus.failed && (_lastError?.isRetryable ?? false);
 
   Future<CommentPostResult> postComment({
     required String text,
@@ -746,6 +761,22 @@ class ConnectionSupervisor extends ChangeNotifier {
       case SessionWsEventType.broadcastEnded:
         endBroadcast();
         break;
+      case SessionWsEventType.unknownDisconnectReason:
+        _failForUnknownDisconnectReason();
+        break;
+    }
+  }
+
+  /// Ends the connection without reconnecting, because the reason may be that
+  /// the same account started to watch on another device: reconnecting would
+  /// drop that one, and it would drop this one again (Issue #1037).
+  void _failForUnknownDisconnectReason({String? errorDetail}) {
+    final bool transitioned = fail(
+      ConnectionErrorCode.unknownDisconnectReason,
+      errorDetail: errorDetail,
+    );
+    if (transitioned) {
+      unawaited(_disconnectAllClients());
     }
   }
 
@@ -902,6 +933,8 @@ class ConnectionSupervisor extends ChangeNotifier {
         return ConnectionErrorCode.loginRequired;
       case SessionWsConnectFailureKind.notWatchable:
         return ConnectionErrorCode.notWatchable;
+      case SessionWsConnectFailureKind.unknownDisconnectReason:
+        return ConnectionErrorCode.unknownDisconnectReason;
     }
   }
 
@@ -1078,6 +1111,11 @@ class ConnectionSupervisor extends ChangeNotifier {
             endBroadcast(errorDetail: failure.errorDetail);
             return false;
           }
+          if (failure.errorCode ==
+              ConnectionErrorCode.unknownDisconnectReason) {
+            _failForUnknownDisconnectReason(errorDetail: failure.errorDetail);
+            return false;
+          }
           _lastError = failure.errorCode;
           _lastErrorDetail = _normalizeErrorDetail(failure.errorDetail);
           if (_status != ConnectionStatus.reconnecting) {
@@ -1184,7 +1222,9 @@ class ConnectionSupervisor extends ChangeNotifier {
   }
 
   bool _shouldSuppressReconnect() =>
-      _status == ConnectionStatus.stopped || _status == ConnectionStatus.ended;
+      _status == ConnectionStatus.stopped ||
+      _status == ConnectionStatus.ended ||
+      _status == ConnectionStatus.failed;
 
   bool _transitionTo(
     ConnectionStatus next, {
@@ -1222,7 +1262,9 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
 
     // Before the listeners run, because one of them may start a new attempt.
-    if (next == ConnectionStatus.stopped || next == ConnectionStatus.ended) {
+    if (next == ConnectionStatus.stopped ||
+        next == ConnectionStatus.ended ||
+        next == ConnectionStatus.failed) {
       _attemptGeneration += 1;
     }
 
