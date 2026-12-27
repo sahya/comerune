@@ -5511,10 +5511,11 @@ void main() {
         expect(latestButton, findsOneWidget);
 
         // The added comments are right above.
-        controllerOf(tester).jumpTo(0);
-        await tester.pump();
-        await tester.drag(list, const Offset(0, 200));
-        await tester.pumpAndSettle();
+        while (row(5999).evaluate().isEmpty) {
+          expect(firstVisible(tester, 1000, 6300), greaterThan(5999));
+          await tester.drag(list, const Offset(0, 300));
+          await tester.pumpAndSettle();
+        }
         expect(row(5999), findsOneWidget);
         expect(
           tester.getRect(row(5999)).top,
@@ -5646,6 +5647,54 @@ void main() {
         await tester.tap(find.byKey(const Key('sort-toggle-button')));
         await tester.pumpAndSettle();
         expect(row(899), findsOneWidget);
+      });
+
+      testWidgets('leave the way back to the latest short after reading far '
+          'up', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(2700, 3000),
+        );
+        host.replaceMessages(messages(0, 3000));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, 1500));
+        await tester.pumpAndSettle();
+        controllerOf(tester).jumpTo(-50000);
+        await tester.pumpAndSettle();
+        expect(firstVisible(tester, 0, 3000), lessThan(1500));
+
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(row(2999).hitTestable(), findsOneWidget);
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
+      });
+
+      testWidgets('leave the way back to the latest short in a newest-first '
+          'list too', (WidgetTester tester) async {
+        final _CommentScreenHostState host = await pumpHost(
+          tester,
+          messages(2700, 3000),
+        );
+        await tester.tap(find.byKey(const Key('sort-toggle-button')));
+        await tester.pumpAndSettle();
+        host.replaceMessages(messages(0, 3000));
+        await tester.pumpAndSettle();
+        await tester.drag(list, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        controllerOf(tester).jumpTo(50000);
+        await tester.pumpAndSettle();
+        expect(row(2999), findsNothing);
+
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(tester.getRect(row(2999)).top, lessThan(200));
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
       });
     });
 
@@ -6081,16 +6130,22 @@ void main() {
         expect(statsButtonSaying('統計を見る'), findsOneWidget);
       });
 
-      testWidgets('the chart goes to a minute above and below where older '
-          'comments were added (#1068)', (WidgetTester tester) async {
-        // One comment per second, oldest first.
-        List<AppMessage> messages(int from, int to) => <AppMessage>[
-          for (int i = from; i < to; i++)
+      testWidgets('the chart goes to the tapped minute and the button back to '
+          'the latest, without laying out the comments between (#1068)', (
+        WidgetTester tester,
+      ) async {
+        // One comment per second, oldest first. The heights differ, and by
+        // more in the older half, so a guess from the rows on the screen
+        // would be far off.
+        const int count = 3000;
+        List<AppMessage> messages(int from) => <AppMessage>[
+          for (int i = from; i < count; i++)
             AppMessage(
               id: 'minute-$i',
               timestamp: DateTime(2026, 3, 22, 12).add(Duration(seconds: i)),
               userId: 'user-1',
-              content: 'comment-$i.',
+              content:
+                  'comment-$i.${'long ' * (i * 7 % 10 * (i < 1500 ? 9 : 3))}',
               type: AppMessageType.chat,
             ),
         ];
@@ -6098,11 +6153,11 @@ void main() {
         final FakeTimeshiftFetchController controller =
             FakeTimeshiftFetchController();
         addTearDown(controller.dispose);
-        for (final int from in <int>[600, 0]) {
+        for (final int from in <int>[2400, 0]) {
           await tester.pumpWidget(
             _buildScreen(
               supervisor: supervisor,
-              messages: messages(from, 900),
+              messages: messages(from),
               timeshiftFetchController: controller,
             ),
           );
@@ -6111,6 +6166,8 @@ void main() {
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pump();
         await finishFetch(tester, controller);
+        final Finder list = find.byKey(const Key('comment-list'));
+        Finder row(int i) => find.textContaining('comment-$i.');
 
         Future<void> goToMinute(int minute) async {
           await tester.tap(statsButton);
@@ -6123,14 +6180,66 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        for (final int minute in <int>[0, 2, 8, 12]) {
-          await goToMinute(minute);
+        for (final int minute in <int>[0, 2, 25, 45, 1]) {
+          final int built = await _countCommentRowBuilds(
+            () => goToMinute(minute),
+          );
+          expect(row(minute * 60), findsOneWidget, reason: 'minute $minute');
           expect(
-            find.textContaining('comment-${minute * 60}.').hitTestable(),
-            findsOneWidget,
+            tester.getRect(row(minute * 60)).top,
+            inInclusiveRange(
+              tester.getRect(list).top,
+              tester.getRect(list).top + 20,
+            ),
             reason: 'minute $minute',
           );
+          expect(built, lessThan(1000), reason: 'minute $minute');
         }
+
+        final Finder latestButton = find.byKey(
+          const Key('scroll-to-latest-button'),
+        );
+        final int built = await _countCommentRowBuilds(() async {
+          await tester.tap(latestButton);
+          await tester.pumpAndSettle();
+        });
+        expect(row(count - 1).hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(row(count - 1)).bottom,
+          greaterThan(tester.getRect(list).bottom - 40),
+        );
+        expect(built, lessThan(1000));
+        expect(latestButton, findsNothing);
+
+        // Too close to the end to be at the top.
+        await goToMinute(49);
+        expect(row(49 * 60).hitTestable(), findsOneWidget);
+      });
+
+      testWidgets('the chart does not stop following new comments when all '
+          'of them fit on the screen (#1068)', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+        await tester.tap(statsButton);
+        await tester.pump();
+        tester
+            .widget<CommentLogStatsPanel>(find.byKey(const Key('stats-panel')))
+            .onBarTapped!(0);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('scroll-to-latest-button')), findsNothing);
       });
 
       testWidgets('the stats count the comments of a later fetch, whether '
@@ -10037,6 +10146,23 @@ class _NicknameCommentScreenHostState
       ),
     );
   }
+}
+
+/// How many comment rows [action] builds. Going through thousands of rows to
+/// get somewhere freezes the app for seconds (Issue #1068).
+Future<int> _countCommentRowBuilds(Future<void> Function() action) async {
+  int count = 0;
+  debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+    if (element.widget.runtimeType.toString() == '_CommentRow') {
+      count += 1;
+    }
+  };
+  try {
+    await action();
+  } finally {
+    debugOnRebuildDirtyWidget = null;
+  }
+  return count;
 }
 
 class _CommentScreenHost extends StatefulWidget {

@@ -773,8 +773,13 @@ class _CommentScreenState extends State<CommentScreen>
   /// The row scroll offset 0 belongs to, as of the last build.
   int _listAnchorIndex = 0;
 
-  /// The oldest message seen by [initState] or the last [didUpdateWidget].
-  String? _lastObservedOldestMessageId;
+  /// Replaced to go somewhere else in the list without laying out the rows
+  /// between. See [AnchoredCommentList.anchorKey].
+  GlobalKey _listAnchorKey = GlobalKey();
+
+  /// How many screens away the end of the list may be to scroll there. From
+  /// further away, going through the rows between would freeze the app.
+  static const double _maxAnimatedScreens = 3;
 
   late ConnectionStatus _lastStatus;
   bool _autoScrollEnabled = true;
@@ -1298,7 +1303,6 @@ class _CommentScreenState extends State<CommentScreen>
     // message lands at the tail.
     if (widget.messages.isNotEmpty) {
       _lastAutoScrollObservedLastId = widget.messages.last.id;
-      _lastObservedOldestMessageId = widget.messages.first.id;
     }
 
     // Issue #670: seed the shared "did a new tail arrive?" cursor with the
@@ -1693,30 +1697,6 @@ class _CommentScreenState extends State<CommentScreen>
           }
         });
       }
-    }
-
-    // Issue #1068: a list this short has no anchor, so older comments push
-    // the newest one off the screen. Follow it when auto-scroll is on.
-    final String? currentOldestId = widget.messages.isNotEmpty
-        ? widget.messages.first.id
-        : null;
-    final bool hasOlderMessages =
-        _lastObservedOldestMessageId != null &&
-        currentOldestId != null &&
-        currentOldestId != _lastObservedOldestMessageId;
-    _lastObservedOldestMessageId = currentOldestId;
-    if (hasOlderMessages &&
-        !hasNewLatestMessage &&
-        _sortOrder == CommentSortOrder.ascending &&
-        _listAnchor.rowCount < CommentListAnchor.minimumRowsBelow &&
-        _autoScrollEnabled &&
-        !_touchActive &&
-        !_isSearching) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _scrollToEdge(animated: false);
-        }
-      });
     }
   }
 
@@ -3518,12 +3498,20 @@ class _CommentScreenState extends State<CommentScreen>
           // Search results are a list of their own, and newest-first lists
           // get older comments at the end, so neither needs an anchor. Until
           // something is typed, search shows the same list as before.
-          final bool showsSearchResults =
-              _isSearching && _normalizedSearchQuery.isNotEmpty;
-          _listAnchorIndex =
-              showsSearchResults || _sortOrder == CommentSortOrder.descending
-              ? 0
-              : _listAnchor.resolve(sortedMessages);
+          _listAnchorIndex = _usesListAnchor
+              ? _listAnchor.resolve(sortedMessages)
+              : 0;
+          if (_usesListAnchor &&
+              _listAnchor.wasLost &&
+              _autoScrollEnabled &&
+              !_isSearching) {
+            // E.g. older comments were added to a list too short to anchor.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _autoScrollEnabled && !_touchActive) {
+                _scrollToEdge(animated: false);
+              }
+            });
+          }
           final bool showSearchEmptyState =
               _isSearching &&
               _normalizedSearchQuery.isNotEmpty &&
@@ -3860,6 +3848,7 @@ class _CommentScreenState extends State<CommentScreen>
                                     key: const Key('comment-list'),
                                     controller: _scrollController,
                                     anchorIndex: _listAnchorIndex,
+                                    anchorKey: _listAnchorKey,
                                     itemCount: sortedMessages.length,
                                     itemBuilder:
                                         (BuildContext context, int index) {
@@ -6078,23 +6067,71 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    // Rows are measured only when shown, so go by their average height. A
-    // fixed guess would add up over the thousands of rows that can be between
-    // the anchor and the target.
-    final ScrollPosition position = _scrollController.position;
-    final double averageRowHeight = position.extentTotal / sorted.length;
-    // Rows above the anchor have negative offsets.
-    final double targetOffset =
-        ((targetIndex - _listAnchorIndex) * averageRowHeight).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
+    if (!_usesListAnchor) {
+      // Estimate position: each comment row is roughly commentFontSize * 2.5.
+      final double estimatedRowHeight = widget.commentFontSize * 2.5;
+      final double targetOffset = (targetIndex * estimatedRowHeight).clamp(
+        0.0,
+        _scrollController.position.maxScrollExtent,
+      );
+      _scrollController.animateTo(
+        targetOffset,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+      return;
+    }
 
-    _scrollController.animateTo(
-      targetOffset,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
+    // Otherwise the next comment would take the reader back to the latest.
+    _autoScrollEnabled = false;
+    _restartListAt(sorted, targetIndex);
+    _settleAt(
+      () => AnchoredCommentList.offsetOfRow(
+        _listAnchorKey,
+        targetIndex - _listAnchorIndex,
+      ),
     );
+  }
+
+  bool get _showsSearchResults =>
+      _isSearching && _normalizedSearchQuery.isNotEmpty;
+
+  bool get _usesListAnchor =>
+      _sortOrder == CommentSortOrder.ascending && !_showsSearchResults;
+
+  /// Shows [messages] from the row at [index], or from one a little before it
+  /// near the end of the list, without laying out the rows on the way.
+  void _restartListAt(List<AppMessage> messages, int index) {
+    setState(() {
+      _listAnchorKey = GlobalKey();
+      if (_usesListAnchor) {
+        _listAnchor.moveTo(messages, index);
+      }
+    });
+    _scrollController.jumpTo(0);
+  }
+
+  /// Jumps to [target] after the next frame, and again while laying out the
+  /// rows there shows that it was not quite the right place.
+  void _settleAt(double? Function() target, {int attempts = 5}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients || _touchActive) {
+        return;
+      }
+      final ScrollPosition position = _scrollController.position;
+      final double? offset = target()?.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (offset == null || (offset - position.pixels).abs() < 0.5) {
+        _checkAutoScrollResume();
+        return;
+      }
+      _scrollController.jumpTo(offset);
+      if (attempts > 1) {
+        _settleAt(target, attempts: attempts - 1);
+      }
+    });
   }
 
   Future<void> _saveLogManual() async {
@@ -6375,19 +6412,47 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final double offset = _sortOrder == CommentSortOrder.ascending
-        ? _scrollController.position.maxScrollExtent
-        : 0;
+    final ScrollPosition position = _scrollController.position;
+    final bool ascending = _sortOrder == CommentSortOrder.ascending;
+    double edge() => ascending ? position.maxScrollExtent : 0;
+
+    final double distance = (edge() - position.pixels).abs();
+    if (distance > position.viewportDimension * _maxAnimatedScreens &&
+        !_showsSearchResults) {
+      final List<AppMessage> messages = widget.messages
+          .where(_shouldDisplayMessage)
+          .toList(growable: false);
+      if (messages.isNotEmpty) {
+        _restartListAt(messages, messages.length - 1);
+        if (ascending) {
+          _settleAt(edge);
+        }
+        return;
+      }
+    }
 
     if (!animated) {
-      _scrollController.jumpTo(offset);
+      _scrollController.jumpTo(edge());
+      _settleAt(edge);
       return;
     }
 
-    _scrollController.animateTo(
-      offset,
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
+    unawaited(
+      _scrollController
+          .animateTo(
+            edge(),
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          )
+          .then((_) {
+            // The end was a guess until the last rows were laid out.
+            if (mounted &&
+                _autoScrollEnabled &&
+                _scrollController.hasClients &&
+                !_scrollController.position.isScrollingNotifier.value) {
+              _settleAt(edge);
+            }
+          }),
     );
   }
 

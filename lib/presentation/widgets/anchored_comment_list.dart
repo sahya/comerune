@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../domain/models/app_message.dart';
 
@@ -17,14 +20,15 @@ class CommentListAnchor {
   DateTime? _anchor;
   DateTime? _oldest;
 
-  /// How many rows the last call to [resolve] was given.
-  int get rowCount => _rowCount;
-  int _rowCount = 0;
+  /// Whether the last call to [resolve] had to give up the row it measured
+  /// from, so that the rows on the screen are no longer the same ones.
+  bool get wasLost => _wasLost;
+  bool _wasLost = false;
 
   /// The index in [messages] (oldest first) to measure the scroll position
   /// from. Calling it again with the same list gives the same result.
   int resolve(List<AppMessage> messages) {
-    _rowCount = messages.length;
+    _wasLost = false;
     if (messages.isEmpty) {
       // Another program, or the list was cleared.
       _anchor = null;
@@ -33,20 +37,39 @@ class CommentListAnchor {
     }
     final DateTime? anchor = _anchor ?? _oldest;
     _oldest = messages.first.timestamp;
-    if (anchor == null || !messages.first.timestamp.isBefore(anchor)) {
+    if (anchor == null) {
       return 0;
     }
-    // By time, not by id: the anchored comment itself may have been hidden
-    // or dropped, and the next one is then as good.
+    final int index = _indexAt(messages, anchor);
+    if (index <= _lastIndexFor(messages)) {
+      if (index > 0) {
+        _anchor = anchor;
+      }
+      return index;
+    }
+    _wasLost = true;
+    return moveTo(messages, index);
+  }
+
+  /// Measures from the row at [index] in [messages] from now on, or from the
+  /// closest one before it that has enough rows below. Returns its index.
+  int moveTo(List<AppMessage> messages, int index) {
+    final int allowed = math.min(index, _lastIndexFor(messages));
+    final DateTime anchor = messages[allowed].timestamp;
+    _anchor = anchor;
+    return _indexAt(messages, anchor);
+  }
+
+  static int _lastIndexFor(List<AppMessage> messages) =>
+      math.max(0, messages.length - minimumRowsBelow);
+
+  /// By time, not by id: the anchored comment itself may have been hidden or
+  /// dropped, and the next one is then as good.
+  static int _indexAt(List<AppMessage> messages, DateTime anchor) {
     final int index = messages.indexWhere(
       (AppMessage message) => !message.timestamp.isBefore(anchor),
     );
-    if (index < 0 || messages.length - index < minimumRowsBelow) {
-      _anchor = null;
-      return 0;
-    }
-    _anchor = anchor;
-    return index;
+    return index < 0 ? messages.length : index;
   }
 }
 
@@ -60,15 +83,49 @@ class AnchoredCommentList extends StatelessWidget {
     required this.controller,
     required this.itemCount,
     required this.itemBuilder,
+    required this.anchorKey,
     this.anchorIndex = 0,
   });
-
-  static const Key _anchorSliverKey = ValueKey<String>('comment-list-anchor');
 
   final ScrollController controller;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
   final int anchorIndex;
+
+  /// Stands for the rows laid out so far. Laying out a list starts from the
+  /// rows it already has and goes through every row up to the new position. A
+  /// new key drops them, so that going to offset 0 needs none of the rows
+  /// between.
+  final GlobalKey anchorKey;
+
+  /// The scroll offset that puts the row [rowsBelowAnchor] rows below the
+  /// anchor at the top of the list. Exact if that row is laid out, otherwise a
+  /// guess from the closest one that is. Null before the first layout.
+  static double? offsetOfRow(GlobalKey anchorKey, int rowsBelowAnchor) {
+    final RenderObject? padding = anchorKey.currentContext?.findRenderObject();
+    final RenderSliver? rows = padding is RenderSliverPadding
+        ? padding.child
+        : null;
+    if (rows is! RenderSliverMultiBoxAdaptor) {
+      return null;
+    }
+    final RenderBox? first = rows.firstChild;
+    final RenderBox? last = rows.lastChild;
+    if (first == null || last == null) {
+      return null;
+    }
+    double offsetOf(RenderBox child) =>
+        RenderAbstractViewport.of(child).getOffsetToReveal(child, 0).offset;
+    RenderBox closest = first;
+    while (rows.indexOf(closest) < rowsBelowAnchor && closest != last) {
+      closest = rows.childAfter(closest)!;
+    }
+    final double averageHeight =
+        (offsetOf(last) + last.size.height - offsetOf(first)) /
+        (rows.indexOf(last) - rows.indexOf(first) + 1);
+    return offsetOf(closest) +
+        (rowsBelowAnchor - rows.indexOf(closest)) * averageHeight;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -81,11 +138,12 @@ class AnchoredCommentList extends StatelessWidget {
       removeBottom: true,
       child: CustomScrollView(
         controller: controller,
-        center: _anchorSliverKey,
+        center: anchorKey,
         semanticChildCount: itemCount,
         slivers: <Widget>[
           // Grows upward: its first child is the row just above the anchor.
           SliverPadding(
+            key: ObjectKey(anchorKey),
             padding: EdgeInsets.only(top: anchorIndex > 0 ? padding.top : 0),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
@@ -98,7 +156,7 @@ class AnchoredCommentList extends StatelessWidget {
             ),
           ),
           SliverPadding(
-            key: _anchorSliverKey,
+            key: anchorKey,
             padding: EdgeInsets.only(
               top: anchorIndex > 0 ? 0 : padding.top,
               bottom: padding.bottom,

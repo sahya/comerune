@@ -22,14 +22,39 @@ void main() {
       expect(anchor.resolve(_messages(0, 750)), 500);
     });
 
-    test('does not anchor when too few rows would be below, and anchors at '
-        'the next batch once there are enough', () {
+    test('goes back to the last row with enough rows below it, and says so, '
+        'when there are too few', () {
       final CommentListAnchor anchor = CommentListAnchor();
-      const int few = CommentListAnchor.minimumRowsBelow - 1;
-      anchor.resolve(_messages(500, 500 + few));
+      const int enough = CommentListAnchor.minimumRowsBelow;
+      anchor.resolve(_messages(500, 503));
+      expect(anchor.wasLost, isFalse);
 
-      expect(anchor.resolve(_messages(400, 500 + few)), 0);
-      expect(anchor.resolve(_messages(300, 500 + few)), 100);
+      // Not enough in the whole list.
+      expect(anchor.resolve(_messages(450, 503)), 0);
+      expect(anchor.wasLost, isTrue);
+
+      expect(anchor.resolve(_messages(300, 503)), 203 - enough);
+      expect(anchor.wasLost, isTrue);
+
+      // The same list again, and older comments above that row.
+      expect(anchor.resolve(_messages(300, 503)), 203 - enough);
+      expect(anchor.wasLost, isFalse);
+      expect(anchor.resolve(_messages(0, 503)), 503 - enough);
+      expect(anchor.wasLost, isFalse);
+    });
+
+    test('moves to another row, but not too close to the end', () {
+      final CommentListAnchor anchor = CommentListAnchor();
+      const int enough = CommentListAnchor.minimumRowsBelow;
+      final List<AppMessage> messages = _messages(0, 700);
+
+      expect(anchor.moveTo(messages, 40), 40);
+      expect(anchor.resolve(messages), 40);
+      expect(anchor.moveTo(messages, 699), 700 - enough);
+      expect(anchor.resolve(messages), 700 - enough);
+      expect(anchor.moveTo(messages, 0), 0);
+      expect(anchor.resolve(messages), 0);
+      expect(anchor.wasLost, isFalse);
     });
 
     test('uses the next comment when the anchored one is gone', () {
@@ -67,6 +92,7 @@ void main() {
             ),
             child: AnchoredCommentList(
               controller: controller,
+              anchorKey: GlobalKey(),
               itemCount: 60,
               anchorIndex: 20,
               itemBuilder: (BuildContext context, int index) {
@@ -101,6 +127,7 @@ void main() {
         MaterialApp(
           home: AnchoredCommentList(
             controller: controller,
+            anchorKey: GlobalKey(),
             itemCount: 40,
             anchorIndex: 20,
             itemBuilder: (_, int index) =>
