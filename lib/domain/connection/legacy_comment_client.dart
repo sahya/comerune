@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 
+import '../../app_logging.dart';
 import '../models/app_message.dart';
 import '../normalization/message_normalizer.dart';
 
@@ -74,6 +75,11 @@ class LegacyCommentClient {
         name: 'LegacyCommentClient',
         error: error,
         stackTrace: stackTrace,
+      );
+      // Only the type: the text can hold the URL.
+      appErrorLog(
+        name: 'LegacyCommentClient',
+        message: 'Legacy websocket connect failed: ${error.runtimeType}',
       );
       _emitError(
         LegacyCommentClientError(
@@ -148,6 +154,10 @@ class LegacyCommentClient {
       name: 'LegacyCommentClient',
       error: error,
       stackTrace: stackTrace,
+    );
+    appErrorLog(
+      name: 'LegacyCommentClient',
+      message: 'Legacy websocket stream failed: ${error.runtimeType}',
     );
 
     _emitError(

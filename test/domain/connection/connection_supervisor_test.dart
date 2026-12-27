@@ -14,6 +14,7 @@ import 'package:comerune/domain/connection/ndgr_stall_detector.dart';
 
 import '../../helpers/fake_legacy_web_socket.dart';
 import '../../helpers/fake_session_ws_channel.dart';
+import '../../helpers/recording_settings_store.dart';
 
 void main() {
   group('ConnectionSupervisor', () {
@@ -346,6 +347,70 @@ void main() {
 
       expect(supervisor.lastReceivedAt, DateTime(2026, 5, 1, 10, 0, 0));
       expect(notifyCount, 1);
+    });
+
+    test('logs one line per status change, without the error detail '
+        '(#334)', () async {
+      final FakeNdgrClient ndgrClient = FakeNdgrClient(
+        connectResults: <bool>[true, false, true],
+      );
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: FakeSessionWsClient(
+          endpointsQueue: <SessionEndpoints>[
+            SessionEndpoints(
+              ndgrViewApiUri: Uri.parse('https://example.com/view?key=secret'),
+            ),
+          ],
+          connectExceptions: <Object>[
+            SessionWsConnectException(
+              SessionWsConnectFailureKind.connectFailed,
+              cause: StateError('secret'),
+            ),
+          ],
+        ),
+        ndgrClient: ndgrClient,
+        legacyCommentClient: FakeLegacyCommentClient(),
+        delayExecutor: (_) async {},
+        jitterProvider: (_) => Duration.zero,
+      );
+      addTearDown(supervisor.dispose);
+
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        await _startAndDrain(supervisor);
+        // Neither a message nor a failed attempt that keeps the status adds a
+        // line.
+        ndgrClient
+          ..emitLiveMessage()
+          ..emitLiveMessage();
+        await _drainEventLoop();
+        await supervisor.onNdgrStreamStalled();
+        supervisor.stopByUser();
+        // Rejected, so the status does not change.
+        supervisor.onSessionWsConnected();
+        await _drainEventLoop();
+      });
+
+      const String prefix = '[ConnectionSupervisor] status: ';
+      expect(logs, <String>[
+        '${prefix}IDLE -> CONNECTING_SESSION_WS '
+            '(reconnects=0, firstConnectRetries=0)',
+        '${prefix}CONNECTING_SESSION_WS -> RECONNECTING '
+            '(reconnects=0, firstConnectRetries=1, '
+            'error=SESSION_WS_CONNECT_FAILED)',
+        '${prefix}RECONNECTING -> CONNECTING_SESSION_WS '
+            '(reconnects=0, firstConnectRetries=1)',
+        '${prefix}CONNECTING_SESSION_WS -> RESOLVING_ENDPOINTS '
+            '(reconnects=0, firstConnectRetries=1)',
+        '${prefix}RESOLVING_ENDPOINTS -> STREAMING_NDGR '
+            '(reconnects=0, firstConnectRetries=0)',
+        '${prefix}STREAMING_NDGR -> RECONNECTING '
+            '(reconnects=0, firstConnectRetries=0, error=NDGR_STREAM_FAILED)',
+        '${prefix}RECONNECTING -> STREAMING_NDGR '
+            '(reconnects=2, firstConnectRetries=0)',
+        '${prefix}STREAMING_NDGR -> STOPPED '
+            '(reconnects=2, firstConnectRetries=0, error=USER_STOPPED)',
+      ]);
     });
 
     test(

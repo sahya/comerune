@@ -177,6 +177,13 @@ class NdgrClient {
         error: error,
         stackTrace: stackTrace,
       );
+      // Only the type: the text can hold the URL.
+      appErrorLog(
+        name: 'NdgrClient',
+        message:
+            'NDGR stream failed: ${error.runtimeType} '
+            '(connected=$_hasEmittedConnected)',
+      );
       rethrow;
     } finally {
       _stopStallTimer();
@@ -482,6 +489,11 @@ class NdgrClient {
           ));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      appErrorLog(
+        name: 'NdgrClient',
+        message:
+            'NDGR request failed: HTTP ${response.statusCode} (phase=$phase)',
+      );
       throw HttpException(
         'NDGR $phase request failed with status ${response.statusCode}',
         uri: uri,
@@ -516,6 +528,10 @@ class NdgrClient {
 
       if (_stallDetector.shouldNotifyStall()) {
         final Duration elapsed = _stallDetector.elapsedSinceLastReceived()!;
+        appErrorLog(
+          name: 'NdgrClient',
+          message: 'NDGR stream stalled: no data for ${elapsed.inSeconds}s',
+        );
         _eventsController.add(NdgrClientEvent.stalled(elapsed));
       }
     });
