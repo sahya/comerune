@@ -398,6 +398,19 @@ void main() {
       );
     });
 
+    test('returns the limit message for EXTENSION_LIMIT', () {
+      expect(
+        broadcastControlErrorMessage(
+          '延長',
+          const BroadcastControlResult(
+            success: false,
+            errorCode: BroadcastControlErrorCode.extensionLimit,
+          ),
+        ),
+        'これ以上延長できません',
+      );
+    });
+
     test('returns not-found message for NOT_FOUND', () {
       expect(
         broadcastControlErrorMessage(

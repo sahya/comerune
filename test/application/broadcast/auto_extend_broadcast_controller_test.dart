@@ -492,6 +492,45 @@ void main() {
         });
       });
 
+      test('a refusal because of the limit is told apart, until the end time '
+          'moves', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..respond = (_) => _limited;
+          final _Host host = _Host(async, server);
+
+          host.update();
+          async.elapse(const Duration(minutes: 29));
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['上限']);
+          expect(host.results.single.outcome, AutoExtendOutcome.limitReached);
+          expect(host.results.single.endAt, server.endAt);
+          expect(host.controller.status.endAt, server.endAt);
+
+          // The limit does not stop another try, whose answer may differ.
+          server.respond = (_) => _refused;
+          host.update(enabled: false);
+          host.update();
+          async.elapse(Duration.zero);
+          expect(server.sends, hasLength(2));
+          expect(host.contents.last, '失敗');
+          expect(host.phase, AutoExtendPhase.failed);
+
+          server.respond = (_) => _limited;
+          host.update(enabled: false);
+          host.update();
+          async.elapse(Duration.zero);
+          expect(host.phase, AutoExtendPhase.limitReached);
+          server
+            ..endAt = server.endAt.add(_thirtyMinutes)
+            ..respond = (_) => _refused;
+          host.update(endAt: server.endAt);
+          expect(host.phase, AutoExtendPhase.scheduled);
+          async.elapse(_thirtyMinutes);
+          expect(host.phase, AutoExtendPhase.failed);
+        });
+      });
+
       test('a refusal after an unknown result does not count as failed', () {
         fakeAsync((FakeAsync async) {
           final FakeBroadcastServer server = FakeBroadcastServer(async);
@@ -878,6 +917,8 @@ void main() {
             <AutoExtendPhase, void Function(FakeBroadcastServer)>{
               AutoExtendPhase.failed: (FakeBroadcastServer s) =>
                   s.respond = (_) => _refused,
+              AutoExtendPhase.limitReached: (FakeBroadcastServer s) =>
+                  s.respond = (_) => _limited,
               AutoExtendPhase.unconfirmed: (FakeBroadcastServer s) =>
                   s.respond = (_) => _unknown,
               AutoExtendPhase.ended: (FakeBroadcastServer s) =>
@@ -1016,6 +1057,12 @@ const BroadcastControlResult _refused = BroadcastControlResult(
   outcome: BroadcastControlOutcome.rejected,
 );
 
+const BroadcastControlResult _limited = BroadcastControlResult(
+  success: false,
+  errorCode: BroadcastControlErrorCode.extensionLimit,
+  outcome: BroadcastControlOutcome.rejected,
+);
+
 /// The comment screen's side: owns a controller and records what it reports.
 class _Host {
   _Host(
@@ -1038,6 +1085,7 @@ class _Host {
       onResult: results.add,
       successMessageBuilder: (int minutes, _) => '成功 +$minutes 分',
       failureMessageBuilder: (_) => '失敗',
+      limitMessageBuilder: (_) => '上限',
       unconfirmedMessage: '確認できません',
       startMessageBuilder: tellsStart
           ? (DateTime? extendAt) =>

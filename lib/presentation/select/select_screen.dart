@@ -284,6 +284,11 @@ class _SelectScreenState extends State<SelectScreen>
   String? _followBroadcasterIconUrl;
   DateTime? _followBeginAt;
   final ValueNotifier<bool?> _loginStateNotifier = ValueNotifier<bool?>(null);
+
+  /// Passed to [CommentScreen.ownOnAirProgramId].
+  final ValueNotifier<String?> _ownOnAirLvNotifier = ValueNotifier<String?>(
+    null,
+  );
   List<FollowProgram> _followPrograms = const <FollowProgram>[];
   FollowProgram? _myProgram;
   Timer? _followRefreshTimer;
@@ -441,6 +446,7 @@ class _SelectScreenState extends State<SelectScreen>
     // is on its way out and we cannot await in dispose().
     unawaited(_flushPendingUserAttributeWrites());
     _loginStateNotifier.dispose();
+    _ownOnAirLvNotifier.dispose();
     _userAttrNotifier.dispose();
     _broadcasterNgNotifier.dispose();
     _settingsNotifier.removeListener(_syncPlayRemainingAfterEndedSink);
@@ -1012,6 +1018,7 @@ class _SelectScreenState extends State<SelectScreen>
           broadcastControlRepository: widget.broadcastControlRepository,
           broadcastExtensionGuard: widget.broadcastExtensionGuard,
           autoExtendBackground: widget.autoExtendBackground,
+          ownOnAirProgramId: _ownOnAirLvNotifier,
           // Issue #767: hand the in-memory snapshot of the previous
           // broadcast (if any) to the comment screen so its status
           // detail view can surface a "直前の統計を見る" entry. The
@@ -1952,6 +1959,9 @@ class _SelectScreenState extends State<SelectScreen>
       setState(() {
         _myProgram = program;
       });
+      _ownOnAirLvNotifier.value = program != null && program.canEnd
+          ? program.programId
+          : null;
     } on Object catch (e) {
       // Catch Object (not just Exception) to match the safety net in
       // _fetchAllPrograms and ensure Error types are also logged here

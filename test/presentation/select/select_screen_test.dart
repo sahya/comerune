@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/broadcast/auto_extend_background.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
+import 'package:comerune/application/comment_post/comment_post_controller.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
+import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
+import 'package:comerune/data/comment/live_comment_repository.dart';
+import 'package:comerune/data/connection/program_info_resolver.dart';
 import 'package:comerune/data/follow/favorite_user_live_checker.dart';
 import 'package:comerune/domain/models/follow_program.dart';
 import 'package:comerune/data/follow/follow_program_repository.dart';
@@ -3378,6 +3382,187 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
+    group('opened before it starts (Issue #888)', () {
+      final FollowProgram started = FollowProgram(
+        programId: 'lv100',
+        title: '自分の放送',
+        providerName: '自分',
+        isOwnBroadcast: true,
+        status: ProgramStatus.onAir,
+      );
+
+      /// Opens lv100 while the server lists no own program on air. Returns
+      /// what the list reads and what the comment screen reads.
+      Future<(_FakeMyProgramRepository, _FakeMyProgramRepository)> open(
+        WidgetTester tester, {
+        AutoExtendBackground? autoExtendBackground,
+        VoidCallback? onReadProgramInfo,
+      }) async {
+        final SettingsStore settingsStore = SharedPreferencesSettingsStore(
+          prefs: InMemorySharedPreferences(),
+        );
+        final InMemoryUserSessionStore userSessionStore =
+            InMemoryUserSessionStore();
+        await userSessionStore.save('test_session');
+        await settingsStore.save(
+          AppSettings.defaults.copyWith(autoExtendBroadcastEnabled: true),
+        );
+        final _FakeMyProgramRepository list = _FakeMyProgramRepository(null);
+        final _FakeMyProgramRepository screen = _FakeMyProgramRepository(null);
+        final DateTime endAt = DateTime.now().add(const Duration(minutes: 30));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SelectScreen(
+              connectionSupervisor: ConnectionSupervisor(),
+              settingsStore: settingsStore,
+              userSessionStore: userSessionStore,
+              myProgramRepository: list,
+              commentPostController: CommentPostController(
+                liveCommentRepository: LiveCommentRepository(),
+                myProgramRepository: screen,
+              ),
+              broadcastControlRepository: BroadcastControlRepository(),
+              broadcastExtensionGuard: BroadcastExtensionGuard(
+                readProgramInfo:
+                    ({
+                      required String programId,
+                      required String userSession,
+                    }) async {
+                      onReadProgramInfo?.call();
+                      return ProgramInfo(
+                        viewUri: Uri.parse('https://example.invalid/view'),
+                        programStatus: ProgramStatus.onAir,
+                        endAt: endAt,
+                        serverTime: DateTime.now(),
+                      );
+                    },
+              ),
+              autoExtendBackground: autoExtendBackground,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(inputField(), 'lv100');
+        await tester.pump();
+        await tester.tap(connectButton());
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.byType(CommentScreen), findsOneWidget);
+        return (list, screen);
+      }
+
+      Future<void> openMenu(WidgetTester tester) async {
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      final Finder endButton = find.byKey(const Key('end-broadcast-button'));
+
+      testWidgets('offers the broadcaster actions once it is on air', (
+        WidgetTester tester,
+      ) async {
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester);
+        await openMenu(tester);
+        expect(find.byKey(const Key('comment-search-button')), findsOneWidget);
+        expect(endButton, findsNothing);
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pump(const Duration(seconds: 1));
+
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump();
+        // The end time is looked up a little later.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump();
+
+        await openMenu(tester);
+        expect(endButton, findsOneWidget);
+        expect(
+          find.byKey(const Key('extend-broadcast-button')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+
+        // The list failing to read it later does not take them away.
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        list.program = null;
+        await tester.pump(const Duration(seconds: 65));
+        await openMenu(tester);
+        expect(endButton, findsOneWidget);
+        expect(screen.fetchCallCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('plans the extension even when it starts while the app is '
+          'hidden', (WidgetTester tester) async {
+        final AutoExtendBackground background = AutoExtendBackground(
+          isServiceRunning: ValueNotifier<bool>(true),
+          alerts: FakeAutoExtendAlerts(),
+        );
+        int reads = 0;
+        final (_FakeMyProgramRepository list, _) = await open(
+          tester,
+          autoExtendBackground: background,
+          onReadProgramInfo: () => reads += 1,
+        );
+        void changeState(List<AppLifecycleState> states) =>
+            states.forEach(tester.binding.handleAppLifecycleStateChanged);
+        changeState(<AppLifecycleState>[
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]);
+        await tester.pump(const Duration(seconds: 65));
+        expect(reads, 0);
+
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        expect(reads, 1);
+
+        changeState(<AppLifecycleState>[
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]);
+        await tester.pumpWidget(const SizedBox.shrink());
+        background.dispose();
+      });
+
+      testWidgets('keeps them away before the start and from other programs', (
+        WidgetTester tester,
+      ) async {
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester);
+        for (final FollowProgram program in <FollowProgram>[
+          started.copyWith(status: ProgramStatus.test),
+          FollowProgram(
+            programId: 'lv200',
+            title: '別の自分の放送',
+            providerName: '自分',
+            isOwnBroadcast: true,
+            status: ProgramStatus.onAir,
+          ),
+        ]) {
+          list.program = program;
+          await tester.pump(const Duration(seconds: 65));
+          await openMenu(tester);
+          expect(endButton, findsNothing, reason: program.programId);
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        // Watching for a long time asks nothing more than the list does.
+        await tester.pump(const Duration(minutes: 30));
+        expect(screen.fetchCallCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    });
+
     testWidgets('own broadcast section appears above follow list', (
       WidgetTester tester,
     ) async {
@@ -3587,14 +3772,14 @@ void main() {
 }
 
 class _FakeMyProgramRepository extends MyProgramRepository {
-  _FakeMyProgramRepository(this._program);
+  _FakeMyProgramRepository(this.program);
 
-  final FollowProgram? _program;
+  FollowProgram? program;
 
   int fetchCallCount = 0;
 
   /// When non-null, [fetchOwnProgram] returns `null` for the first
-  /// [nullResponseCount] calls, then returns [_program].
+  /// [nullResponseCount] calls, then returns [program].
   int? nullResponseCount;
 
   /// When true, [fetchOwnProgram] throws an exception instead of returning.
@@ -3609,7 +3794,7 @@ class _FakeMyProgramRepository extends MyProgramRepository {
     if (nullResponseCount != null && fetchCallCount <= nullResponseCount!) {
       return null;
     }
-    return _program;
+    return program;
   }
 }
 

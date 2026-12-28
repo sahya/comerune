@@ -15,7 +15,10 @@ void main() {
     extendAt: phase == AutoExtendPhase.scheduled
         ? endAt.subtract(const Duration(minutes: 4, seconds: 40))
         : null,
-    endAt: phase == AutoExtendPhase.failed ? endAt : null,
+    endAt:
+        phase == AutoExtendPhase.failed || phase == AutoExtendPhase.limitReached
+        ? endAt
+        : null,
   );
 
   group('AutoExtendMenuStatus', () {
@@ -29,6 +32,10 @@ void main() {
           AutoExtendPhase.confirming: ('延長できたか確認しています', false),
           AutoExtendPhase.unconfirmed: ('延長できたか確認できません。放送の終了時刻を確かめてください', true),
           AutoExtendPhase.failed: ('延長できませんでした。放送を続けるときは「放送を延長」を押してください', true),
+          AutoExtendPhase.limitReached: (
+            'これ以上延長できません。放送は 22:00 に終わる予定です',
+            true,
+          ),
           AutoExtendPhase.ended: ('放送が終わったため、延長しません', false),
         };
 
@@ -113,6 +120,7 @@ void main() {
         );
         final bool isShown =
             phase == AutoExtendPhase.failed ||
+            phase == AutoExtendPhase.limitReached ||
             phase == AutoExtendPhase.unconfirmed;
         expect(
           find.byIcon(Icons.warning_amber_rounded),

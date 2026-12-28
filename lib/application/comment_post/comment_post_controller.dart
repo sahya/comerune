@@ -78,7 +78,7 @@ class CommentSendResult {
 ///
 /// This controller deliberately holds only the minimum state required to
 /// avoid redundant work while the comment screen is open:
-/// - the cached broadcaster-status result (checked at most once per instance)
+/// - the program that the user is known to be the broadcaster of
 /// - an in-flight send guard to prevent double-submission
 ///
 /// It does not own program id or user session; those must be supplied
@@ -96,7 +96,6 @@ class CommentPostController {
   final MyProgramRepository _myProgramRepository;
   final WsCommentSender? _wsCommentSender;
 
-  BroadcasterCheckOutcome? _cachedBroadcasterOutcome;
   String? _cachedBroadcasterLv;
   String? _cachedBroadcasterSession;
   bool _isSending = false;
@@ -111,13 +110,8 @@ class CommentPostController {
   /// Use after events that may flip the user's broadcaster status outside
   /// of this controller's awareness — e.g. the user just started or ended
   /// a broadcast through `select_screen`, or an APK upgrade was detected
-  /// (#752). Without this, a stale "viewer" outcome cached during a
-  /// transient null fetch would persist for the lifetime of this
-  /// controller, hiding broadcaster-only UI such as the AppBar overflow
-  /// "配信を終了" entry until the user reopens the screen on a different
-  /// `lv`.
+  /// (#752).
   void clearBroadcasterCache() {
-    _cachedBroadcasterOutcome = null;
     _cachedBroadcasterLv = null;
     _cachedBroadcasterSession = null;
   }
@@ -198,8 +192,9 @@ class CommentPostController {
 
   /// Determines whether the current user is the broadcaster of [lv].
   ///
-  /// The result is cached for the lifetime of this controller per-lv. When
-  /// [lv] changes, the cache is invalidated and re-checked.
+  /// Only [BroadcasterCheckOutcome.broadcaster] is remembered, for the last
+  /// [lv]. The user's own program counts as theirs only while it is on air, so
+  /// a "viewer" from before its start must not outlast that (Issue #888).
   Future<BroadcasterCheckOutcome> ensureBroadcasterStatus({
     required String lv,
     required String userSession,
@@ -214,24 +209,20 @@ class CommentPostController {
       return BroadcasterCheckOutcome.viewer;
     }
 
-    final BroadcasterCheckOutcome? cached = _cachedBroadcasterOutcome;
-    if (cached != null &&
-        _cachedBroadcasterLv == lv &&
+    if (_cachedBroadcasterLv == lv &&
         _cachedBroadcasterSession == userSession) {
-      return cached;
+      return BroadcasterCheckOutcome.broadcaster;
     }
 
     try {
       final FollowProgram? ownProgram = await _myProgramRepository
           .fetchOwnProgram(userSession: userSession);
-      final BroadcasterCheckOutcome outcome =
-          ownProgram != null && ownProgram.programId == lv
-          ? BroadcasterCheckOutcome.broadcaster
-          : BroadcasterCheckOutcome.viewer;
-      _cachedBroadcasterOutcome = outcome;
+      if (ownProgram?.programId != lv) {
+        return BroadcasterCheckOutcome.viewer;
+      }
       _cachedBroadcasterLv = lv;
       _cachedBroadcasterSession = userSession;
-      return outcome;
+      return BroadcasterCheckOutcome.broadcaster;
     } on Exception catch (e) {
       appDebugLog('[CommentPostController] ensureBroadcasterStatus failed: $e');
       return BroadcasterCheckOutcome.unknown;
@@ -359,7 +350,6 @@ class CommentPostController {
       return;
     }
     _disposed = true;
-    _cachedBroadcasterOutcome = null;
     _cachedBroadcasterLv = null;
     _cachedBroadcasterSession = null;
   }

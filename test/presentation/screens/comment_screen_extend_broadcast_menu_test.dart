@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
+import 'package:comerune/application/broadcast/manual_broadcast_extender.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
+import 'package:comerune/presentation/widgets/extend_broadcast_dialog.dart';
 
 void main() {
   group('CommentScreen AppBar overflow "放送を延長" entry', () {
@@ -297,6 +300,48 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('放送を延長できませんでした'), findsOneWidget);
+    });
+
+    testWidgets('the limit is told, and that a shorter one may go through '
+        '(Issue #888)', (WidgetTester tester) async {
+      expect(
+        kExtendBroadcastOptionsMinutes.reduce(math.min),
+        ManualBroadcastExtender.shortestMinutes,
+      );
+      final DateTime endAt = DateTime(2026, 1, 1, 22);
+      for (final (int minutes, String text) in <(int, String)>[
+        (30, 'これ以上延長できません。放送は 22:00 に終わる予定です'),
+        (60, '60 分は延長できません。短くすると延長できることがあります。放送は 22:00 に終わる予定です'),
+      ]) {
+        await _openExtendDialog(
+          tester,
+          _RecordingBroadcastControlRepository(
+            responder: (_, _, _) async => const BroadcastControlResult(
+              success: false,
+              errorCode: BroadcastControlErrorCode.extensionLimit,
+              outcome: BroadcastControlOutcome.rejected,
+            ),
+          ),
+          guard: BroadcastExtensionGuard(
+            readProgramInfo:
+                ({
+                  required String programId,
+                  required String userSession,
+                }) async => throw StateError('unreadable'),
+          )..noteEndAt('lv345678901', endAt),
+        );
+        if (minutes != kExtendBroadcastDefaultMinutes) {
+          await tester.tap(
+            find.byKey(const Key('extend-broadcast-minutes-dropdown')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('$minutes 分').last);
+          await tester.pumpAndSettle();
+        }
+        await _confirmExtension(tester);
+        expect(find.text(text), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     });
 
     testWidgets('an unknown result is not called a failure (Issue #888)', (
