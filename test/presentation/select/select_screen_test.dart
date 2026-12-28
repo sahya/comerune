@@ -3220,7 +3220,7 @@ void main() {
   });
 
   group('my broadcast section', () {
-    Future<void> pumpWithMyProgram(
+    Future<_FakeMyProgramRepository> pumpWithMyProgram(
       WidgetTester tester, {
       FollowProgram? myProgram,
       List<FollowProgram> followPrograms = const <FollowProgram>[],
@@ -3251,6 +3251,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      return myRepository;
     }
 
     testWidgets('shows own broadcast section when user is broadcasting', (
@@ -3318,6 +3319,54 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
 
       expect(find.text('あなたの放送'), findsNothing);
+    });
+
+    testWidgets('an extension moves the end time of that program only '
+        '(Issue #888)', (WidgetTester tester) async {
+      final DateTime endAt = DateTime(2026, 1, 1, 22);
+      final DateTime extended = DateTime(2026, 1, 1, 22, 30);
+      final _FakeMyProgramRepository repository = await pumpWithMyProgram(
+        tester,
+        myProgram: FollowProgram(
+          programId: 'lv100',
+          title: '自分の放送',
+          providerName: '自分',
+          isOwnBroadcast: true,
+          endAt: endAt,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      // Otherwise the list, read again on leaving, brings its own end time.
+      repository.shouldThrow = true;
+      CommentScreen screen() =>
+          tester.widget<CommentScreen>(find.byType(CommentScreen));
+      Future<void> extendAndLeave() async {
+        screen().callbacks.onBroadcastEndTimeExtended!(extended);
+        await screen().callbacks.onStopAllConnections();
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pumpAndSettle();
+      }
+
+      // Not the one in the list, for example because the list is out of date.
+      await tester.enterText(inputField(), 'lv200');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+      expect(screen().programInfo.lv, 'lv200');
+      await extendAndLeave();
+
+      await tester.tap(find.text('自分の放送'));
+      await tester.pumpAndSettle();
+      expect(screen().programInfo.lv, 'lv100');
+      expect(screen().programInfo.endAt, endAt);
+
+      await extendAndLeave();
+      await tester.tap(find.text('自分の放送'));
+      await tester.pumpAndSettle();
+      expect(screen().programInfo.endAt, extended);
+
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
     });
 
     testWidgets('own broadcast section appears above follow list', (

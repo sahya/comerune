@@ -6,13 +6,14 @@ enum AutoExtendPhase {
   /// The user is not logged in, so nothing can be sent.
   loginRequired,
 
-  /// The end time is not known, so nothing can be planned.
+  /// The end time could not be found out yet, so nothing can be planned.
   endTimeUnknown,
 
   /// Waits until [AutoExtendStatus.extendAt].
   scheduled,
 
-  /// It is time to extend, and the program is being checked first.
+  /// It is time to extend, and the program is being checked first; or the end
+  /// time is being looked up for the first time.
   checking,
 
   /// An extension was sent, and whether it was applied is being checked.

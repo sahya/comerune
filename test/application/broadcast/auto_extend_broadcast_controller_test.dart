@@ -197,19 +197,10 @@ void main() {
       });
     });
 
-    test('null endAt or empty programId/userSession skips scheduling', () {
+    test('empty programId/userSession skips scheduling', () {
       fakeAsync((FakeAsync async) {
         final FakeBroadcastServer server = FakeBroadcastServer(async);
         final _Host host = _Host(async, server);
-
-        // No endAt yet (FollowProgram still loading).
-        host.controller.update(
-          enabled: true,
-          programId: 'lv1',
-          userSession: 'sess',
-          endAt: null,
-        );
-        expect(host.controller.hasScheduledTimerForTesting, isFalse);
 
         // No session yet.
         host.update(userSession: '');
@@ -721,6 +712,110 @@ void main() {
       });
     });
 
+    group('looks up an end time that nobody knows (Issue #888)', () {
+      test('and extends in time', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async);
+          final _Host host = _Host(async, server, tellsStart: true);
+
+          host.updateWithoutEnd();
+          expect(host.phase, AutoExtendPhase.checking);
+          async.elapse(const Duration(seconds: 4));
+          expect(server.reads, 0, reason: 'the host may tell it soon');
+          async.elapse(const Duration(seconds: 1));
+          expect(host.phase, AutoExtendPhase.scheduled);
+
+          async.elapse(const Duration(minutes: 25, seconds: 14));
+          expect((server.reads, server.sends.length), (1, 0));
+          async.elapse(const Duration(seconds: 1));
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['ON 1520', '成功 +30 分']);
+        });
+      });
+
+      test('extends at once when less than 5 min are left', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..endAt = fakeBroadcastStart.add(const Duration(minutes: 3));
+          final _Host host = _Host(async, server);
+
+          host.updateWithoutEnd();
+          async.elapse(const Duration(seconds: 5));
+          expect(server.sends, hasLength(1));
+          expect(host.phase, AutoExtendPhase.scheduled);
+        });
+      });
+
+      test('less and less often while it fails, but never too late', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..endAt = fakeBroadcastStart.add(const Duration(minutes: 65))
+            ..isReadable = false;
+          final _Host host = _Host(async, server);
+
+          host.updateWithoutEnd();
+          async.elapse(const Duration(seconds: 35));
+          expect(server.reads, 3);
+          expect(host.phase, AutoExtendPhase.endTimeUnknown);
+          async.elapse(const Duration(minutes: 59, seconds: 25));
+          expect(server.reads, 19);
+          expect(host.messages, isEmpty);
+
+          server.isReadable = true;
+          async.elapse(const Duration(minutes: 5));
+          expect(server.sends, hasLength(1));
+          expect(host.contents, <String>['成功 +30 分']);
+        });
+      });
+
+      test('stops when the broadcast has ended', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..status = ProgramStatus.ended;
+          final _Host host = _Host(async, server);
+
+          host.updateWithoutEnd();
+          async.elapse(const Duration(hours: 1));
+          expect(server.reads, 1);
+          expect(host.phase, AutoExtendPhase.ended);
+          expect(host.messages, isEmpty);
+        });
+      });
+
+      test('not when the host tells it, when OFF or in the background', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async);
+          final _Host host = _Host(async, server);
+
+          host.updateWithoutEnd();
+          host.controller.pause();
+          async.elapse(const Duration(minutes: 1));
+          host.controller.resume();
+          host.updateWithoutEnd(enabled: false);
+          async.elapse(const Duration(minutes: 1));
+          host.updateWithoutEnd();
+          async.elapse(const Duration(seconds: 4));
+          host.update();
+          async.elapse(const Duration(minutes: 1));
+
+          expect(server.reads, 0);
+          expect(host.phase, AutoExtendPhase.scheduled);
+        });
+      });
+
+      test('a slow first read does not hold back the start message', () {
+        fakeAsync((FakeAsync async) {
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..readLatency = const Duration(minutes: 1);
+          final _Host host = _Host(async, server, tellsStart: true);
+
+          host.updateWithoutEnd();
+          async.elapse(const Duration(seconds: 30));
+          expect(host.contents, <String>['ON null']);
+        });
+      });
+    });
+
     group('tells what it is doing (Issue #888)', () {
       test('from waiting to extended', () {
         fakeAsync((FakeAsync async) {
@@ -758,17 +853,15 @@ void main() {
 
       test('why it cannot plan', () {
         fakeAsync((FakeAsync async) {
-          final _Host host = _Host(async, FakeBroadcastServer(async));
+          final FakeBroadcastServer server = FakeBroadcastServer(async)
+            ..isReadable = false;
+          final _Host host = _Host(async, server);
 
-          host.update(userSession: '');
+          host.updateWithoutEnd(userSession: '');
           expect(host.phase, AutoExtendPhase.loginRequired);
 
-          host.controller.update(
-            enabled: true,
-            programId: 'lv2',
-            userSession: 'sess',
-            endAt: null,
-          );
+          host.updateWithoutEnd();
+          async.elapse(const Duration(seconds: 5));
           expect(host.phase, AutoExtendPhase.endTimeUnknown);
         });
       });
@@ -857,20 +950,15 @@ void main() {
       test('without an end time, only after waiting for it', () {
         fakeAsync((FakeAsync async) {
           for (final bool arrives in <bool>[true, false]) {
-            final FakeBroadcastServer server = FakeBroadcastServer(async);
+            final FakeBroadcastServer server = FakeBroadcastServer(async)
+              ..isReadable = false;
             final _Host host = _Host(async, server, tellsStart: true);
-            void update(DateTime? endAt) => host.controller.update(
-              enabled: true,
-              programId: 'lv1',
-              userSession: 'sess',
-              endAt: endAt,
-            );
 
-            update(null);
+            host.updateWithoutEnd();
             async.elapse(const Duration(seconds: 29));
             expect(host.messages, isEmpty);
             if (arrives) {
-              update(server.endAt);
+              host.update();
             }
             async.elapse(const Duration(seconds: 1));
             expect(host.contents, <String>[arrives ? 'ON 1520' : 'ON null']);
@@ -963,6 +1051,15 @@ class _Host {
 
   List<String> get contents =>
       messages.map((AppMessage message) => message.content).toList();
+
+  /// As a host that does not know when the program ends.
+  void updateWithoutEnd({bool enabled = true, String userSession = 'sess'}) =>
+      controller.update(
+        enabled: enabled,
+        programId: 'lv1',
+        userSession: userSession,
+        endAt: null,
+      );
 
   /// Without [endAt], passes the end time from before any extension, as a host
   /// that refreshes late would.

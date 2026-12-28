@@ -24,6 +24,8 @@ class AutoExtendBroadcastConfig {
     this.checkBeforeEnd = const Duration(minutes: 4, seconds: 40),
     this.giveUpBeforeEnd = const Duration(minutes: 1),
     this.recheckInterval = const Duration(seconds: 30),
+    this.firstLookupDelay = const Duration(seconds: 5),
+    this.maxLookupInterval = const Duration(minutes: 4),
     this.extendMinutes = 30,
     this.maxSends = 2,
     this.confirmReads = 2,
@@ -42,6 +44,15 @@ class AutoExtendBroadcastConfig {
   /// 番組情報を読み直す間隔。
   final Duration recheckInterval;
 
+  /// 終了時刻が分からないとき、番組情報を最初に読むまでの時間。上位から少し遅れ
+  /// て届くことが多いので、すぐには読まない。読めなければ、間を倍に広げながら
+  /// [maxLookupInterval] まで延ばして読み直す。
+  final Duration firstLookupDelay;
+
+  /// 終了時刻を探す間隔の上限。[checkBeforeEnd] より短くし、読めるようになれば
+  /// 終了前に間に合うようにする。
+  final Duration maxLookupInterval;
+
   /// 自動延長 API に渡す `minutes`。Issue #876 では 30 分固定。
   final int extendMinutes;
 
@@ -59,6 +70,7 @@ class AutoExtendBroadcastConfig {
 /// 責務:
 /// - Switch ON の間、終了の少し前に番組情報を読み直し、放送中で残り 5 分以下と
 ///   確かめられたときだけ `extendBroadcast` を呼ぶ（Issue #888）。
+/// - 上位が終了時刻を知らないときは、番組情報から探す。
 /// - 延長は「あと 30 分足す」指示で、重ねて送るとその分延びる。結果が分からない
 ///   ときは、終了時刻が延びたかを読み直して判断する。
 /// - 終了時刻が延びたら `onEndTimeUpdated` で上位に通知し、次を予約する。
@@ -133,6 +145,10 @@ class AutoExtendBroadcastController {
   bool _hasGivenUp = false;
   bool _hasProgramEnded = false;
 
+  /// How often the program was read in vain to find an end time that nobody
+  /// knows.
+  int _failedLookups = 0;
+
   final _StatusChanges _statusChanges = _StatusChanges();
   bool _isStatusChangePending = false;
 
@@ -174,7 +190,12 @@ class AutoExtendBroadcastController {
     }
     final DateTime? endAt = guard.latestEndAt(_programId);
     if (endAt == null) {
-      return const AutoExtendStatus(AutoExtendPhase.endTimeUnknown);
+      if (_hasProgramEnded) {
+        return const AutoExtendStatus(AutoExtendPhase.ended);
+      }
+      return _failedLookups == 0
+          ? const AutoExtendStatus(AutoExtendPhase.checking)
+          : const AutoExtendStatus(AutoExtendPhase.endTimeUnknown);
     }
     final DateTime extendAt = endAt.subtract(_config.checkBeforeEnd);
     final bool isDue = !_now().isBefore(extendAt);
@@ -306,8 +327,8 @@ class AutoExtendBroadcastController {
   /// The server clock, as far as is known.
   DateTime _now() => _clock().add(_clockOffset);
 
-  /// Arms the Timer for the latest end time. A check in progress arms it by
-  /// itself when it is done.
+  /// Arms the Timer for the latest end time. When none is known, arms it for
+  /// looking it up. A check in progress arms it by itself when it is done.
   void _reschedule() {
     if (_isChecking) {
       return;
@@ -318,8 +339,13 @@ class AutoExtendBroadcastController {
     _scheduledEndAt = endAt;
     _hasGivenUp = false;
     _hasProgramEnded = false;
+    _failedLookups = 0;
     _armStartMessage(endAt);
-    if (!_isActive || endAt == null) {
+    if (!_isActive) {
+      return;
+    }
+    if (endAt == null) {
+      _timer = Timer(_lookupDelay(), _check);
       return;
     }
     Duration delay = endAt.subtract(_config.checkBeforeEnd).difference(_now());
@@ -330,6 +356,22 @@ class AutoExtendBroadcastController {
       delay = Duration.zero;
     }
     _timer = Timer(delay, _check);
+  }
+
+  /// Doubles with every failure: nothing may ever come of it, for as long as the
+  /// broadcast goes on.
+  Duration _lookupDelay() {
+    Duration delay = _config.firstLookupDelay;
+    for (
+      int i = 0;
+      i < _failedLookups && delay < _config.maxLookupInterval;
+      i++
+    ) {
+      delay *= 2;
+    }
+    return delay < _config.maxLookupInterval
+        ? delay
+        : _config.maxLookupInterval;
   }
 
   Future<void> _check() async {
@@ -356,6 +398,9 @@ class AutoExtendBroadcastController {
     switch (next) {
       case _NextStep.recheck:
         _timer = Timer(_config.recheckInterval, _check);
+      case _NextStep.lookUpAgain:
+        _failedLookups += 1;
+        _timer = Timer(_lookupDelay(), _check);
       case _NextStep.reschedule:
         _reschedule();
       case _NextStep.stop:
@@ -385,6 +430,9 @@ class AutoExtendBroadcastController {
     final Duration? remaining = _noteReading(info);
     if (_hasResultToReport()) {
       return _reportResult();
+    }
+    if (guard.latestEndAt(_programId) == null) {
+      return _NextStep.lookUpAgain;
     }
     if (remaining == null || remaining <= Duration.zero) {
       return _recheckOrGiveUp();
@@ -612,9 +660,13 @@ class AutoExtendBroadcastController {
     _startMessageTimer = null;
     guard.markStartMessageDone(_programId);
     final AutoExtendStatus status = this.status;
+    final bool isLookingUp =
+        status.phase == AutoExtendPhase.checking &&
+        guard.latestEndAt(_programId) == null;
     if (status.phase != AutoExtendPhase.scheduled &&
-        status.phase != AutoExtendPhase.endTimeUnknown) {
-      // About to extend. The result will be told in a moment.
+        status.phase != AutoExtendPhase.endTimeUnknown &&
+        !isLookingUp) {
+      // About to extend, which will be told in a moment, or ended.
       return;
     }
     final DateTime now = _clock();
@@ -656,6 +708,10 @@ class _StatusChanges extends ChangeNotifier {
 enum _NextStep {
   /// Read the program again after the recheck interval.
   recheck,
+
+  /// The end time is still not known. Read the program again, after a longer and
+  /// longer wait.
+  lookUpAgain,
 
   /// Wait for the next end time.
   reschedule,
