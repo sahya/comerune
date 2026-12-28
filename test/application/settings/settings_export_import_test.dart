@@ -279,6 +279,58 @@ void main() {
       expect(imported.readGiftComment, isTrue);
       expect(imported.readNicoadComment, isTrue);
     });
+
+    test(
+      'roundtrip preserves operator / system / emotion TTS toggles',
+      () async {
+        await store.save(
+          AppSettings.defaults.copyWith(
+            readOperatorComment: true,
+            readSystemMessage: true,
+            readEmotion: true,
+          ),
+        );
+        final String exported = await store.exportAsJson();
+
+        final SharedPreferencesSettingsStore newStore =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+        await newStore.importFromJson(exported);
+        final AppSettings reloaded = await newStore.load();
+
+        expect(reloaded.readOperatorComment, isTrue);
+        expect(reloaded.readSystemMessage, isTrue);
+        expect(reloaded.readEmotion, isTrue);
+      },
+    );
+
+    for (final (String label, Map<String, dynamic> toggles)
+        in const <(String, Map<String, dynamic>)>[
+          ('missing keys', <String, dynamic>{}),
+          (
+            'non-bool values',
+            <String, dynamic>{
+              'readOperatorComment': 'true',
+              'readSystemMessage': 1,
+              'readEmotion': null,
+            },
+          ),
+        ]) {
+      test('import with $label for operator / system / emotion TTS toggles '
+          'falls back to off', () async {
+        final AppSettings imported = await store.importFromJson(
+          jsonEncode(<String, dynamic>{
+            '_version': 1,
+            'themeMode': 'dark',
+            ...toggles,
+          }),
+        );
+
+        expect(imported.themeMode, AppThemeMode.dark);
+        expect(imported.readOperatorComment, isFalse);
+        expect(imported.readSystemMessage, isFalse);
+        expect(imported.readEmotion, isFalse);
+      });
+    }
   });
 
   group('SharedPreferencesSettingsStore.writeExportToTempFile', () {

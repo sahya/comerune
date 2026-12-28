@@ -143,6 +143,7 @@ abstract final class AppStrings {
   static const AutoExtendBroadcastStrings autoExtendBroadcast =
       AutoExtendBroadcastStrings._();
   static const AppUpdateStrings appUpdate = AppUpdateStrings._();
+  static const TtsSettingsStrings ttsSettings = TtsSettingsStrings._();
 }
 
 /// GitHub リリース連動のバージョン更新通知・強制更新で使う文字列。
@@ -848,4 +849,21 @@ final class AutoExtendBroadcastStrings {
   /// 延長を送ったが、延びたかどうかを確かめられなかった時にコメ欄へ流す
   /// メッセージ。延びている場合もあるので、失敗とは言わない（Issue #888）。
   String get unconfirmedMessage => '自動延長できたか確認できません。放送の終了時刻を確かめてください';
+}
+
+/// 読み上げ設定画面で使う文字列。
+///
+/// 折りたたみ「読み上げるメッセージ種別」（Issue #474）の見出しだけを集約している。
+/// 中のトグルの文言は、集約判定基準に従い `_readMessageTypeSpecs` に置く。
+/// この画面のほかの文言は継続課題（[AppStrings] のスコープ説明を参照）。
+final class TtsSettingsStrings {
+  const TtsSettingsStrings._();
+
+  String get readMessageTypesTitle => '読み上げるメッセージ種別';
+
+  /// 折りたたみの見出しの下に出す、オンの種別の一覧。
+  String readMessageTypesSummary(List<String> enabledNames) =>
+      enabledNames.isEmpty
+      ? 'オン: なし（通常のコメントのみ）'
+      : 'オン: ${enabledNames.join('、')}';
 }
