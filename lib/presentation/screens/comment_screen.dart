@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show AsyncCallback, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show AsyncCallback, ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -627,6 +628,7 @@ class CommentScreen extends StatefulWidget {
     this.broadcastControlRepository,
     this.broadcastExtensionGuard,
     this.autoExtendBackground,
+    this.ownOnAirProgramId,
     this.clock,
     this.recentBroadcastStats,
   });
@@ -754,6 +756,14 @@ class CommentScreen extends StatefulWidget {
   /// Whether the automatic extension goes on while the app is not visible, and
   /// how it tells the results then (Issue #888). `null` when it never does.
   final AutoExtendBackground? autoExtendBackground;
+
+  /// The ID of the user's own program while that is on air, as far as the host
+  /// has found out. `null` says nothing: the host may have failed to look.
+  ///
+  /// The user may open the program before starting it, possibly with another
+  /// app on this device (Issue #888). While the app is hidden nothing is built,
+  /// so a plain value would arrive only on the return.
+  final ValueListenable<String?>? ownOnAirProgramId;
 
   /// Clock abstraction used for the NG-protection snackbar throttle window.
   ///
@@ -1292,6 +1302,7 @@ class _CommentScreenState extends State<CommentScreen>
     _lastTimeshiftFetchStatus = widget.timeshiftFetchController?.status;
     widget.timeshiftFetchController?.addListener(_handleTimeshiftFetchChanged);
     unawaited(_resolveCommentPostContext());
+    widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
 
     // Issue #876: register lifecycle observer so the auto-extend Timer
     // can pause when the app goes to background and resume on return.
@@ -1640,9 +1651,13 @@ class _CommentScreenState extends State<CommentScreen>
         _isBroadcaster = false;
       });
       unawaited(_resolveCommentPostContext());
-    } else if (!oldWidget.programInfo.isOwnProgramOnAir &&
-        widget.programInfo.isOwnProgramOnAir) {
-      unawaited(_resolveCommentPostContext());
+    }
+
+    if (oldWidget.ownOnAirProgramId != widget.ownOnAirProgramId) {
+      oldWidget.ownOnAirProgramId?.removeListener(
+        _handleOwnOnAirProgramChanged,
+      );
+      widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
     }
 
     if (_pinnedMessageIds.isNotEmpty) {
@@ -1776,6 +1791,7 @@ class _CommentScreenState extends State<CommentScreen>
     // before the rest of the screen disposes so any in-flight retry
     // chain settles against a still-valid State.
     WidgetsBinding.instance.removeObserver(this);
+    widget.ownOnAirProgramId?.removeListener(_handleOwnOnAirProgramChanged);
     _autoExtendController?.dispose();
     _autoExtendController = null;
     // Issue #762: detach the reactive submit listener before tearing down
@@ -3265,10 +3281,20 @@ class _CommentScreenState extends State<CommentScreen>
     });
   }
 
+  bool get _isOwnProgramOnAir =>
+      widget.ownOnAirProgramId?.value == widget.programInfo.lv;
+
+  void _handleOwnOnAirProgramChanged() {
+    // Never the other way round: the host may just have failed to look.
+    if (!_isBroadcaster && _isOwnProgramOnAir) {
+      unawaited(_resolveCommentPostContext());
+    }
+  }
+
   /// Resolves the user_session and broadcaster status used by the
-  /// comment-post FAB. Called once in [initState] and again in
-  /// [didUpdateWidget], whenever [CommentProgramInfo.lv] changes or the user's
-  /// own program goes on air ([CommentProgramInfo.isOwnProgramOnAir]).
+  /// comment-post FAB. Called once in [initState] and again whenever
+  /// [CommentScreen.programInfo.lv] changes in [didUpdateWidget] or the
+  /// program turns out to be the user's own ([CommentScreen.ownOnAirProgramId]).
   ///
   /// Uses [_commentPostContextGeneration] to discard stale results when a
   /// newer call has already started — without this guard, a slow first
@@ -3310,7 +3336,7 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final BroadcasterCheckOutcome outcome = widget.programInfo.isOwnProgramOnAir
+    final BroadcasterCheckOutcome outcome = _isOwnProgramOnAir
         ? BroadcasterCheckOutcome.broadcaster
         : await controller.ensureBroadcasterStatus(
             lv: widget.programInfo.lv,

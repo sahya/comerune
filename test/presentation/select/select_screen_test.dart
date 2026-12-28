@@ -3394,8 +3394,10 @@ void main() {
       /// Opens lv100 while the server lists no own program on air. Returns
       /// what the list reads and what the comment screen reads.
       Future<(_FakeMyProgramRepository, _FakeMyProgramRepository)> open(
-        WidgetTester tester,
-      ) async {
+        WidgetTester tester, {
+        AutoExtendBackground? autoExtendBackground,
+        VoidCallback? onReadProgramInfo,
+      }) async {
         final SettingsStore settingsStore = SharedPreferencesSettingsStore(
           prefs: InMemorySharedPreferences(),
         );
@@ -3425,13 +3427,17 @@ void main() {
                     ({
                       required String programId,
                       required String userSession,
-                    }) async => ProgramInfo(
-                      viewUri: Uri.parse('https://example.invalid/view'),
-                      programStatus: ProgramStatus.onAir,
-                      endAt: endAt,
-                      serverTime: DateTime.now(),
-                    ),
+                    }) async {
+                      onReadProgramInfo?.call();
+                      return ProgramInfo(
+                        viewUri: Uri.parse('https://example.invalid/view'),
+                        programStatus: ProgramStatus.onAir,
+                        endAt: endAt,
+                        serverTime: DateTime.now(),
+                      );
+                    },
               ),
+              autoExtendBackground: autoExtendBackground,
             ),
           ),
         );
@@ -3488,6 +3494,42 @@ void main() {
         expect(screen.fetchCallCount, 1);
 
         await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('plans the extension even when it starts while the app is '
+          'hidden', (WidgetTester tester) async {
+        final AutoExtendBackground background = AutoExtendBackground(
+          isServiceRunning: ValueNotifier<bool>(true),
+          alerts: FakeAutoExtendAlerts(),
+        );
+        int reads = 0;
+        final (_FakeMyProgramRepository list, _) = await open(
+          tester,
+          autoExtendBackground: background,
+          onReadProgramInfo: () => reads += 1,
+        );
+        void changeState(List<AppLifecycleState> states) =>
+            states.forEach(tester.binding.handleAppLifecycleStateChanged);
+        changeState(<AppLifecycleState>[
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]);
+        await tester.pump(const Duration(seconds: 65));
+        expect(reads, 0);
+
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        expect(reads, 1);
+
+        changeState(<AppLifecycleState>[
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]);
+        await tester.pumpWidget(const SizedBox.shrink());
+        background.dispose();
       });
 
       testWidgets('keeps them away before the start and from other programs', (
