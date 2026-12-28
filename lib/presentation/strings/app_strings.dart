@@ -793,6 +793,16 @@ final class ExtendBroadcastStrings {
   /// 延長されなかったことが確かなときの SnackBar 文言。
   String get failure => '放送を延長できませんでした';
 
+  /// これ以上延長できないと分かったときの文言。自動延長でも使う（Issue #888）。
+  String limitReached(DateTime? endAt) => 'これ以上延長できません${_endsAt(endAt)}';
+
+  /// 選んだ時間が長すぎて延長できなかったときの SnackBar 文言（Issue #888）。
+  String overLimit(int minutes, DateTime? endAt) =>
+      '$minutes 分は延長できません。短くすると延長できることがあります${_endsAt(endAt)}';
+
+  static String _endsAt(DateTime? endAt) =>
+      endAt == null ? '' : '。放送は ${formatWallClockHm(endAt)} に終わる予定です';
+
   /// ユーザーが知らないうちに延びていたため、送らなかったときの SnackBar 文言
   /// （Issue #888）。
   String alreadyExtended(int minutes) =>
@@ -820,11 +830,16 @@ final class AutoExtendBroadcastStrings {
       '自動延長しました（+$minutes 分）。放送は ${formatWallClockHm(newEndAt)} に終わります';
 
   /// 自動延長を断られたか、番組情報を確かめられず送らなかった時にコメ欄へ
-  /// 流すメッセージ。
-  /// 個別の理由（上限到達 / ネットワーク等）は付記せず、いつ放送が終わるかを
-  /// 伝える。残り時間は、読むころには変わっているので出さない。
+  /// 流すメッセージ。上限に達したときだけは [limitMessage] にする。
+  /// そのほかの理由（ネットワーク等）は付記せず、いつ放送が終わるかを伝える。
+  /// 残り時間は、読むころには変わっているので出さない。
   String failureMessage(DateTime endAt) =>
       '自動延長できませんでした。放送は ${formatWallClockHm(endAt)} に終わる予定です';
+
+  /// これ以上延長できないと分かった時に、コメ欄、帯、メニューに出す文言。
+  /// 押しても延びないので、手動の延長はすすめない（Issue #888）。
+  String limitMessage(DateTime endAt) =>
+      AppStrings.extendBroadcast.limitReached(endAt);
 
   /// ON のまま番組を開いたときに、番組ごとに 1 回だけコメ欄へ流すメッセージ
   /// （Issue #888）。終了時刻が分からないとき [extendAt] は null。
@@ -876,6 +891,9 @@ final class AutoExtendBroadcastStrings {
   String get alertFailureTitle => '自動延長できませんでした';
   String alertFailureText(DateTime endAt) =>
       '${formatWallClockHm(endAt)} に終わります。タップして延長できます';
+  String get alertLimitTitle => 'これ以上延長できません';
+  String alertLimitText(DateTime endAt) =>
+      '放送は ${formatWallClockHm(endAt)} に終わる予定です';
   String get alertUnconfirmedTitle => '自動延長できたか確認できません';
   String get alertUnconfirmedText => 'タップして、放送の終了時刻を確かめてください';
   String get alertStoppedTitle => '自動延長が止まりました';

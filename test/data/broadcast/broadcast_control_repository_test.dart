@@ -341,6 +341,58 @@ void main() {
         expect(result.errorCode, BroadcastControlErrorCode.forbidden);
       });
 
+      test('tells the limit from other refusals by the message', () async {
+        Future<BroadcastControlResult> answer(
+          String message, {
+          int status = 403,
+        }) => _extend(
+          _FakeHttpClient()
+            ..responseStatusCode = status
+            ..responseBody = jsonEncode(<String, Object?>{
+              'meta': <String, Object?>{
+                'status': status,
+                'errorCode': 'FORBIDDEN',
+                'errorMessage': message,
+              },
+            }),
+        );
+
+        for (final String message in <String>[
+          'これ以上番組を延長できません',
+          'これ以上、番組を延長することはできません。',
+          'これ以上の延長は出来ません',
+        ]) {
+          final BroadcastControlResult result = await answer(message);
+          expect(
+            result.errorCode,
+            BroadcastControlErrorCode.extensionLimit,
+            reason: message,
+          );
+          expect(result.outcome, BroadcastControlOutcome.rejected);
+        }
+        for (final String message in <String>[
+          '',
+          '番組を延長できません',
+          '番組を延長する権限がありません',
+          '権限がないため、これ以上延長できません',
+          'これ以上コメントできません',
+        ]) {
+          expect(
+            (await answer(message)).errorCode,
+            BroadcastControlErrorCode.forbidden,
+            reason: message,
+          );
+        }
+
+        // It may have gone through all the same.
+        final BroadcastControlResult unknown = await answer(
+          'これ以上番組を延長できません',
+          status: 500,
+        );
+        expect(unknown.errorCode, BroadcastControlErrorCode.forbidden);
+        expect(unknown.outcome, BroadcastControlOutcome.unknown);
+      });
+
       test('reports notSent when the request never left the device', () async {
         final BroadcastControlResult connectFailed = await _extend(
           _FakeHttpClient()..shouldThrowOnRequest = true,

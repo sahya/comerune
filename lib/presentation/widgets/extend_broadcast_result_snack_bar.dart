@@ -12,6 +12,14 @@ SnackBar extendBroadcastResultSnackBar(ManualExtensionResult result) {
       strings.success(result.minutes),
     ),
     ManualExtensionStatus.failed => ('failure', strings.failure),
+    ManualExtensionStatus.limitReached => (
+      'limit',
+      strings.limitReached(result.endAt),
+    ),
+    ManualExtensionStatus.overLimit => (
+      'over-limit',
+      strings.overLimit(result.minutes, result.endAt),
+    ),
     ManualExtensionStatus.alreadyExtended => (
       'already',
       strings.alreadyExtended(result.minutes),
@@ -28,7 +36,7 @@ SnackBar extendBroadcastResultSnackBar(ManualExtensionResult result) {
   return SnackBar(
     key: Key('extend-broadcast-$key-snackbar'),
     content: Text(text),
-    // The others say what to do next, in two sentences.
+    // The others take longer to read.
     duration: Duration(seconds: isShort ? 4 : 8),
   );
 }

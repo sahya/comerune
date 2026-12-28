@@ -728,6 +728,47 @@ void main() {
       },
     );
 
+    testWidgets('keeps an anonymous draft anonymous when isBroadcaster turns '
+        'true while writing (Issue #888)', (WidgetTester tester) async {
+      final List<(String, bool, bool)> sent = <(String, bool, bool)>[];
+      final _BroadcasterToggleHarness harness = _BroadcasterToggleHarness(
+        initialIsBroadcaster: false,
+        onSend:
+            ({
+              required String text,
+              required bool asOperator,
+              required int maxLength,
+              required bool isAnonymous,
+            }) {
+              sent.add((text, asOperator, isAnonymous));
+              return _successSend(
+                text: text,
+                asOperator: asOperator,
+                maxLength: maxLength,
+                isAnonymous: isAnonymous,
+              );
+            },
+      );
+      await tester.pumpWidget(MaterialApp(home: harness));
+      await tester.tap(find.byKey(const Key('comment-post-fab')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('comment-post-textfield')),
+        '下書き',
+      );
+
+      harness.setBroadcaster(true);
+      await tester.pump();
+      expect(
+        find.byKey(const Key('comment-post-operator-toggle')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('comment-post-send-button')));
+      await tester.pumpAndSettle();
+
+      expect(sent, <(String, bool, bool)>[('下書き', false, true)]);
+    });
+
     testWidgets('shows anonymous toggle for viewer (default 名札なし)', (
       WidgetTester tester,
     ) async {

@@ -92,6 +92,7 @@ class AutoExtendBroadcastController {
     required this.onEndTimeUpdated,
     required this.successMessageBuilder,
     required this.failureMessageBuilder,
+    required this.limitMessageBuilder,
     required this.unconfirmedMessage,
     this.startMessageBuilder,
     this.onResult,
@@ -121,6 +122,9 @@ class AutoExtendBroadcastController {
   /// 失敗時にコメ欄へ流すシステムメッセージの文字列ビルダー。引数は、延びな
   /// かった終了時刻。
   final String Function(DateTime endAt) failureMessageBuilder;
+
+  /// [failureMessageBuilder] の代わりに、これ以上延長できないと分かったときに使う。
+  final String Function(DateTime endAt) limitMessageBuilder;
 
   /// 延長を送ったが、延びたかどうかを確かめられなかったときのメッセージ。
   final String unconfirmedMessage;
@@ -207,7 +211,7 @@ class AutoExtendBroadcastController {
     final BroadcastExtensionRecord? record = guard.recordOf(_programId);
     if (record != null && !guard.isSettled(_programId, record)) {
       if (record.state == BroadcastExtensionState.refused) {
-        return AutoExtendStatus(AutoExtendPhase.failed, endAt: endAt);
+        return _failedStatus(endAt);
       }
       if (record.state == BroadcastExtensionState.unconfirmed) {
         return const AutoExtendStatus(AutoExtendPhase.unconfirmed);
@@ -222,12 +226,19 @@ class AutoExtendBroadcastController {
       return const AutoExtendStatus(AutoExtendPhase.ended);
     }
     if (_hasGivenUp) {
-      return AutoExtendStatus(AutoExtendPhase.failed, endAt: endAt);
+      return _failedStatus(endAt);
     }
     return isDue
         ? const AutoExtendStatus(AutoExtendPhase.checking)
         : AutoExtendStatus(AutoExtendPhase.scheduled, extendAt: extendAt);
   }
+
+  AutoExtendStatus _failedStatus(DateTime endAt) => AutoExtendStatus(
+    guard.isAtLimit(_programId)
+        ? AutoExtendPhase.limitReached
+        : AutoExtendPhase.failed,
+    endAt: endAt,
+  );
 
   /// Whether [pause] stopped it.
   bool get isPaused => _paused;
@@ -514,10 +525,7 @@ class AutoExtendBroadcastController {
       return _NextStep.stop;
     }
     _hasGivenUp = true;
-    _emitFailure(
-      failureMessageBuilder(endAt),
-      AutoExtendResult(AutoExtendOutcome.failed, endAt: endAt),
-    );
+    _emitNotExtended(endAt);
     return _NextStep.stop;
   }
 
@@ -546,6 +554,9 @@ class AutoExtendBroadcastController {
     // Noted even when this check was cancelled, so that the next one, maybe
     // from another screen, knows about it.
     guard.finishSending(record, result);
+    if (result.outcome == BroadcastControlOutcome.rejected) {
+      guard.noteRefusal(programId, result);
+    }
     _notifyStatus();
     if (generation != _generation) {
       // The Switch was turned OFF or the app was hidden meanwhile. What the
@@ -606,11 +617,7 @@ class AutoExtendBroadcastController {
     final BroadcastExtensionRecord record = guard.recordOf(_programId)!;
     guard.markReported(record);
     if (record.state == BroadcastExtensionState.refused) {
-      final DateTime endAt = guard.latestEndAt(_programId) ?? record.endAt!;
-      _emitFailure(
-        failureMessageBuilder(endAt),
-        AutoExtendResult(AutoExtendOutcome.failed, endAt: endAt),
-      );
+      _emitNotExtended(guard.latestEndAt(_programId) ?? record.endAt!);
       return _NextStep.stop;
     }
     if (!guard.hasMoved(_programId, record)) {
@@ -644,6 +651,17 @@ class AutoExtendBroadcastController {
         timestamp: now,
         content: successMessageBuilder(minutes, newEndAt),
         type: AppMessageType.notification,
+      ),
+    );
+  }
+
+  void _emitNotExtended(DateTime endAt) {
+    final bool isAtLimit = guard.isAtLimit(_programId);
+    _emitFailure(
+      isAtLimit ? limitMessageBuilder(endAt) : failureMessageBuilder(endAt),
+      AutoExtendResult(
+        isAtLimit ? AutoExtendOutcome.limitReached : AutoExtendOutcome.failed,
+        endAt: endAt,
       ),
     );
   }
@@ -724,7 +742,15 @@ class AutoExtendBroadcastController {
   int _nextSequence() => _sequence++;
 }
 
-enum AutoExtendOutcome { extended, failed, unconfirmed }
+enum AutoExtendOutcome {
+  extended,
+  failed,
+
+  /// Not extended, because the server allows no more.
+  limitReached,
+
+  unconfirmed,
+}
 
 /// How an extension went, for telling the user outside of the comment list.
 class AutoExtendResult {

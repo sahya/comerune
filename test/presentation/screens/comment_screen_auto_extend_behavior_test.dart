@@ -299,6 +299,47 @@ void main() {
       await _unmount(tester);
     });
 
+    testWidgets('at the limit, no longer offers to extend by hand '
+        '(Issue #888)', (WidgetTester tester) async {
+      final _RecordingBroadcastControlRepository repo =
+          _RecordingBroadcastControlRepository(
+            extendResponder: (_, _, _) async => const BroadcastControlResult(
+              success: false,
+              outcome: BroadcastControlOutcome.rejected,
+            ),
+          );
+      await _pumpBroadcasterScreen(tester, _buildStreamingSupervisor(), repo);
+      await tester.pump(_untilDue);
+      await tester.pump();
+      final Finder extend = find.byKey(
+        const Key('auto-extend-problem-extend-button'),
+      );
+      await tester.tap(extend);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      repo.extendResponder = (_, _, _) async => const BroadcastControlResult(
+        success: false,
+        errorCode: BroadcastControlErrorCode.extensionLimit,
+        outcome: BroadcastControlOutcome.rejected,
+      );
+      await tester.tap(
+        find.byKey(const Key('extend-broadcast-confirm-button')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(repo.extendCalls, hasLength(2));
+      expect(extend, findsNothing);
+      // The notice and the SnackBar.
+      expect(
+        find.textContaining(RegExp(r'^これ以上延長できません。放送は \d\d:\d\d に終わる予定です$')),
+        findsNWidgets(2),
+      );
+
+      await _unmount(tester);
+    });
+
     testWidgets('a build that hides the switch does not extend, even when the '
         'imported setting is ON (Issue #888)', (WidgetTester tester) async {
       expect(
@@ -384,6 +425,11 @@ void main() {
         success: false,
         outcome: BroadcastControlOutcome.rejected,
       );
+      const BroadcastControlResult limited = BroadcastControlResult(
+        success: false,
+        errorCode: BroadcastControlErrorCode.extensionLimit,
+        outcome: BroadcastControlOutcome.rejected,
+      );
       const BroadcastControlResult unknown = BroadcastControlResult(
         success: false,
       );
@@ -448,6 +494,7 @@ void main() {
                 1,
               ),
               (() => refused, '自動延長できませんでした', true, 1),
+              (() => limited, 'これ以上延長できません', true, 1),
               (() => unknown, '自動延長できたか確認できません', true, 2),
             ]) {
           final _RecordingBroadcastControlRepository repo =
@@ -469,6 +516,13 @@ void main() {
           expect(repo.extendCalls, hasLength(sends), reason: title);
           expect(alerts.shown.map((alert) => alert.title), <String>[title]);
           expect(alerts.shown.single.isProblem, isProblem, reason: title);
+          expect(
+            alerts.shown.single.text,
+            title == '自動延長できませんでした'
+                ? contains('延長できます')
+                : isNot(contains('延長')),
+            reason: title,
+          );
           expect(messages, hasLength(2), reason: 'also told on the screen');
 
           final int cancelCount = alerts.cancelCount;
@@ -825,7 +879,7 @@ ConnectionSupervisor _buildStreamingSupervisor() {
 class _RecordingBroadcastControlRepository extends BroadcastControlRepository {
   _RecordingBroadcastControlRepository({this.extendResponder});
 
-  final Future<BroadcastControlResult> Function(
+  Future<BroadcastControlResult> Function(
     String programId,
     String userSession,
     int minutes,

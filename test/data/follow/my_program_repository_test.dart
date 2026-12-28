@@ -116,7 +116,7 @@ void main() {
               <String, Object?>{
                 'nicoliveProgramId': 'lv777000111',
                 'title': 'Tool Fallback Broadcast',
-                'status': 'onAir',
+                'status': 'ONAIR',
                 'onAirBeginAt': 1713000000,
               },
             ],
@@ -135,6 +135,7 @@ void main() {
       expect(result, isNotNull);
       expect(result!.programId, 'lv777000111');
       expect(result.title, 'Tool Fallback Broadcast');
+      expect(result.canEnd, isTrue);
       expect(httpClient.requests, hasLength(2));
       expect(
         httpClient.requests[0].uri.toString(),

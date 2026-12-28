@@ -286,6 +286,30 @@ void main() {
       expect(result, BroadcasterCheckOutcome.viewer);
     });
 
+    test('asks again after "viewer": the program may start later '
+        '(Issue #888)', () async {
+      final _FakeHttpClient fake = _FakeHttpClient()..responseBody = '{}';
+      final MyProgramRepository myProgramRepository = MyProgramRepository(
+        httpClient: fake,
+      );
+      final CommentPostController controller = CommentPostController(
+        liveCommentRepository: LiveCommentRepository(httpClient: fake),
+        myProgramRepository: myProgramRepository,
+      );
+      Future<BroadcasterCheckOutcome> check() => controller
+          .ensureBroadcasterStatus(lv: 'lv345678901', userSession: 'session');
+      expect(await check(), BroadcasterCheckOutcome.viewer);
+
+      fake.responseBody = jsonEncode(<String, Object?>{
+        'data': <String, Object?>{
+          'programs': <Object?>[
+            <String, Object?>{'id': 'lv345678901', 'title': 'Mine'},
+          ],
+        },
+      });
+      expect(await check(), BroadcasterCheckOutcome.broadcaster);
+    });
+
     test('caches result for the same lv', () async {
       final _FakeHttpClient fake = _FakeHttpClient();
       fake.responseBody = jsonEncode(<String, Object?>{

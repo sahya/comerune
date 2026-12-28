@@ -25,6 +25,9 @@ enum AutoExtendPhase {
   /// The broadcast was not extended, and it is not tried again.
   failed,
 
+  /// The broadcast was not extended, because the server allows no more.
+  limitReached,
+
   /// The server says that the broadcast has ended.
   ended,
 }
@@ -44,6 +47,7 @@ class AutoExtendStatus {
     AutoExtendPhase.loginRequired ||
     AutoExtendPhase.unconfirmed ||
     AutoExtendPhase.failed ||
+    AutoExtendPhase.limitReached ||
     AutoExtendPhase.ended => false,
   };
 
@@ -51,6 +55,7 @@ class AutoExtendStatus {
   /// [AutoExtendPhase.scheduled].
   final DateTime? extendAt;
 
-  /// When the broadcast ends. Only for [AutoExtendPhase.failed].
+  /// When the broadcast ends. Only for [AutoExtendPhase.failed] and
+  /// [AutoExtendPhase.limitReached].
   final DateTime? endAt;
 }

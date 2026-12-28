@@ -25,6 +25,7 @@
 import '../../application/comment_post/comment_post_controller.dart';
 import '../../domain/models/broadcast_control_result.dart';
 import '../../domain/models/comment_post_result.dart';
+import '../strings/app_strings.dart';
 
 // ---------------------------------------------------------------------------
 // Shared wording constants
@@ -136,6 +137,8 @@ String broadcastControlErrorMessage(
       return _kMalformedInputMessage;
     case BroadcastControlErrorCode.forbidden:
       return '放送の$operation権限がありません';
+    case BroadcastControlErrorCode.extensionLimit:
+      return AppStrings.extendBroadcast.limitReached(null);
     case BroadcastControlErrorCode.notFound:
       return _kProgramNotFoundMessage;
     case BroadcastControlErrorCode.networkError:
