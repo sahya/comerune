@@ -114,7 +114,9 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
       final HttpClientResponse response = await request.close().timeout(
         requestTimeout,
       );
-      return await _parseResponse(response, 'extendBroadcast');
+      return _markExtensionLimit(
+        await _parseResponse(response, 'extendBroadcast'),
+      );
     } on TimeoutException catch (e) {
       return _toTimeoutResult(
         request,
@@ -125,6 +127,31 @@ class BroadcastControlRepository extends NiconicoAuthedHttpClient {
     } on Exception catch (e) {
       return _toExceptionResult(e, 'extendBroadcast', sendStarted: sendStarted);
     }
+  }
+
+  /// Matches "これ以上番組を延長できません", also when it is reworded a little.
+  static final RegExp _extensionLimitMessage = RegExp(
+    'これ以上.*延長.*(でき|出来)(ない|ません)',
+  );
+
+  /// Gives a refusal because of the limit an error code of its own. When in
+  /// doubt, leaves [result] as it is: telling the user that nothing can be done
+  /// is worse than not telling the reason.
+  static BroadcastControlResult _markExtensionLimit(
+    BroadcastControlResult result,
+  ) {
+    final String message = result.errorMessage ?? '';
+    if (result.outcome != BroadcastControlOutcome.rejected ||
+        !_extensionLimitMessage.hasMatch(message) ||
+        message.contains('権限')) {
+      return result;
+    }
+    return BroadcastControlResult(
+      success: false,
+      errorCode: BroadcastControlErrorCode.extensionLimit,
+      errorMessage: message,
+      outcome: result.outcome,
+    );
   }
 
   Future<BroadcastControlResult> _updateSegmentState({

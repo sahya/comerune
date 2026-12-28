@@ -25,6 +25,7 @@ class CommentProgramInfo {
     this.beginAt,
     this.vposBaseAt,
     this.endAt,
+    this.isOwnProgramOnAir = false,
     this.connectionMethod,
   });
 
@@ -62,6 +63,12 @@ class CommentProgramInfo {
   /// manual or auto extension succeeds. Used by the auto-extend
   /// controller to schedule the "残り 5 分前" timer.
   final DateTime? endAt;
+
+  /// Whether this is the user's own program and it is on air, as far as the
+  /// host has found out. It may become `true` while the screen is open, when
+  /// the user opened the program before starting it (Issue #888). `false` says
+  /// nothing: the host may not have looked, or may have failed to.
+  final bool isOwnProgramOnAir;
 
   /// The connection method used to connect to the program.
   final ConnectionMethod? connectionMethod;

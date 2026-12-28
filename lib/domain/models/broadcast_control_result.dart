@@ -56,7 +56,7 @@ class BroadcastControlResult {
   /// even on success.
   final int? endTime;
 
-  /// Error code from the API or a client-side rejection.
+  /// Error code from the API or one set on the client.
   ///
   /// See [BroadcastControlErrorCode] for the canonical set of known codes.
   final String? errorCode;
@@ -109,6 +109,11 @@ class BroadcastControlErrorCode {
 
   /// HTTP 403 — caller does not have permission to control this program.
   static const String forbidden = 'FORBIDDEN';
+
+  /// The server refused to extend the program any further. Set on the client:
+  /// the server uses [forbidden] for this too, and only its message tells the
+  /// two apart (Issue #888).
+  static const String extensionLimit = 'EXTENSION_LIMIT';
 
   /// HTTP 404 — program not found (ended / private / typo).
   static const String notFound = 'NOT_FOUND';

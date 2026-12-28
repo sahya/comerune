@@ -284,6 +284,13 @@ class _SelectScreenState extends State<SelectScreen>
   String? _followBroadcasterIconUrl;
   DateTime? _followBeginAt;
   final ValueNotifier<bool?> _loginStateNotifier = ValueNotifier<bool?>(null);
+
+  /// The user's own program while it is on air. The comment screen on top of
+  /// this one is not rebuilt with it, so it needs a notifier to learn that the
+  /// program it shows has started (Issue #888).
+  final ValueNotifier<String?> _ownOnAirLvNotifier = ValueNotifier<String?>(
+    null,
+  );
   List<FollowProgram> _followPrograms = const <FollowProgram>[];
   FollowProgram? _myProgram;
   Timer? _followRefreshTimer;
@@ -441,6 +448,7 @@ class _SelectScreenState extends State<SelectScreen>
     // is on its way out and we cannot await in dispose().
     unawaited(_flushPendingUserAttributeWrites());
     _loginStateNotifier.dispose();
+    _ownOnAirLvNotifier.dispose();
     _userAttrNotifier.dispose();
     _broadcasterNgNotifier.dispose();
     _settingsNotifier.removeListener(_syncPlayRemainingAfterEndedSink);
@@ -806,6 +814,7 @@ class _SelectScreenState extends State<SelectScreen>
       _settingsNotifier,
       _userAttrNotifier,
       _broadcasterNgNotifier,
+      _ownOnAirLvNotifier,
       if (widget.timelineStore != null) widget.timelineStore!,
       if (widget.statisticsStore != null) widget.statisticsStore!,
       if (widget.programTitleNotifier != null) widget.programTitleNotifier!,
@@ -864,6 +873,7 @@ class _SelectScreenState extends State<SelectScreen>
             // controller — currently only meaningful in broadcaster mode
             // (the Switch is hidden for non-broadcasters anyway).
             endAt: _resolveCommentEndAt(lv),
+            isOwnProgramOnAir: _ownOnAirLvNotifier.value == lv,
             connectionMethod: _connectionMethod,
           ),
           connectionSupervisor: widget.connectionSupervisor,
@@ -1952,6 +1962,9 @@ class _SelectScreenState extends State<SelectScreen>
       setState(() {
         _myProgram = program;
       });
+      _ownOnAirLvNotifier.value = program != null && program.canEnd
+          ? program.programId
+          : null;
     } on Object catch (e) {
       // Catch Object (not just Exception) to match the safety net in
       // _fetchAllPrograms and ensure Error types are also logged here

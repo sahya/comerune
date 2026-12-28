@@ -221,12 +221,18 @@ class _CommentInputBarState extends State<CommentInputBar> {
       // Broadcaster status was lost (e.g. ended broadcast) — reset toggle
       // so a stale operator-mode selection does not leak into viewer mode.
       _asOperator = false;
-    } else if (widget.isBroadcaster && !oldWidget.isBroadcaster) {
+    } else if (widget.isBroadcaster &&
+        !oldWidget.isBroadcaster &&
+        _textController.text.isEmpty) {
       // Broadcaster status arrived after the bar was already mounted: this
       // happens in production when the parent's async broadcaster check
       // (`_resolveCommentPostContext`) lands a frame or two after the
       // overlay opens. Per the Issue #123 spec the broadcaster default is
       // operator mode, so flip the toggle on the transition.
+      //
+      // Not under a draft: the broadcast may also start while the user is
+      // writing (Issue #888), and what was meant as an anonymous comment must
+      // not go out as the broadcaster's.
       _asOperator = true;
       // The anonymous toggle has no meaning in operator mode — reset it
       // so the next normal-mode flip starts from the "名札付き" default.

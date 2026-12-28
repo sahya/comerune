@@ -70,6 +70,28 @@ class BroadcastExtensionGuard {
     return true;
   }
 
+  /// The end times that the server refused to move because of its limit.
+  final Map<String, DateTime> _limitedEndAt = <String, DateTime>{};
+
+  /// Whether the server said that [programId] cannot be extended any further.
+  /// Only for telling the user, not for deciding whether to send.
+  bool isAtLimit(String programId) {
+    final DateTime? endAt = _limitedEndAt[programId];
+    return endAt != null && !isLater(endAt, _latestEndAt[programId]);
+  }
+
+  /// Notes why the server refused the shortest extension. For a longer one, the
+  /// limit does not mean that a shorter one would be refused too.
+  void noteRefusal(String programId, BroadcastControlResult result) {
+    final DateTime? endAt = _latestEndAt[programId];
+    if (result.errorCode == BroadcastControlErrorCode.extensionLimit &&
+        endAt != null) {
+      _limitedEndAt[programId] = endAt;
+    } else {
+      _limitedEndAt.remove(programId);
+    }
+  }
+
   /// The last extension sent for [programId], or `null` when none was, or
   /// when it is certain that it changed nothing.
   BroadcastExtensionRecord? recordOf(String programId) => _records[programId];

@@ -1317,6 +1317,7 @@ class _CommentScreenState extends State<CommentScreen>
         },
         successMessageBuilder: AppStrings.autoExtendBroadcast.successMessage,
         failureMessageBuilder: AppStrings.autoExtendBroadcast.failureMessage,
+        limitMessageBuilder: AppStrings.autoExtendBroadcast.limitMessage,
         unconfirmedMessage: AppStrings.autoExtendBroadcast.unconfirmedMessage,
         startMessageBuilder: widget.isAutoExtendAvailable
             ? (DateTime? extendAt) => AppStrings.autoExtendBroadcast
@@ -1638,6 +1639,9 @@ class _CommentScreenState extends State<CommentScreen>
       setState(() {
         _isBroadcaster = false;
       });
+      unawaited(_resolveCommentPostContext());
+    } else if (!oldWidget.programInfo.isOwnProgramOnAir &&
+        widget.programInfo.isOwnProgramOnAir) {
       unawaited(_resolveCommentPostContext());
     }
 
@@ -3262,8 +3266,9 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Resolves the user_session and broadcaster status used by the
-  /// comment-post FAB. Called once in [initState] and again whenever
-  /// [CommentScreen.programInfo.lv] changes in [didUpdateWidget].
+  /// comment-post FAB. Called once in [initState] and again in
+  /// [didUpdateWidget], whenever [CommentProgramInfo.lv] changes or the user's
+  /// own program goes on air ([CommentProgramInfo.isOwnProgramOnAir]).
   ///
   /// Uses [_commentPostContextGeneration] to discard stale results when a
   /// newer call has already started — without this guard, a slow first
@@ -3305,11 +3310,12 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final BroadcasterCheckOutcome outcome = await controller
-        .ensureBroadcasterStatus(
-          lv: widget.programInfo.lv,
-          userSession: trimmed,
-        );
+    final BroadcasterCheckOutcome outcome = widget.programInfo.isOwnProgramOnAir
+        ? BroadcasterCheckOutcome.broadcaster
+        : await controller.ensureBroadcasterStatus(
+            lv: widget.programInfo.lv,
+            userSession: trimmed,
+          );
     if (!mounted || generation != _commentPostContextGeneration) {
       return;
     }
@@ -5533,6 +5539,11 @@ class _CommentScreenState extends State<CommentScreen>
           strings.alertFailureTitle,
           strings.alertFailureText(result.endAt!),
         );
+      case AutoExtendOutcome.limitReached:
+        _showAutoExtendAlert(
+          strings.alertLimitTitle,
+          strings.alertLimitText(result.endAt!),
+        );
       case AutoExtendOutcome.unconfirmed:
         _showAutoExtendAlert(
           strings.alertUnconfirmedTitle,
@@ -5608,7 +5619,7 @@ class _CommentScreenState extends State<CommentScreen>
 
   /// Opens the "放送を延長" dialog and dispatches the extension API call
   /// for the currently viewed program (Issue #872), then tells the result in a
-  /// SnackBar. The error codes are intentionally not told apart, but an
+  /// SnackBar. Of the error codes only the limit is told apart, and an
   /// extension that may have gone through is not called a failure (Issue #888).
   Future<void> _extendBroadcastFromMenu() async {
     if (_isExtendingBroadcast) {

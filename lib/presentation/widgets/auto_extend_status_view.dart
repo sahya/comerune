@@ -79,6 +79,10 @@ class AutoExtendMenuStatus extends StatelessWidget {
       AutoExtendPhase.confirming => (null, strings.menuConfirming),
       AutoExtendPhase.unconfirmed => (_warning, strings.menuUnconfirmed),
       AutoExtendPhase.failed => (_warning, strings.menuFailed),
+      AutoExtendPhase.limitReached => (
+        _warning,
+        strings.limitMessage(status.endAt!),
+      ),
       AutoExtendPhase.ended => (null, strings.menuEnded),
     };
   }
@@ -104,8 +108,13 @@ class AutoExtendProblemNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AutoExtendBroadcastStrings strings = AppStrings.autoExtendBroadcast;
-    final bool hasFailed = status.phase == AutoExtendPhase.failed;
-    if (!hasFailed && status.phase != AutoExtendPhase.unconfirmed) {
+    final String? text = switch (status.phase) {
+      AutoExtendPhase.failed => strings.failureMessage(status.endAt!),
+      AutoExtendPhase.limitReached => strings.limitMessage(status.endAt!),
+      AutoExtendPhase.unconfirmed => strings.unconfirmedMessage,
+      _ => null,
+    };
+    if (text == null) {
       return const SizedBox.shrink();
     }
     final ThemeData theme = Theme.of(context);
@@ -127,18 +136,17 @@ class AutoExtendProblemNotice extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    hasFailed
-                        ? strings.failureMessage(status.endAt!)
-                        : strings.unconfirmedMessage,
+                    text,
                     style: theme.textTheme.bodyMedium?.copyWith(color: color),
                   ),
                 ),
               ],
             ),
           ),
-          // Not while the result is unknown: it might extend the broadcast
-          // twice before the user looked at the end time.
-          if (hasFailed)
+          // Not at the limit, where it is no use. Not while the result is
+          // unknown: it might extend the broadcast twice before the user looked
+          // at the end time.
+          if (status.phase == AutoExtendPhase.failed)
             OutlinedButton(
               key: const Key('auto-extend-problem-extend-button'),
               style: OutlinedButton.styleFrom(foregroundColor: color),

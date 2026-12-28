@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/broadcast/auto_extend_broadcast_controller.dart';
+import 'package:comerune/application/broadcast/auto_extend_status.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/application/broadcast/manual_broadcast_extender.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
@@ -131,6 +132,42 @@ void main() {
           expect(user.guard.recordOf('lv1'), isNull);
         });
       }
+    });
+
+    test('the limit is certain only for the shortest extension', () {
+      fakeAsync((FakeAsync async) {
+        final _Broadcaster user = _Broadcaster(async);
+        user.server.respond = (_) => _limited;
+
+        user.press(minutes: 60);
+        async.flushMicrotasks();
+        expect(user.results, <String>['overLimit 60']);
+        expect(user.guard.isAtLimit('lv1'), isFalse);
+
+        user.press();
+        async.flushMicrotasks();
+        expect(user.results.last, 'limitReached');
+        expect(user.endAts, <DateTime>[_at(30), _at(30)]);
+        expect(user.guard.isAtLimit('lv1'), isTrue);
+        expect(user.server.sends, hasLength(2));
+
+        user.guard.noteEndAt('lv1', _at(60));
+        expect(user.guard.isAtLimit('lv1'), isFalse);
+      });
+    });
+
+    test('the limit is told without the end time when that is not known', () {
+      fakeAsync((FakeAsync async) {
+        final _Broadcaster user = _Broadcaster(async, knowsEndAt: false);
+        user.server
+          ..isReadable = false
+          ..respond = (_) => _limited;
+
+        user.press();
+        async.flushMicrotasks();
+        expect(user.results, <String>['limitReached']);
+        expect(user.endAts, isEmpty);
+      });
     });
 
     group('with an unknown result', () {
@@ -495,6 +532,21 @@ void main() {
         });
       });
 
+      test('the limit that the manual one meets shows in the status', () {
+        fakeAsync((FakeAsync async) {
+          final _Broadcaster user = _Broadcaster(async)..switchOn();
+          user.server.respond = (FakeBroadcastServer s) =>
+              s.sends.length == 1 ? _refused : _limited;
+
+          async.elapse(const Duration(minutes: 26));
+          expect(user.controller.status.phase, AutoExtendPhase.failed);
+          user.press();
+          async.flushMicrotasks();
+
+          expect(user.controller.status.phase, AutoExtendPhase.limitReached);
+        });
+      });
+
       test('does not wait for ever for the automatic one', () {
         fakeAsync((FakeAsync async) {
           final _Broadcaster user = _Broadcaster(async)..switchOn();
@@ -594,6 +646,12 @@ const BroadcastControlResult _refused = BroadcastControlResult(
   outcome: BroadcastControlOutcome.rejected,
 );
 
+const BroadcastControlResult _limited = BroadcastControlResult(
+  success: false,
+  errorCode: BroadcastControlErrorCode.extensionLimit,
+  outcome: BroadcastControlOutcome.rejected,
+);
+
 const BroadcastControlResult _notSent = BroadcastControlResult(
   success: false,
   outcome: BroadcastControlOutcome.notSent,
@@ -616,6 +674,7 @@ class _Broadcaster {
       onEndTimeUpdated: (_) {},
       successMessageBuilder: (int minutes, _) => '自動 +$minutes',
       failureMessageBuilder: (_) => '自動 失敗',
+      limitMessageBuilder: (_) => '自動 上限',
       unconfirmedMessage: '自動 不明',
       clock: clock,
     );
@@ -626,6 +685,7 @@ class _Broadcaster {
   late final BroadcastExtensionGuard guard;
   late final AutoExtendBroadcastController controller;
   final List<String> results = <String>[];
+  final List<DateTime> endAts = <DateTime>[];
   final List<String> messages = <String>[];
 
   /// Turns the automatic extension ON. Called again, it only passes on the
@@ -653,6 +713,9 @@ class _Broadcaster {
                 ? ''
                 : ' ${result.minutes}';
             results.add('${result.status.name}$minutes');
+            if (result.endAt case final DateTime endAt) {
+              endAts.add(endAt);
+            }
           }),
     );
   }

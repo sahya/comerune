@@ -326,6 +326,7 @@ class MyProgramRepository {
       }
 
       final Map<String, dynamic> normalized = Map<String, dynamic>.from(raw);
+      normalized['status'] = 'onAir';
       normalized['id'] ??= _asNonEmptyString(raw['nicoliveProgramId']);
       normalized['title'] ??= _asNonEmptyString(raw['title']) ?? '配信中の番組';
       normalized['beginAt'] ??= _parseEpochSeconds(raw['onAirBeginAt']);

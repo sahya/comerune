@@ -17,6 +17,13 @@ enum ManualExtensionStatus {
   /// The broadcast was not extended.
   failed,
 
+  /// The broadcast was not extended, because the server allows no more.
+  limitReached,
+
+  /// The broadcast was not extended by as much as asked for, because of the
+  /// limit. A shorter extension may still go through.
+  overLimit,
+
   /// It is not known whether an extension, this one or the one before, was
   /// applied.
   unconfirmed,
@@ -27,12 +34,18 @@ enum ManualExtensionStatus {
 }
 
 class ManualExtensionResult {
-  const ManualExtensionResult(this.status, {this.minutes = 0});
+  const ManualExtensionResult(this.status, {this.minutes = 0, this.endAt});
 
   final ManualExtensionStatus status;
 
-  /// How much longer the broadcast is, when it is known to be extended.
+  /// How much longer the broadcast is, when it is known to be extended. For
+  /// [ManualExtensionStatus.overLimit], how much was asked for.
   final int minutes;
+
+  /// When the broadcast ends, if known. Only for
+  /// [ManualExtensionStatus.limitReached] and
+  /// [ManualExtensionStatus.overLimit].
+  final DateTime? endAt;
 }
 
 /// Sends the extensions that the user asks for (Issue #888).
@@ -48,6 +61,9 @@ class ManualBroadcastExtender {
 
   final BroadcastControlRepository repository;
   final BroadcastExtensionGuard guard;
+
+  /// The shortest extension that the user can choose.
+  static const int shortestMinutes = 30;
 
   /// The user is waiting in front of the dialog, so give up on reading soon.
   static const Duration _readTimeout = Duration(seconds: 5);
@@ -182,6 +198,20 @@ class ManualBroadcastExtender {
           minutes: minutes,
         );
       case BroadcastControlOutcome.rejected:
+        final bool isShortest = minutes <= shortestMinutes;
+        if (isShortest) {
+          guard.noteRefusal(programId, result);
+        }
+        if (result.errorCode == BroadcastControlErrorCode.extensionLimit) {
+          return ManualExtensionResult(
+            isShortest
+                ? ManualExtensionStatus.limitReached
+                : ManualExtensionStatus.overLimit,
+            minutes: isShortest ? 0 : minutes,
+            endAt: guard.latestEndAt(programId),
+          );
+        }
+        return const ManualExtensionResult(ManualExtensionStatus.failed);
       case BroadcastControlOutcome.notSent:
         return const ManualExtensionResult(ManualExtensionStatus.failed);
       case BroadcastControlOutcome.unknown:
