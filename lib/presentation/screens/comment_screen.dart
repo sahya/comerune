@@ -815,7 +815,7 @@ class _CommentScreenState extends State<CommentScreen>
   /// Issue #1039: whether the app has been out of sight since it was last in
   /// use. Losing only the focus (notification shade, permission dialog) does
   /// not count.
-  bool _wasAppHidden = false;
+  bool _isAppHidden = false;
 
   /// Whether the return to the app calls for a reconnect that has not been
   /// started yet, because a comment is still being posted.
@@ -872,9 +872,6 @@ class _CommentScreenState extends State<CommentScreen>
   /// と `broadcastExtensionGuard` が wired な場合のみ生成される（未配線環境では
   /// `null`）。State から所有して initState で生成、dispose で解放。
   AutoExtendBroadcastController? _autoExtendController;
-
-  /// Whether the user cannot see the app at all.
-  bool _isAppHidden = false;
 
   /// Issue #888: what is known about the extensions sent, shared by the manual
   /// and the automatic one. Hosts that wire none get one for this screen, so
@@ -4793,7 +4790,7 @@ class _CommentScreenState extends State<CommentScreen>
 
   /// Whether the app has not returned yet, or a post delays the reconnect.
   bool get _isReturnReconnectUndecided =>
-      _wasAppHidden || _isReturnReconnectPending;
+      _isAppHidden || _isReturnReconnectPending;
 
   /// Once it is decided, shows the held notice, or drops it when the
   /// connection is no longer waiting for the user.
@@ -5460,17 +5457,17 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Issue #876: pause the Timer when the app is no longer visible and
-  /// resume on return. `inactive` alone (notification shade, split screen)
-  /// leaves it running, since the app is still on the screen (Issue #888).
-  /// Without the pause, the OS may freeze background timers (Android) or fire
-  /// them with delayed semantics that leak into the next foreground session.
+  /// resume on return, unless the foreground service keeps the app going
+  /// (Issue #888). Without either, the OS may freeze background timers
+  /// (Android) or fire them with delayed semantics that leak into the next
+  /// foreground session. `inactive` alone (notification shade, split screen)
+  /// leaves it running, since the app is still on the screen.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     _updateReturnReconnect(state);
     switch (state) {
       case AppLifecycleState.resumed:
-        _isAppHidden = false;
         if (widget.isAutoExtendAvailable) {
           // The screen shows what the notification says.
           unawaited(widget.autoExtendBackground?.alerts.cancel());
@@ -5480,7 +5477,7 @@ class _CommentScreenState extends State<CommentScreen>
         return;
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
-        _isAppHidden = true;
+        break;
       case AppLifecycleState.detached:
         _autoExtendController?.pause();
         return;
@@ -5562,13 +5559,13 @@ class _CommentScreenState extends State<CommentScreen>
     switch (state) {
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
-        _wasAppHidden = true;
+        _isAppHidden = true;
         _isReturnReconnectPending = false;
       case AppLifecycleState.resumed:
-        if (!_wasAppHidden) {
+        if (!_isAppHidden) {
           return;
         }
-        _wasAppHidden = false;
+        _isAppHidden = false;
         _isReturnReconnectPending =
             widget.connectionSupervisor.canReconnectAutomatically;
         _reconnectAfterReturn();

@@ -525,32 +525,59 @@ void main() {
         await close(tester);
       });
 
-      testWidgets('tells when Android stops the service, but not when the '
-          'broadcast ends', (WidgetTester tester) async {
-        for (final bool ends in <bool>[false, true]) {
+      testWidgets('tells when the service stops, but not when the broadcast '
+          'ends', (WidgetTester tester) async {
+        for (final (void Function(ConnectionSupervisor) stop, bool isTold)
+            in <(void Function(ConnectionSupervisor), bool)>[
+              (/* by Android */ (_) => isServiceRunning.value = false, true),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.fail(
+                  ConnectionErrorCode.unknownDisconnectReason,
+                ),
+                true,
+              ),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.endBroadcast(),
+                false,
+              ),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.stopByUser(),
+                false,
+              ),
+            ]) {
           final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
-          // Hears of the end before the screen does, like the real service.
-          supervisor.addListener(() {
-            if (supervisor.status == ConnectionStatus.ended) {
-              isServiceRunning.value = false;
-            }
-          });
+          // Hears of it before the screen does, like the real service.
+          supervisor.addListener(() => isServiceRunning.value = false);
           final _RecordingBroadcastControlRepository repo =
               _RecordingBroadcastControlRepository();
           await openInBackground(tester, supervisor, repo);
-          if (ends) {
-            supervisor.endBroadcast();
-          } else {
-            isServiceRunning.value = false;
-          }
+          stop(supervisor);
           await tester.pump(_untilDue);
 
           expect(repo.extendCalls, isEmpty);
           expect(alerts.shown.map((alert) => alert.title), <String>[
-            if (!ends) '自動延長が止まりました',
+            if (isTold) '自動延長が止まりました',
           ]);
           await close(tester);
         }
+      });
+
+      testWidgets('the menu follows the state', (WidgetTester tester) async {
+        await openInBackground(
+          tester,
+          _buildStreamingSupervisor(),
+          _RecordingBroadcastControlRepository(),
+        );
+        _showApp(tester);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        expect(find.text('ほかのアプリの使用中も動きます'), findsOneWidget);
+
+        isServiceRunning.value = false;
+        await tester.pump();
+        expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+        await close(tester);
       });
 
       testWidgets('does nothing in a build that hides the switch', (
