@@ -46,7 +46,8 @@ class CommentLogStats {
   /// All displayable message types are counted: [AppMessageType.chat],
   /// [AppMessageType.operator], [AppMessageType.notification],
   /// [AppMessageType.system], and [AppMessageType.emotion]. Gift and nicoad
-  /// types and messages from NG users are excluded (see [_filterDisplayable]).
+  /// types, messages from NG users, and the notices of the app itself
+  /// ([AppMessage.isAppNotice]) are excluded (see [_filterDisplayable]).
   ///
   /// The display toggles for operator / system / emotion messages
   /// (showOperatorComment / showSystemMessage / showEmotion) are deliberately
@@ -263,14 +264,16 @@ class CommentLogStats {
     return peaks;
   }
 
-  /// Filters out gift/nicoad messages and messages from NG users.
+  /// Filters out gift/nicoad messages, messages from NG users, and the notices
+  /// of the app itself.
   static List<AppMessage> _filterDisplayable(
     List<AppMessage> messages, {
     Set<String> ngUserIds = const <String>{},
   }) {
     return messages
         .where((AppMessage m) {
-          if (m.type == AppMessageType.gift ||
+          if (m.isAppNotice ||
+              m.type == AppMessageType.gift ||
               m.type == AppMessageType.nicoad) {
             return false;
           }

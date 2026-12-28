@@ -65,6 +65,59 @@ void main() {
       expect(stats.totalComments, 4);
     });
 
+    test('counts the system messages of the server, but not the notices of '
+        'the app itself', () {
+      final DateTime base = DateTime(2026, 3, 28, 12);
+      final List<AppMessage> notices = <AppMessage>[
+        _msg(
+          id: buildAutoExtendStartNotificationId(
+            epochMilliseconds: 1,
+            sequence: 0,
+          ),
+          timestamp: base,
+          type: AppMessageType.notification,
+        ),
+        for (int i = 0; i < 3; i++)
+          _msg(
+            id: buildAutoExtendFailureNotificationId(
+              epochMilliseconds: 2,
+              sequence: i,
+            ),
+            timestamp: base.add(const Duration(minutes: 14)),
+            type: AppMessageType.notification,
+          ),
+      ];
+      final List<AppMessage> messages = <AppMessage>[
+        notices.first,
+        _msg(
+          id: '1',
+          timestamp: base.add(const Duration(minutes: 10)),
+          type: AppMessageType.system,
+        ),
+        _msg(
+          id: '2',
+          timestamp: base.add(const Duration(minutes: 13)),
+          type: AppMessageType.notification,
+        ),
+        _msg(id: '3', timestamp: base.add(const Duration(minutes: 13))),
+        ...notices.skip(1),
+      ];
+
+      final CommentLogStats stats = CommentLogStats.fromMessages(messages);
+      expect(stats.totalComments, 3);
+      expect(stats.duration, const Duration(minutes: 3));
+      expect(stats.commentsPerMinute, <int, int>{0: 1, 3: 2});
+      expect(
+        CommentLogStats.detectPeaks(
+          messages,
+          commentsPerMinute: stats.commentsPerMinute,
+        ).single.representativeComments.map((AppMessage m) => m.id),
+        <String>['2', '3'],
+      );
+
+      expect(CommentLogStats.fromMessages(notices).totalComments, 0);
+    });
+
     test('counts unique users', () {
       final DateTime base = DateTime(2026, 3, 28, 12, 0, 0);
       final List<AppMessage> messages = <AppMessage>[
