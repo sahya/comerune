@@ -347,6 +347,36 @@ void main() {
       expect(loaded.readNicoadComment, isTrue);
     });
 
+    test(
+      'operator / system / emotion TTS toggles default to false and round-trip '
+      'independently',
+      () async {
+        final SharedPreferencesSettingsStore store =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+
+        List<bool> flags(AppSettings s) => <bool>[
+          s.readOperatorComment,
+          s.readSystemMessage,
+          s.readEmotion,
+        ];
+
+        expect(flags(await store.load()), <bool>[false, false, false]);
+
+        await store.save(
+          AppSettings.defaults.copyWith(readOperatorComment: true),
+        );
+        expect(flags(await store.load()), <bool>[true, false, false]);
+
+        await store.save(
+          AppSettings.defaults.copyWith(readSystemMessage: true),
+        );
+        expect(flags(await store.load()), <bool>[false, true, false]);
+
+        await store.save(AppSettings.defaults.copyWith(readEmotion: true));
+        expect(flags(await store.load()), <bool>[false, false, true]);
+      },
+    );
+
     test('autoNicknameRegistration defaults to true when not stored', () async {
       final SharedPreferencesSettingsStore store =
           SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
