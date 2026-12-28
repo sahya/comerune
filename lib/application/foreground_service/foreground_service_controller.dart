@@ -91,6 +91,37 @@ class ForegroundServiceController {
     _completeGrace(reason: 'queue_drained');
   }
 
+  /// Starts the service again if it is needed but not running: Android may have
+  /// stopped it or refused to start it while the app was in the background, or
+  /// the user has allowed notifications since. Call when the app is visible.
+  void onAppResumed() {
+    if (_disposed || _manager.isRunning) {
+      return;
+    }
+    final ConnectionStatus current = _connectionSupervisor.status;
+    switch (current) {
+      case ConnectionStatus.connectingSessionWs:
+      case ConnectionStatus.resolvingEndpoints:
+      case ConnectionStatus.streamingNdgr:
+      case ConnectionStatus.streamingLegacy:
+      case ConnectionStatus.reconnecting:
+        // Asking for the permission shows a dialog, whose end is another
+        // resume.
+        unawaited(
+          _manager.start(
+            title: _programTitleNotifier.value ?? 'comerune',
+            text: _notificationTextForStatus(current),
+            askPermission: false,
+          ),
+        );
+      case ConnectionStatus.ended:
+      case ConnectionStatus.failed:
+      case ConnectionStatus.idle:
+      case ConnectionStatus.stopped:
+        break;
+    }
+  }
+
   void _onConnectionStatusChanged() {
     final ConnectionStatus current = _connectionSupervisor.status;
     if (current == _lastStatus) {

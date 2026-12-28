@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../app_logging.dart';
 import '../../application/app_update/update_prompt_store.dart';
 import '../../application/app_update/version_update_checker.dart';
+import '../../application/broadcast/auto_extend_background.dart';
 import '../../application/broadcast/broadcast_extension_guard.dart';
 import '../../application/comment_log/broadcast_history_recorder.dart';
 import '../../application/comment_post/comment_post_controller.dart';
@@ -143,6 +144,7 @@ class SelectScreen extends StatefulWidget {
     this.myProgramRepository,
     this.broadcastControlRepository,
     this.broadcastExtensionGuard,
+    this.autoExtendBackground,
     this.favoriteUserLiveChecker,
     this.userAttributeStore,
     this.broadcasterNgStore,
@@ -187,6 +189,9 @@ class SelectScreen extends StatefulWidget {
   final MyProgramRepository? myProgramRepository;
   final BroadcastControlRepository? broadcastControlRepository;
   final BroadcastExtensionGuard? broadcastExtensionGuard;
+
+  /// Passed to [CommentScreen.autoExtendBackground].
+  final AutoExtendBackground? autoExtendBackground;
   final FavoriteUserLiveChecker? favoriteUserLiveChecker;
   final UserAttributeStore? userAttributeStore;
 
@@ -1006,6 +1011,7 @@ class _SelectScreenState extends State<SelectScreen>
           // viewers never see a wired-but-non-applicable repository.
           broadcastControlRepository: widget.broadcastControlRepository,
           broadcastExtensionGuard: widget.broadcastExtensionGuard,
+          autoExtendBackground: widget.autoExtendBackground,
           // Issue #767: hand the in-memory snapshot of the previous
           // broadcast (if any) to the comment screen so its status
           // detail view can surface a "直前の統計を見る" entry. The

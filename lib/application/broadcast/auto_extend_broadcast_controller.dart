@@ -76,7 +76,7 @@ class AutoExtendBroadcastConfig {
 /// - 終了時刻が延びたら `onEndTimeUpdated` で上位に通知し、次を予約する。
 /// - 成功・失敗・確認できなかったことを、コメ欄のメッセージとして emit する。
 ///   失敗しても Switch は OFF にしない。
-/// - Switch OFF / 配信終了 / アプリ background 移行で Timer をキャンセル。
+/// - Switch OFF / 配信終了 / [pause] で Timer をキャンセル。
 ///
 /// 状態の所有:
 /// - 「Switch ON/OFF」「programId」「userSession」と、上位が知っている
@@ -94,6 +94,7 @@ class AutoExtendBroadcastController {
     required this.failureMessageBuilder,
     required this.unconfirmedMessage,
     this.startMessageBuilder,
+    this.onResult,
     AutoExtendBroadcastConfig config = const AutoExtendBroadcastConfig(),
     AutoExtendClock? clock,
   }) : _config = config,
@@ -128,6 +129,10 @@ class AutoExtendBroadcastController {
   /// 引数は延長する時刻で、終了時刻が分からないときは null。渡さなければ流さ
   /// ない。
   final String Function(DateTime? extendAt)? startMessageBuilder;
+
+  /// 延長の結果が決まるたびに、[emitMessage] に加えて呼ぶ。画面が見えていない
+  /// とき、host が通知で知らせるため。
+  final void Function(AutoExtendResult result)? onResult;
 
   static const String _logName = 'AutoExtendBroadcastController';
 
@@ -224,6 +229,9 @@ class AutoExtendBroadcastController {
         : AutoExtendStatus(AutoExtendPhase.scheduled, extendAt: extendAt);
   }
 
+  /// Whether [pause] stopped it.
+  bool get isPaused => _paused;
+
   /// Test-only accessor for white-box assertions. Returns whether the
   /// controller currently has a scheduled Timer waiting to fire.
   bool get hasScheduledTimerForTesting => _timer != null;
@@ -277,7 +285,7 @@ class AutoExtendBroadcastController {
   }
 
   /// Cancels the Timer without forgetting the desired state. Call when the app
-  /// is no longer visible.
+  /// is no longer visible and nothing keeps it going in the background.
   void pause() {
     if (_disposed || _paused) {
       return;
@@ -286,8 +294,8 @@ class AutoExtendBroadcastController {
     _cancelCheck();
   }
 
-  /// Restores Timer scheduling using the last applied state. Call from
-  /// `AppLifecycleState.resumed`.
+  /// Restores Timer scheduling using the last applied state. Does nothing
+  /// unless [pause] was called.
   void resume() {
     if (_disposed || !_paused) {
       return;
@@ -506,7 +514,10 @@ class AutoExtendBroadcastController {
       return _NextStep.stop;
     }
     _hasGivenUp = true;
-    _emitFailure(failureMessageBuilder(endAt));
+    _emitFailure(
+      failureMessageBuilder(endAt),
+      AutoExtendResult(AutoExtendOutcome.failed, endAt: endAt),
+    );
     return _NextStep.stop;
   }
 
@@ -595,13 +606,18 @@ class AutoExtendBroadcastController {
     final BroadcastExtensionRecord record = guard.recordOf(_programId)!;
     guard.markReported(record);
     if (record.state == BroadcastExtensionState.refused) {
+      final DateTime endAt = guard.latestEndAt(_programId) ?? record.endAt!;
       _emitFailure(
-        failureMessageBuilder(guard.latestEndAt(_programId) ?? record.endAt!),
+        failureMessageBuilder(endAt),
+        AutoExtendResult(AutoExtendOutcome.failed, endAt: endAt),
       );
       return _NextStep.stop;
     }
     if (!guard.hasMoved(_programId, record)) {
-      _emitFailure(unconfirmedMessage);
+      _emitFailure(
+        unconfirmedMessage,
+        const AutoExtendResult(AutoExtendOutcome.unconfirmed),
+      );
       return _NextStep.stop;
     }
     final DateTime endAt = guard.latestEndAt(_programId)!;
@@ -611,6 +627,13 @@ class AutoExtendBroadcastController {
   }
 
   void _emitSuccess(int minutes, DateTime newEndAt) {
+    onResult?.call(
+      AutoExtendResult(
+        AutoExtendOutcome.extended,
+        endAt: newEndAt,
+        minutes: minutes,
+      ),
+    );
     final DateTime now = _clock();
     emitMessage(
       AppMessage(
@@ -625,7 +648,8 @@ class AutoExtendBroadcastController {
     );
   }
 
-  void _emitFailure(String content) {
+  void _emitFailure(String content, AutoExtendResult result) {
+    onResult?.call(result);
     final DateTime now = _clock();
     emitMessage(
       AppMessage(
@@ -698,6 +722,22 @@ class AutoExtendBroadcastController {
 
   int _sequence = 0;
   int _nextSequence() => _sequence++;
+}
+
+enum AutoExtendOutcome { extended, failed, unconfirmed }
+
+/// How an extension went, for telling the user outside of the comment list.
+class AutoExtendResult {
+  const AutoExtendResult(this.outcome, {this.endAt, this.minutes = 0});
+
+  final AutoExtendOutcome outcome;
+
+  /// When the broadcast ends now. `null` only when [outcome] is
+  /// [AutoExtendOutcome.unconfirmed].
+  final DateTime? endAt;
+
+  /// By how much the broadcast was extended.
+  final int minutes;
 }
 
 class _StatusChanges extends ChangeNotifier {

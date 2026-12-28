@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../application/broadcast/auto_extend_background.dart';
 import '../../application/broadcast/auto_extend_status.dart';
 import '../strings/app_strings.dart';
 
@@ -9,9 +10,11 @@ class AutoExtendMenuStatus extends StatelessWidget {
     super.key,
     required this.isSwitchedOn,
     required this.status,
+    required this.background,
   });
 
   final bool isSwitchedOn;
+  final AutoExtendBackgroundState background;
 
   /// `null` when the host wires no automatic extension.
   final AutoExtendStatus? status;
@@ -22,31 +25,40 @@ class AutoExtendMenuStatus extends StatelessWidget {
     final TextStyle? style = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
+    Widget line(IconData? icon, String text) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (icon != null) ...<Widget>[
+          Icon(icon, size: 16, color: theme.colorScheme.onSurface),
+          const SizedBox(width: 4),
+        ],
+        Expanded(
+          child: Text(
+            text,
+            style: icon == null
+                ? style
+                : style?.copyWith(color: theme.colorScheme.onSurface),
+          ),
+        ),
+      ],
+    );
     final (IconData? icon, String text) = _describe();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (icon != null) ...<Widget>[
-              Icon(icon, size: 16, color: theme.colorScheme.onSurface),
-              const SizedBox(width: 4),
-            ],
-            Expanded(
-              child: Text(
-                text,
-                style: icon == null
-                    ? style
-                    : style?.copyWith(color: theme.colorScheme.onSurface),
-              ),
-            ),
-          ],
+        line(icon, text),
+        line(
+          isSwitchedOn &&
+                  background == AutoExtendBackgroundState.notificationsOff
+              ? _warning
+              : null,
+          AppStrings.autoExtendBroadcast.whereItRuns(background),
         ),
-        Text(AppStrings.autoExtendBroadcast.foregroundOnly, style: style),
       ],
     );
   }
+
+  static const IconData _warning = Icons.warning_amber_rounded;
 
   /// The icon marks what the user may have to act on.
   (IconData?, String) _describe() {
@@ -55,19 +67,18 @@ class AutoExtendMenuStatus extends StatelessWidget {
     if (!isSwitchedOn || status == null) {
       return (null, strings.menuDescription);
     }
-    const IconData warning = Icons.warning_amber_rounded;
     return switch (status.phase) {
       AutoExtendPhase.off => (null, strings.menuNotRunning),
-      AutoExtendPhase.loginRequired => (warning, strings.menuLoginRequired),
-      AutoExtendPhase.endTimeUnknown => (warning, strings.menuEndTimeUnknown),
+      AutoExtendPhase.loginRequired => (_warning, strings.menuLoginRequired),
+      AutoExtendPhase.endTimeUnknown => (_warning, strings.menuEndTimeUnknown),
       AutoExtendPhase.scheduled => (
         null,
         strings.menuScheduled(status.extendAt!),
       ),
       AutoExtendPhase.checking => (null, strings.menuChecking),
       AutoExtendPhase.confirming => (null, strings.menuConfirming),
-      AutoExtendPhase.unconfirmed => (warning, strings.menuUnconfirmed),
-      AutoExtendPhase.failed => (warning, strings.menuFailed),
+      AutoExtendPhase.unconfirmed => (_warning, strings.menuUnconfirmed),
+      AutoExtendPhase.failed => (_warning, strings.menuFailed),
       AutoExtendPhase.ended => (null, strings.menuEnded),
     };
   }

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../app_logging.dart';
+import '../../application/broadcast/auto_extend_background.dart';
 import '../../application/broadcast/auto_extend_broadcast_controller.dart';
 import '../../application/broadcast/broadcast_extension_guard.dart';
 import '../../application/broadcast/manual_broadcast_extender.dart';
@@ -625,6 +626,7 @@ class CommentScreen extends StatefulWidget {
     this.timeshiftUnavailableReason,
     this.broadcastControlRepository,
     this.broadcastExtensionGuard,
+    this.autoExtendBackground,
     this.clock,
     this.recentBroadcastStats,
   });
@@ -749,6 +751,10 @@ class CommentScreen extends StatefulWidget {
   /// extend the same end time twice.
   final BroadcastExtensionGuard? broadcastExtensionGuard;
 
+  /// Whether the automatic extension goes on while the app is not visible, and
+  /// how it tells the results then (Issue #888). `null` when it never does.
+  final AutoExtendBackground? autoExtendBackground;
+
   /// Clock abstraction used for the NG-protection snackbar throttle window.
   ///
   /// In production this is `null` and the implementation falls back to the
@@ -866,6 +872,9 @@ class _CommentScreenState extends State<CommentScreen>
   /// と `broadcastExtensionGuard` が wired な場合のみ生成される（未配線環境では
   /// `null`）。State から所有して initState で生成、dispose で解放。
   AutoExtendBroadcastController? _autoExtendController;
+
+  /// Whether the user cannot see the app at all.
+  bool _isAppHidden = false;
 
   /// Issue #888: what is known about the extensions sent, shared by the manual
   /// and the automatic one. Hosts that wire none get one for this screen, so
@@ -1313,8 +1322,13 @@ class _CommentScreenState extends State<CommentScreen>
         failureMessageBuilder: AppStrings.autoExtendBroadcast.failureMessage,
         unconfirmedMessage: AppStrings.autoExtendBroadcast.unconfirmedMessage,
         startMessageBuilder: widget.isAutoExtendAvailable
-            ? AppStrings.autoExtendBroadcast.startMessage
+            ? (DateTime? extendAt) => AppStrings.autoExtendBroadcast
+                  .startMessage(extendAt, _autoExtendBackgroundState)
             : null,
+        onResult: _alertAutoExtendResult,
+      );
+      widget.autoExtendBackground?.addListener(
+        _handleAutoExtendBackgroundChanged,
       );
       _evaluateAutoExtendController();
     }
@@ -1780,6 +1794,9 @@ class _CommentScreenState extends State<CommentScreen>
       _debugLog('[CommentScreen] dispose: stopping speech engine');
       unawaited(widget.speechConfig.speechPlatform?.stop(clearQueue: true));
     }
+    widget.autoExtendBackground?.removeListener(
+      _handleAutoExtendBackgroundChanged,
+    );
     widget.connectionSupervisor.removeListener(_handleConnectionChanged);
     widget.timeshiftFetchController?.removeListener(
       _handleTimeshiftFetchChanged,
@@ -5349,6 +5366,10 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  AutoExtendBackgroundState get _autoExtendBackgroundState =>
+      widget.autoExtendBackground?.state ??
+      AutoExtendBackgroundState.unavailable;
+
   /// The switch and, below it, what the automatic extension is doing. The menu
   /// item merges them, so a screen reader reads both; without a node of its
   /// own, the status would be read before the name of the switch.
@@ -5363,11 +5384,15 @@ class _CommentScreenState extends State<CommentScreen>
         Semantics(
           container: true,
           child: ListenableBuilder(
-            listenable: controller?.statusChanges ?? kAlwaysDismissedAnimation,
+            listenable: Listenable.merge(<Listenable?>[
+              controller?.statusChanges,
+              widget.autoExtendBackground,
+            ]),
             builder: (_, _) => AutoExtendMenuStatus(
               key: const Key('auto-extend-menu-status'),
               isSwitchedOn: _autoExtendBroadcastEnabled,
               status: controller?.status,
+              background: _autoExtendBackgroundState,
             ),
           ),
         ),
@@ -5443,21 +5468,93 @@ class _CommentScreenState extends State<CommentScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
     _updateReturnReconnect(state);
-    final AutoExtendBroadcastController? controller = _autoExtendController;
-    if (controller == null) {
-      return;
-    }
     switch (state) {
       case AppLifecycleState.resumed:
-        controller.resume();
+        _isAppHidden = false;
+        if (widget.isAutoExtendAvailable) {
+          // The screen shows what the notification says.
+          unawaited(widget.autoExtendBackground?.alerts.cancel());
+          unawaited(widget.autoExtendBackground?.refresh());
+        }
       case AppLifecycleState.inactive:
-        break;
+        return;
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
+        _isAppHidden = true;
       case AppLifecycleState.detached:
-        controller.pause();
+        _autoExtendController?.pause();
+        return;
+    }
+    _pauseOrResumeAutoExtend();
+  }
+
+  /// Lets the automatic extension go on while the app is visible, and also
+  /// while it is not if something keeps it going (Issue #888).
+  void _pauseOrResumeAutoExtend() {
+    if (!_isAppHidden ||
+        widget.autoExtendBackground?.state ==
+            AutoExtendBackgroundState.available) {
+      _autoExtendController?.resume();
+    } else {
+      _autoExtendController?.pause();
     }
   }
+
+  void _handleAutoExtendBackgroundChanged() {
+    final AutoExtendBroadcastController? controller = _autoExtendController;
+    if (!_isAppHidden || controller == null) {
+      return;
+    }
+    // The end of the broadcast also ends the service. That is no problem, so
+    // the controller has to know of it first.
+    _evaluateAutoExtendController();
+    final bool wasRunning = !controller.isPaused;
+    _pauseOrResumeAutoExtend();
+    if (wasRunning && controller.isPaused && controller.status.isPending) {
+      _showAutoExtendAlert(
+        AppStrings.autoExtendBroadcast.alertStoppedTitle,
+        AppStrings.autoExtendBroadcast.alertStoppedText,
+      );
+    }
+  }
+
+  /// Tells the result by a notification when the user cannot see the screen.
+  void _alertAutoExtendResult(AutoExtendResult result) {
+    if (!_isAppHidden) {
+      return;
+    }
+    final AutoExtendBroadcastStrings strings = AppStrings.autoExtendBroadcast;
+    switch (result.outcome) {
+      case AutoExtendOutcome.extended:
+        _showAutoExtendAlert(
+          strings.alertSuccessTitle(result.minutes),
+          strings.alertSuccessText(result.endAt!),
+          isProblem: false,
+        );
+      case AutoExtendOutcome.failed:
+        _showAutoExtendAlert(
+          strings.alertFailureTitle,
+          strings.alertFailureText(result.endAt!),
+        );
+      case AutoExtendOutcome.unconfirmed:
+        _showAutoExtendAlert(
+          strings.alertUnconfirmedTitle,
+          strings.alertUnconfirmedText,
+        );
+    }
+  }
+
+  void _showAutoExtendAlert(
+    String title,
+    String text, {
+    bool isProblem = true,
+  }) => unawaited(
+    widget.autoExtendBackground?.alerts.show(
+      title: title,
+      text: text,
+      isProblem: isProblem,
+    ),
+  );
 
   /// Issue #1039: one return to the app is worth one reconnect of a failed
   /// connection.
