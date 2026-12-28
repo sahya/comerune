@@ -107,6 +107,10 @@ void main() {
     });
   });
 
+  test('formatWallClockHm formats local time as HH:MM', () {
+    expect(formatWallClockHm(DateTime(2026, 3, 22, 9, 5, 59)), '09:05');
+  });
+
   group('formatCommentTime', () {
     test('returns elapsed time when beginAt is provided and valid', () {
       final DateTime beginAt = DateTime(2026, 3, 22, 10, 0, 0);

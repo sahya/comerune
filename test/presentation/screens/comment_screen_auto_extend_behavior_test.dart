@@ -103,14 +103,19 @@ void main() {
         // reads from at construction time. If these change, manual
         // sync is needed at the call site in comment_screen.dart.
         expect(
-          AppStrings.autoExtendBroadcast.successMessage(30),
-          contains('30'),
-          reason: 'success message must include the minutes argument',
+          AppStrings.autoExtendBroadcast.successMessage(
+            30,
+            DateTime(2026, 1, 1, 22, 5),
+          ),
+          allOf(contains('+30 分'), contains('22:05')),
+          reason: 'success message must include the minutes and the new end',
         );
         expect(
-          AppStrings.autoExtendBroadcast.failureMessage,
-          isNotEmpty,
-          reason: 'failure message must be non-empty user-facing copy',
+          AppStrings.autoExtendBroadcast.failureMessage(
+            DateTime(2026, 1, 1, 21, 35),
+          ),
+          contains('21:35'),
+          reason: 'failure message must include when the broadcast ends',
         );
       },
     );
@@ -247,6 +252,83 @@ void main() {
         await _unmount(tester);
       },
     );
+
+    testWidgets('a failure stays on the screen until the broadcast is extended '
+        '(Issue #888)', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      final _RecordingBroadcastControlRepository repo =
+          _RecordingBroadcastControlRepository(
+            extendResponder: (_, _, _) async => const BroadcastControlResult(
+              success: false,
+              outcome: BroadcastControlOutcome.rejected,
+            ),
+          );
+      final List<AppMessage> messages = <AppMessage>[];
+      await _pumpBroadcasterScreen(
+        tester,
+        supervisor,
+        repo,
+        onAutoExtendSystemMessage: messages.add,
+      );
+      await tester.pump(Duration.zero);
+      expect(messages.single.content, startsWith('自動延長は ON です。'));
+      final Finder extend = find.byKey(
+        const Key('auto-extend-problem-extend-button'),
+      );
+      expect(extend, findsNothing);
+
+      await tester.pump(_untilDue);
+      await tester.pump();
+      expect(messages.last.content, startsWith('自動延長できませんでした。'));
+      expect(find.textContaining('自動延長できませんでした。'), findsOneWidget);
+
+      // The notice leads to the manual extension.
+      await tester.tap(extend);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byKey(const Key('extend-broadcast-dialog')), findsOneWidget);
+
+      supervisor.endBroadcast();
+      await tester.pump();
+      await tester.pump();
+      expect(extend, findsNothing);
+
+      await _unmount(tester);
+    });
+
+    testWidgets('a build that hides the switch does not extend, even when the '
+        'imported setting is ON (Issue #888)', (WidgetTester tester) async {
+      expect(
+        AppSettings.fromJson(const <String, dynamic>{
+          'autoExtendBroadcastEnabled': true,
+        }).autoExtendBroadcastEnabled,
+        isTrue,
+      );
+      final _RecordingBroadcastControlRepository repo =
+          _RecordingBroadcastControlRepository();
+      final List<AppMessage> messages = <AppMessage>[];
+      await _pumpBroadcasterScreen(
+        tester,
+        _buildStreamingSupervisor(),
+        repo,
+        onAutoExtendSystemMessage: messages.add,
+        isAutoExtendAvailable: false,
+      );
+      await tester.pump(_untilDue);
+      await tester.pump();
+
+      expect(repo.extendCalls, isEmpty);
+      expect(messages, isEmpty);
+      expect(find.byKey(const Key('auto-extend-problem-notice')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('放送を延長'), findsOneWidget);
+      expect(find.text('自動延長'), findsNothing);
+
+      await _unmount(tester);
+    });
 
     testWidgets(
       'broadcast ended cancels the in-flight auto-extend timer (AC #876)',
@@ -412,6 +494,7 @@ Widget _buildScreen({
   void Function(AppMessage message)? onAutoExtendSystemMessage,
   DateTime? endAt,
   bool autoExtendBroadcastEnabled = false,
+  bool isAutoExtendAvailable = true,
 }) {
   return MaterialApp(
     home: CommentScreen(
@@ -429,6 +512,7 @@ Widget _buildScreen({
       broadcastControlRepository: broadcastControlRepository,
       broadcastExtensionGuard: broadcastExtensionGuard,
       autoExtendBroadcastEnabled: autoExtendBroadcastEnabled,
+      isAutoExtendAvailable: isAutoExtendAvailable,
     ),
   );
 }
@@ -455,8 +539,10 @@ BroadcastExtensionGuard _guardFor(DateTime endAt) => BroadcastExtensionGuard(
 Future<void> _pumpBroadcasterScreen(
   WidgetTester tester,
   ConnectionSupervisor supervisor,
-  BroadcastControlRepository repository,
-) async {
+  BroadcastControlRepository repository, {
+  void Function(AppMessage message)? onAutoExtendSystemMessage,
+  bool isAutoExtendAvailable = true,
+}) async {
   final DateTime endAt = DateTime.now().add(const Duration(minutes: 6));
   await tester.pumpWidget(
     _buildScreen(
@@ -465,6 +551,8 @@ Future<void> _pumpBroadcasterScreen(
       broadcastExtensionGuard: _guardFor(endAt),
       endAt: endAt,
       autoExtendBroadcastEnabled: true,
+      onAutoExtendSystemMessage: onAutoExtendSystemMessage,
+      isAutoExtendAvailable: isAutoExtendAvailable,
     ),
   );
   await tester.pump();

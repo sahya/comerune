@@ -49,6 +49,7 @@ import '../../extension/slot_ids.dart';
 import '../errors/user_facing_error_messages.dart';
 import '../strings/app_strings.dart';
 import '../theme/app_theme.dart';
+import '../widgets/auto_extend_status_view.dart';
 import '../widgets/anchored_comment_list.dart';
 import '../widgets/comment_input_bar.dart';
 import '../widgets/display_subcategory_warning_dialog.dart';
@@ -603,6 +604,8 @@ class CommentScreen extends StatefulWidget {
     this.commentSortOrder = CommentSortOrder.ascending,
     this.showCommentNo = false,
     this.autoExtendBroadcastEnabled = false,
+    @visibleForTesting
+    this.isAutoExtendAvailable = _CommentScreenState._showAutoExtendUi,
     this.userColorMap = const <String, int>{},
     this.onUserColorChanged,
     this.onUserColorRemoved,
@@ -668,6 +671,12 @@ class CommentScreen extends StatefulWidget {
   /// PR1 範囲では AppBar オーバーフローメニュー内の Switch 表示状態の
   /// 初期値として使うのみ。Timer 動作の配線は #876 (PR2) で行う。
   final bool autoExtendBroadcastEnabled;
+
+  /// 自動延長を使えるビルドか（Issue #888）。false の間は、Switch も状態も出さ
+  /// ず、[autoExtendBroadcastEnabled] が true でも延長しない。Import した設定が
+  /// true でも、利用者が気づけず止められない延長を起こさないため。テストで一般
+  /// のビルドを再現するとき以外は渡さない。
+  final bool isAutoExtendAvailable;
 
   /// Per-user comment color map. Keys are user IDs, values are ARGB32 ints.
   final Map<String, int> userColorMap;
@@ -900,7 +909,8 @@ class _CommentScreenState extends State<CommentScreen>
     defaultValue: false,
   );
 
-  /// 自動延長 Switch を AppBar オーバーフローメニューに表示してよいか。
+  /// 自動延長 Switch を AppBar オーバーフローメニューに表示してよいか。false の
+  /// 間は延長も動かさない（[CommentScreen.isAutoExtendAvailable]）。
   ///
   /// 優先順位:
   /// 1. `_autoExtendUiVisible == true` → 一般リリース（最終形）
@@ -1300,8 +1310,11 @@ class _CommentScreenState extends State<CommentScreen>
           widget.callbacks.onBroadcastEndTimeExtended?.call(newEndAt);
         },
         successMessageBuilder: AppStrings.autoExtendBroadcast.successMessage,
-        failureMessage: AppStrings.autoExtendBroadcast.failureMessage,
+        failureMessageBuilder: AppStrings.autoExtendBroadcast.failureMessage,
         unconfirmedMessage: AppStrings.autoExtendBroadcast.unconfirmedMessage,
+        startMessageBuilder: widget.isAutoExtendAvailable
+            ? AppStrings.autoExtendBroadcast.startMessage
+            : null,
       );
       _evaluateAutoExtendController();
     }
@@ -3878,6 +3891,17 @@ class _CommentScreenState extends State<CommentScreen>
                         widget.connectionSupervisor.firstConnectRetryCount,
                     maxRetries: ConnectionSupervisor.maxFirstConnectRetries,
                   ),
+                if (widget.isAutoExtendAvailable &&
+                    _autoExtendController != null)
+                  ListenableBuilder(
+                    listenable: _autoExtendController!.statusChanges,
+                    builder: (_, _) => AutoExtendProblemNotice(
+                      key: const Key('auto-extend-problem-notice'),
+                      status: _autoExtendController!.status,
+                      backgroundColor: themeColors.autoExtendFailureBackground,
+                      onExtend: _extendBroadcastFromMenu,
+                    ),
+                  ),
                 if (widget.timeshiftFetchController != null)
                   TimeshiftFetchPanel(
                     key: const Key('timeshift-fetch-panel'),
@@ -5069,7 +5093,7 @@ class _CommentScreenState extends State<CommentScreen>
               label: AppStrings.extendBroadcast.menuItem,
             ),
           ),
-        if (_showAutoExtendUi && canEndBroadcast)
+        if (widget.isAutoExtendAvailable && canEndBroadcast)
           // Issue #875: 「自動延長」トグル行はメニューを閉じずに状態を
           // 切り替える特別な振る舞いを持つ。配信主がトグル後に新しい状態
           // をその場で視覚的に確認できるようにするため、PopupMenuItem の
@@ -5106,11 +5130,8 @@ class _CommentScreenState extends State<CommentScreen>
                     constraints: const BoxConstraints(
                       minHeight: kMinInteractiveDimension,
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _OverflowMenuToggleRow(
-                      label: AppStrings.autoExtendBroadcast.menuItem,
-                      checked: _autoExtendBroadcastEnabled,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: _buildAutoExtendMenuEntry(),
                   ),
                 );
               },
@@ -5328,6 +5349,32 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  /// The switch and, below it, what the automatic extension is doing. The menu
+  /// item merges them, so a screen reader reads both; without a node of its
+  /// own, the status would be read before the name of the switch.
+  Widget _buildAutoExtendMenuEntry() {
+    final AutoExtendBroadcastController? controller = _autoExtendController;
+    return Column(
+      children: <Widget>[
+        _OverflowMenuToggleRow(
+          label: AppStrings.autoExtendBroadcast.menuItem,
+          checked: _autoExtendBroadcastEnabled,
+        ),
+        Semantics(
+          container: true,
+          child: ListenableBuilder(
+            listenable: controller?.statusChanges ?? kAlwaysDismissedAnimation,
+            builder: (_, _) => AutoExtendMenuStatus(
+              key: const Key('auto-extend-menu-status'),
+              isSwitchedOn: _autoExtendBroadcastEnabled,
+              status: controller?.status,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Issue #875: Flips the local "自動延長" Switch state and notifies the
   /// composition root so the new value can be persisted via
   /// [SettingsStore.save]. The local cache is updated immediately so the
@@ -5348,6 +5395,8 @@ class _CommentScreenState extends State<CommentScreen>
       _autoExtendBroadcastEnabled = next;
     });
     widget.callbacks.onAutoExtendBroadcastChanged?.call(next);
+    // The user knows now, so the comment list need not tell.
+    widget.broadcastExtensionGuard?.markStartMessageDone(widget.programInfo.lv);
     _evaluateAutoExtendController();
   }
 
@@ -5359,6 +5408,7 @@ class _CommentScreenState extends State<CommentScreen>
   /// repository is unwired (`_autoExtendController == null`).
   ///
   /// `enabled` is gated on:
+  /// - the build offering the automatic extension at all (Issue #888)
   /// - the user being the broadcaster of the active program
   /// - the user-facing Switch being ON (Issue #875)
   /// - the connection not being ended or stopped by the user. A failed one
@@ -5373,7 +5423,11 @@ class _CommentScreenState extends State<CommentScreen>
     final bool isOnAir =
         status != ConnectionStatus.ended && status != ConnectionStatus.stopped;
     controller.update(
-      enabled: _isBroadcaster && _autoExtendBroadcastEnabled && isOnAir,
+      enabled:
+          widget.isAutoExtendAvailable &&
+          _isBroadcaster &&
+          _autoExtendBroadcastEnabled &&
+          isOnAir,
       programId: widget.programInfo.lv,
       userSession: _commentPostUserSession,
       endAt: widget.programInfo.endAt,

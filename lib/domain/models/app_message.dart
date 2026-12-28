@@ -43,6 +43,15 @@ String buildAutoExtendFailureNotificationId({
   return '$kSystemAutoExtendFailureMessageIdPrefix$epochMilliseconds:$sequence';
 }
 
+/// Builds a unique system notification ID for telling that the automatic
+/// extension is ON (Issue #888). Rendered like any other notification.
+String buildAutoExtendStartNotificationId({
+  required int epochMilliseconds,
+  required int sequence,
+}) {
+  return 'system:auto_extend_start:$epochMilliseconds:$sequence';
+}
+
 /// Semantic category of a message flowing into [CommentScreen].
 ///
 /// The enum also carries implicit expectations that downstream UI relies on

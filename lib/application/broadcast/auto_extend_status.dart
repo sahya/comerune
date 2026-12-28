@@ -1,0 +1,42 @@
+/// What the automatic extension is doing, for telling the user (Issue #888).
+enum AutoExtendPhase {
+  /// Switched OFF, or the broadcast ended or was disconnected by the user.
+  off,
+
+  /// The user is not logged in, so nothing can be sent.
+  loginRequired,
+
+  /// The end time is not known, so nothing can be planned.
+  endTimeUnknown,
+
+  /// Waits until [AutoExtendStatus.extendAt].
+  scheduled,
+
+  /// It is time to extend, and the program is being checked first.
+  checking,
+
+  /// An extension was sent, and whether it was applied is being checked.
+  confirming,
+
+  /// It could not be found out whether the extension was applied.
+  unconfirmed,
+
+  /// The broadcast was not extended, and it is not tried again.
+  failed,
+
+  /// The server says that the broadcast has ended.
+  ended,
+}
+
+class AutoExtendStatus {
+  const AutoExtendStatus(this.phase, {this.extendAt, this.endAt});
+
+  final AutoExtendPhase phase;
+
+  /// When the broadcast will be extended. Only for
+  /// [AutoExtendPhase.scheduled].
+  final DateTime? extendAt;
+
+  /// When the broadcast ends. Only for [AutoExtendPhase.failed].
+  final DateTime? endAt;
+}

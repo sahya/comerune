@@ -614,8 +614,8 @@ class _Broadcaster {
       guard: guard,
       emitMessage: (AppMessage message) => messages.add(message.content),
       onEndTimeUpdated: (_) {},
-      successMessageBuilder: (int minutes) => '自動 +$minutes',
-      failureMessage: '自動 失敗',
+      successMessageBuilder: (int minutes, _) => '自動 +$minutes',
+      failureMessageBuilder: (_) => '自動 失敗',
       unconfirmedMessage: '自動 不明',
       clock: clock,
     );
