@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/broadcast/auto_extend_background.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/data/connection/program_info_resolver.dart';
@@ -11,6 +12,8 @@ import 'package:comerune/domain/models/follow_program.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 import 'package:comerune/presentation/strings/app_strings.dart';
+
+import '../../helpers/fake_auto_extend_alerts.dart';
 
 void main() {
   group('CommentScreen auto-extend behavior wiring (Issue #876)', () {
@@ -376,6 +379,229 @@ void main() {
       },
     );
 
+    group('in the background (Issue #888)', () {
+      const BroadcastControlResult refused = BroadcastControlResult(
+        success: false,
+        outcome: BroadcastControlOutcome.rejected,
+      );
+      const BroadcastControlResult unknown = BroadcastControlResult(
+        success: false,
+      );
+      late ValueNotifier<bool> isServiceRunning;
+      late FakeAutoExtendAlerts alerts;
+      late AutoExtendBackground background;
+
+      Future<void> openInBackground(
+        WidgetTester tester,
+        ConnectionSupervisor supervisor,
+        BroadcastControlRepository repository, {
+        bool areAlertsEnabled = true,
+        bool isAutoExtendAvailable = true,
+        List<AppMessage>? messages,
+      }) async {
+        isServiceRunning = ValueNotifier<bool>(true);
+        alerts = FakeAutoExtendAlerts(isEnabled: areAlertsEnabled);
+        background = AutoExtendBackground(
+          isServiceRunning: isServiceRunning,
+          alerts: alerts,
+        );
+        await tester.pump();
+        await _pumpBroadcasterScreen(
+          tester,
+          supervisor,
+          repository,
+          onAutoExtendSystemMessage: messages?.add,
+          isAutoExtendAvailable: isAutoExtendAvailable,
+          autoExtendBackground: background,
+        );
+        await tester.pump(Duration.zero);
+        _hideApp(tester);
+      }
+
+      Future<void> close(WidgetTester tester) async {
+        _showApp(tester);
+        await _unmount(tester);
+        background.dispose();
+      }
+
+      testWidgets('extends once and tells every result by a notification', (
+        WidgetTester tester,
+      ) async {
+        for (final (
+              BroadcastControlResult Function() respond,
+              String title,
+              bool isProblem,
+              int sends,
+            )
+            in <(BroadcastControlResult Function(), String, bool, int)>[
+              (
+                () => BroadcastControlResult(
+                  success: true,
+                  endTime:
+                      DateTime.now()
+                          .add(const Duration(minutes: 36))
+                          .millisecondsSinceEpoch ~/
+                      1000,
+                ),
+                '自動延長しました（+30 分）',
+                false,
+                1,
+              ),
+              (() => refused, '自動延長できませんでした', true, 1),
+              (() => unknown, '自動延長できたか確認できません', true, 2),
+            ]) {
+          final _RecordingBroadcastControlRepository repo =
+              _RecordingBroadcastControlRepository(
+                extendResponder: (_, _, _) async => respond(),
+              );
+          final List<AppMessage> messages = <AppMessage>[];
+          await openInBackground(
+            tester,
+            _buildStreamingSupervisor(),
+            repo,
+            messages: messages,
+          );
+          await tester.pump(_untilDue);
+          for (int i = 0; i < 8; i++) {
+            await tester.pump(const Duration(seconds: 30));
+          }
+
+          expect(repo.extendCalls, hasLength(sends), reason: title);
+          expect(alerts.shown.map((alert) => alert.title), <String>[title]);
+          expect(alerts.shown.single.isProblem, isProblem, reason: title);
+          expect(messages, hasLength(2), reason: 'also told on the screen');
+
+          final int cancelCount = alerts.cancelCount;
+          _showApp(tester);
+          expect(alerts.cancelCount, cancelCount + 1);
+          await close(tester);
+        }
+      });
+
+      testWidgets('tells nothing by a notification while visible', (
+        WidgetTester tester,
+      ) async {
+        final _RecordingBroadcastControlRepository repo =
+            _RecordingBroadcastControlRepository(
+              extendResponder: (_, _, _) async => refused,
+            );
+        await openInBackground(tester, _buildStreamingSupervisor(), repo);
+        _showApp(tester);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump(_untilDue);
+        await tester.pump();
+
+        expect(repo.extendCalls, hasLength(1));
+        expect(alerts.shown, isEmpty);
+        await close(tester);
+      });
+
+      testWidgets('waits for the return when notifications are off, and says '
+          'so beforehand', (WidgetTester tester) async {
+        final _RecordingBroadcastControlRepository repo =
+            _RecordingBroadcastControlRepository(
+              extendResponder: (_, _, _) async => refused,
+            );
+        final List<AppMessage> messages = <AppMessage>[];
+        await openInBackground(
+          tester,
+          _buildStreamingSupervisor(),
+          repo,
+          areAlertsEnabled: false,
+          messages: messages,
+        );
+        expect(
+          messages.single.content,
+          endsWith('（この画面の表示中だけ動きます。通知を許可すると、ほかのアプリの使用中も動きます）'),
+        );
+        await tester.pump(_untilDue);
+        expect(repo.extendCalls, isEmpty);
+
+        _showApp(tester);
+        await tester.pump(_untilDue);
+        expect(repo.extendCalls, hasLength(1));
+        await close(tester);
+      });
+
+      testWidgets('tells when the service stops, but not when the broadcast '
+          'ends', (WidgetTester tester) async {
+        for (final (void Function(ConnectionSupervisor) stop, bool isTold)
+            in <(void Function(ConnectionSupervisor), bool)>[
+              (/* by Android */ (_) => isServiceRunning.value = false, true),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.fail(
+                  ConnectionErrorCode.unknownDisconnectReason,
+                ),
+                true,
+              ),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.endBroadcast(),
+                false,
+              ),
+              (
+                (ConnectionSupervisor supervisor) => supervisor.stopByUser(),
+                false,
+              ),
+            ]) {
+          final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+          // Hears of it before the screen does, like the real service.
+          supervisor.addListener(() => isServiceRunning.value = false);
+          final _RecordingBroadcastControlRepository repo =
+              _RecordingBroadcastControlRepository();
+          await openInBackground(tester, supervisor, repo);
+          stop(supervisor);
+          await tester.pump(_untilDue);
+
+          expect(repo.extendCalls, isEmpty);
+          expect(alerts.shown.map((alert) => alert.title), <String>[
+            if (isTold) '自動延長が止まりました',
+          ]);
+          await close(tester);
+        }
+      });
+
+      testWidgets('the menu follows the state', (WidgetTester tester) async {
+        await openInBackground(
+          tester,
+          _buildStreamingSupervisor(),
+          _RecordingBroadcastControlRepository(),
+        );
+        _showApp(tester);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        expect(find.text('ほかのアプリの使用中も動きます'), findsOneWidget);
+
+        isServiceRunning.value = false;
+        await tester.pump();
+        expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+        await close(tester);
+      });
+
+      testWidgets('does nothing in a build that hides the switch', (
+        WidgetTester tester,
+      ) async {
+        final _RecordingBroadcastControlRepository repo =
+            _RecordingBroadcastControlRepository();
+        await openInBackground(
+          tester,
+          _buildStreamingSupervisor(),
+          repo,
+          isAutoExtendAvailable: false,
+        );
+        await tester.pump(_untilDue);
+        isServiceRunning.value = false;
+        _showApp(tester);
+
+        expect(repo.extendCalls, isEmpty);
+        expect(alerts.shown, isEmpty);
+        expect(alerts.cancelCount, 0);
+        await close(tester);
+      });
+    });
+
     testWidgets(
       'broadcaster status flipping after mount fires auto-extend even past the 5-min threshold',
       (WidgetTester tester) async {
@@ -495,6 +721,7 @@ Widget _buildScreen({
   DateTime? endAt,
   bool autoExtendBroadcastEnabled = false,
   bool isAutoExtendAvailable = true,
+  AutoExtendBackground? autoExtendBackground,
 }) {
   return MaterialApp(
     home: CommentScreen(
@@ -513,6 +740,7 @@ Widget _buildScreen({
       broadcastExtensionGuard: broadcastExtensionGuard,
       autoExtendBroadcastEnabled: autoExtendBroadcastEnabled,
       isAutoExtendAvailable: isAutoExtendAvailable,
+      autoExtendBackground: autoExtendBackground,
     ),
   );
 }
@@ -542,6 +770,7 @@ Future<void> _pumpBroadcasterScreen(
   BroadcastControlRepository repository, {
   void Function(AppMessage message)? onAutoExtendSystemMessage,
   bool isAutoExtendAvailable = true,
+  AutoExtendBackground? autoExtendBackground,
 }) async {
   final DateTime endAt = DateTime.now().add(const Duration(minutes: 6));
   await tester.pumpWidget(
@@ -553,6 +782,7 @@ Future<void> _pumpBroadcasterScreen(
       autoExtendBroadcastEnabled: true,
       onAutoExtendSystemMessage: onAutoExtendSystemMessage,
       isAutoExtendAvailable: isAutoExtendAvailable,
+      autoExtendBackground: autoExtendBackground,
     ),
   );
   await tester.pump();
@@ -564,6 +794,19 @@ Future<void> _pumpBroadcasterScreen(
       );
   await tester.pump();
 }
+
+void _hideApp(WidgetTester tester) {
+  for (final AppLifecycleState state in <AppLifecycleState>[
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
+void _showApp(WidgetTester tester) =>
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 
 /// Removes the screen, so that its timers do not outlive the test.
 Future<void> _unmount(WidgetTester tester) =>

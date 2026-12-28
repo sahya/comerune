@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -178,6 +180,62 @@ void main() {
 
       expect(fakeOps.lastStartText, '接続を再試行中...');
     });
+
+    test(
+      'does not stay when the connection ends while starting (Issue #888)',
+      () async {
+        final Completer<bool> answer = fakeOps.permissionAnswer =
+            Completer<bool>();
+        final ForegroundServiceController controller = createController();
+        addTearDown(controller.dispose);
+
+        supervisor.startConnection();
+        await pumpEventQueue();
+        supervisor.stopByUser();
+        answer.complete(true);
+        await pumpEventQueue();
+
+        expect(manager.isRunning, isFalse);
+        expect(fakeOps.startCallCount, 0);
+      },
+    );
+
+    test(
+      'starts again on return to the app while connected (Issue #888)',
+      () async {
+        manager.init();
+        final ForegroundServiceController controller = createController();
+        addTearDown(controller.dispose);
+
+        controller.onAppResumed();
+        await pumpEventQueue();
+        expect(manager.isRunning, isFalse, reason: 'not connected');
+
+        supervisor.startConnection();
+        supervisor.onSessionWsConnected();
+        supervisor.onNdgrEndpointResolved();
+        await pumpEventQueue();
+        fakeOps.stopByAndroid();
+        await pumpEventQueue();
+        expect(manager.isRunning, isFalse);
+
+        controller.onAppResumed();
+        await pumpEventQueue();
+        expect(manager.isRunning, isTrue);
+        expect(fakeOps.lastStartText, 'コメント受信中');
+        expect(fakeOps.askCount, 1, reason: 'only for the first connection');
+
+        controller.onAppResumed();
+        await pumpEventQueue();
+        expect(fakeOps.startCallCount, 2);
+
+        supervisor.endBroadcast();
+        await pumpEventQueue();
+        controller.onAppResumed();
+        await pumpEventQueue();
+        expect(manager.isRunning, isFalse);
+      },
+    );
   });
 }
 
@@ -188,6 +246,21 @@ class _RetryingSupervisor extends ConnectionSupervisor {
 }
 
 class FakeForegroundTaskOperations extends ForegroundTaskOperations {
+  int askCount = 0;
+  Completer<bool>? permissionAnswer;
+  void Function()? _onStopped;
+
+  void stopByAndroid() => _onStopped!();
+
+  @override
+  void listenForStop(void Function() onStopped) => _onStopped = onStopped;
+
+  @override
+  Future<bool> isServiceRunning() async => false;
+
+  @override
+  Future<bool> isPermitted() async => true;
+
   int startCallCount = 0;
   int stopCallCount = 0;
   int updateCallCount = 0;
@@ -204,7 +277,10 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   }) {}
 
   @override
-  Future<bool> canStart() async => true;
+  Future<bool> canStart() async {
+    askCount++;
+    return await permissionAnswer?.future ?? true;
+  }
 
   @override
   Future<void> start({

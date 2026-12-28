@@ -1,3 +1,4 @@
+import '../../application/broadcast/auto_extend_background.dart';
 import '../../domain/utils/elapsed_formatter.dart';
 
 /// UI 文字列を集約する定数クラス（i18n 対応準備）。
@@ -827,14 +828,29 @@ final class AutoExtendBroadcastStrings {
 
   /// ON のまま番組を開いたときに、番組ごとに 1 回だけコメ欄へ流すメッセージ
   /// （Issue #888）。終了時刻が分からないとき [extendAt] は null。
-  String startMessage(DateTime? extendAt) => extendAt == null
-      ? '自動延長は ON ですが、$menuEndTimeUnknown'
-      : '自動延長は ON です。${menuScheduled(extendAt)}（$foregroundOnly）';
+  /// 裏で動けないときは、そのことも伝える。
+  String startMessage(
+    DateTime? extendAt,
+    AutoExtendBackgroundState background,
+  ) => <String>[
+    if (extendAt == null)
+      '自動延長は ON ですが、$menuEndTimeUnknown'
+    else
+      '自動延長は ON です。${menuScheduled(extendAt)}',
+    if (background != AutoExtendBackgroundState.available)
+      '（${whereItRuns(background)}）',
+  ].join();
 
   // メニューの「自動延長」の下に出す、いまの状態（Issue #888）。
 
   String get menuDescription => '終了の約 5 分前に 30 分延長';
-  String get foregroundOnly => 'この画面の表示中だけ動きます';
+  String whereItRuns(AutoExtendBackgroundState background) =>
+      switch (background) {
+        AutoExtendBackgroundState.available => 'ほかのアプリの使用中も動きます',
+        AutoExtendBackgroundState.unavailable => 'この画面の表示中だけ動きます',
+        AutoExtendBackgroundState.notificationsOff =>
+          'この画面の表示中だけ動きます。通知を許可すると、ほかのアプリの使用中も動きます',
+      };
   String get menuNotRunning => '接続を止めているか、放送が終わったため、延長しません';
   String get menuLoginRequired => 'ログインが必要なため、延長できません';
   String get menuEndTimeUnknown => '終了時刻を確認できません。延長されないことがあります';
@@ -849,6 +865,21 @@ final class AutoExtendBroadcastStrings {
   /// 延長を送ったが、延びたかどうかを確かめられなかった時にコメ欄へ流す
   /// メッセージ。延びている場合もあるので、失敗とは言わない（Issue #888）。
   String get unconfirmedMessage => '自動延長できたか確認できません。放送の終了時刻を確かめてください';
+
+  // アプリが見えていないときに出す通知（Issue #888）。タップするとアプリに戻る。
+  // 画面の上に出るときは 1 行（全角で約 19 文字）に切られるので、次にすることを
+  // その中に入れる。
+
+  String alertSuccessTitle(int minutes) => '自動延長しました（+$minutes 分）';
+  String alertSuccessText(DateTime newEndAt) =>
+      '放送は ${formatWallClockHm(newEndAt)} に終わります';
+  String get alertFailureTitle => '自動延長できませんでした';
+  String alertFailureText(DateTime endAt) =>
+      '${formatWallClockHm(endAt)} に終わります。タップして延長できます';
+  String get alertUnconfirmedTitle => '自動延長できたか確認できません';
+  String get alertUnconfirmedText => 'タップして、放送の終了時刻を確かめてください';
+  String get alertStoppedTitle => '自動延長が止まりました';
+  String get alertStoppedText => 'タップしてアプリに戻ると、また動きます';
 }
 
 /// 読み上げ設定画面で使う文字列。

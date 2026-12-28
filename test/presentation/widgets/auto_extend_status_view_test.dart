@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:comerune/application/broadcast/auto_extend_background.dart';
 import 'package:comerune/application/broadcast/auto_extend_status.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
@@ -38,11 +39,15 @@ void main() {
         final (String text, bool isProblem) = expected[phase]!;
         await tester.pumpWidget(
           _wrap(
-            AutoExtendMenuStatus(isSwitchedOn: true, status: statusOf(phase)),
+            AutoExtendMenuStatus(
+              isSwitchedOn: true,
+              status: statusOf(phase),
+              background: AutoExtendBackgroundState.available,
+            ),
           ),
         );
         expect(find.text(text), findsOneWidget, reason: phase.name);
-        expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+        expect(find.text('ほかのアプリの使用中も動きます'), findsOneWidget);
         expect(
           find.byIcon(Icons.warning_amber_rounded),
           isProblem ? findsOneWidget : findsNothing,
@@ -59,10 +64,41 @@ void main() {
           AutoExtendMenuStatus(
             isSwitchedOn: false,
             status: statusOf(AutoExtendPhase.off),
+            background: AutoExtendBackgroundState.notificationsOff,
           ),
         ),
       );
       expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
+      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    });
+
+    testWidgets('tells when it cannot go on in the background', (
+      WidgetTester tester,
+    ) async {
+      for (final (AutoExtendBackgroundState state, String text, bool isProblem)
+          in <(AutoExtendBackgroundState, String, bool)>[
+            (AutoExtendBackgroundState.unavailable, 'この画面の表示中だけ動きます', false),
+            (
+              AutoExtendBackgroundState.notificationsOff,
+              'この画面の表示中だけ動きます。通知を許可すると、ほかのアプリの使用中も動きます',
+              true,
+            ),
+          ]) {
+        await tester.pumpWidget(
+          _wrap(
+            AutoExtendMenuStatus(
+              isSwitchedOn: true,
+              status: statusOf(AutoExtendPhase.scheduled),
+              background: state,
+            ),
+          ),
+        );
+        expect(find.text(text), findsOneWidget);
+        expect(
+          find.byIcon(Icons.warning_amber_rounded),
+          isProblem ? findsOneWidget : findsNothing,
+        );
+      }
     });
   });
 
@@ -119,6 +155,7 @@ void main() {
                   AutoExtendMenuStatus(
                     isSwitchedOn: true,
                     status: statusOf(phase),
+                    background: AutoExtendBackgroundState.notificationsOff,
                   ),
                 ],
               ),

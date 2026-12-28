@@ -15,6 +15,7 @@ import 'application/app_update/update_prompt_store.dart';
 import 'application/app_update/version_update_checker.dart';
 import 'application/auth/oauth_auth_controller.dart';
 import 'application/auth/oauth_auth_scope.dart';
+import 'application/broadcast/auto_extend_background.dart';
 import 'application/broadcast/broadcast_extension_guard.dart';
 import 'application/comment_post/comment_post_controller.dart';
 import 'application/filter/broadcaster_ng_migrator.dart';
@@ -45,6 +46,7 @@ import 'data/connection/timeshift_view_uri_resolver.dart';
 import 'data/connection/watch_page_web_socket_url_resolver.dart';
 import 'data/broadcaster/broadcaster_name_store.dart';
 import 'data/filter/broadcaster_ng_store.dart';
+import 'data/broadcast/auto_extend_alert_channel.dart';
 import 'data/broadcast/broadcast_control_repository.dart';
 import 'data/follow/follow_program_repository.dart';
 import 'data/follow/my_program_repository.dart';
@@ -473,6 +475,11 @@ class _ComeruneAppState extends State<ComeruneApp> {
   late final TimeshiftFetchStarter _timeshiftFetchStarter;
   ForegroundServiceController? _foregroundServiceController;
 
+  // Issue #888: whether the automatic extension goes on in the background. Only
+  // where there is a foreground service.
+  AutoExtendBackground? _autoExtendBackground;
+  AppLifecycleListener? _appLifecycleListener;
+
   // Captured on first access (Dart `late final` semantics) so a
   // fresh empty registry is allocated on tests that omit
   // `widget.extensionRegistry`, while production (which always passes
@@ -709,6 +716,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
         // the moment the controller decides whether to grace.
         playRemainingAfterEnded: () => _playRemainingAfterEndedNotifier.value,
       );
+      _appLifecycleListener = AppLifecycleListener(
+        onResume: _foregroundServiceController!.onAppResumed,
+      );
+      _autoExtendBackground = AutoExtendBackground(
+        isServiceRunning: widget.foregroundServiceManager!.running,
+        alerts: const AutoExtendAlertChannel(),
+      );
     }
 
     _ndgrMessageSubscription = _ndgrClient.messages.listen((
@@ -849,6 +863,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   @override
   void dispose() {
+    _appLifecycleListener?.dispose();
+    _autoExtendBackground?.dispose();
     _foregroundServiceController?.dispose();
     unawaited(_ndgrMessageSubscription.cancel());
     unawaited(_legacyMessageSubscription.cancel());
@@ -981,6 +997,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
               myProgramRepository: _myProgramRepository,
               broadcastControlRepository: _broadcastControlRepository,
               broadcastExtensionGuard: _broadcastExtensionGuard,
+              autoExtendBackground: _autoExtendBackground,
               userAttributeStore: widget.userAttributeStore,
               broadcasterNgStore: widget.broadcasterNgStore,
               broadcasterNameStore: widget.broadcasterNameStore,

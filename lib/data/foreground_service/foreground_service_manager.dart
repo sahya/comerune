@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:meta/meta.dart';
 
 /// The meta-data name used to reference the notification icon in AndroidManifest.xml.
 ///
@@ -21,6 +22,9 @@ const NotificationIcon _kNotificationIcon = NotificationIcon(
   metaDataName: _kNotificationIconMetaDataName,
   backgroundColor: Color(0xFF000000),
 );
+
+/// Sent by the service to the app when it ends.
+const String _kServiceStopped = 'foreground_service_stopped';
 
 /// Manages the Android Foreground Service lifecycle for maintaining
 /// WebSocket/HTTP streaming connections while the app is backgrounded.
@@ -42,10 +46,20 @@ class ForegroundServiceManager {
   }) : _ops = taskOperations ?? const _DefaultForegroundTaskOperations();
 
   final ForegroundTaskOperations _ops;
-  bool _isRunning = false;
+  final ValueNotifier<bool> _running = ValueNotifier<bool>(false);
+
+  /// What the notification should show, or `null` when the service should not
+  /// run. Only matters while it is starting.
+  _NotificationContent? _wanted;
+  bool _isStarting = false;
+  Future<void>? _stopping;
 
   /// Whether the foreground service is currently active.
-  bool get isRunning => _isRunning;
+  bool get isRunning => _running.value;
+
+  /// [isRunning], with notifications when it changes, also when the OS stops
+  /// the service.
+  ValueListenable<bool> get running => _running;
 
   /// Initializes the foreground task configuration.
   ///
@@ -77,6 +91,7 @@ class ForegroundServiceManager {
         allowWifiLock: true,
       ),
     );
+    _ops.listenForStop(() => unawaited(_onServiceStopped()));
   }
 
   /// Starts the foreground service with the given notification content.
@@ -84,25 +99,55 @@ class ForegroundServiceManager {
   /// [title] is the notification title (e.g. app name or broadcast title).
   /// [text] is the notification body text.
   ///
-  /// No-op if already running.
-  Future<void> start({required String title, required String text}) async {
-    if (_isRunning) {
+  /// Without [askPermission], does not start when the notification permission
+  /// is missing, instead of asking the user for it.
+  ///
+  /// No-op if already running. While it is starting, only the content is taken
+  /// over.
+  Future<void> start({
+    required String title,
+    required String text,
+    bool askPermission = true,
+  }) async {
+    if (isRunning) {
       return;
     }
+    _wanted = (title: title, text: text);
+    if (_isStarting) {
+      return;
+    }
+    _isStarting = true;
 
     try {
-      final bool canStart = await _ops.canStart();
+      await _stopping;
+      final bool canStart = askPermission
+          ? await _ops.canStart()
+          : await _ops.isPermitted();
       if (!canStart) {
         return;
       }
-
-      await _ops.start(
-        notificationTitle: title,
-        notificationText: text,
-        notificationIcon: _kNotificationIcon,
-        callback: _foregroundTaskCallback,
-      );
-      _isRunning = true;
+      for (
+        _NotificationContent? content = _wanted;
+        content != null;
+        content = _wanted
+      ) {
+        await _ops.start(
+          notificationTitle: content.title,
+          notificationText: content.text,
+          notificationIcon: _kNotificationIcon,
+          callback: _foregroundTaskCallback,
+        );
+        final _NotificationContent? latest = _wanted;
+        if (latest != null) {
+          _running.value = true;
+          if (latest != content) {
+            await updateNotification(title: latest.title, text: latest.text);
+          }
+          return;
+        }
+        // Stopped in the meantime, and possibly wanted again after that.
+        await _ops.stop();
+      }
     } catch (error, stackTrace) {
       developer.log(
         'Failed to start foreground service',
@@ -110,6 +155,8 @@ class ForegroundServiceManager {
         error: error,
         stackTrace: stackTrace,
       );
+    } finally {
+      _isStarting = false;
     }
   }
 
@@ -120,7 +167,7 @@ class ForegroundServiceManager {
     required String title,
     required String text,
   }) async {
-    if (!_isRunning) {
+    if (!isRunning) {
       return;
     }
 
@@ -138,15 +185,19 @@ class ForegroundServiceManager {
 
   /// Stops the foreground service.
   ///
-  /// No-op if not running.
+  /// Also takes back a [start] that is still going on. Otherwise a no-op if not
+  /// running.
   Future<void> stop() async {
-    if (!_isRunning) {
+    _wanted = null;
+    if (!isRunning) {
       return;
     }
 
-    _isRunning = false;
+    _running.value = false;
     try {
-      await _ops.stop();
+      final Future<void> stopping = _ops.stop();
+      _stopping = stopping.catchError((Object _) {});
+      await stopping;
     } catch (error, stackTrace) {
       developer.log(
         'Failed to stop foreground service',
@@ -156,7 +207,27 @@ class ForegroundServiceManager {
       );
     }
   }
+
+  /// The service ended, possibly without [stop]: Android limits how long it may
+  /// run while the app is in the background.
+  Future<void> _onServiceStopped() async {
+    try {
+      if (!isRunning || await _ops.isServiceRunning()) {
+        return;
+      }
+      _running.value = false;
+    } on Object catch (error, stackTrace) {
+      developer.log(
+        'Failed to read the state of the foreground service',
+        name: 'ForegroundServiceManager',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
 }
+
+typedef _NotificationContent = ({String title, String text});
 
 // Top-level callback required by flutter_foreground_task.
 // The actual work (WebSocket/HTTP streaming) runs in the main isolate,
@@ -174,7 +245,9 @@ class _NoOpTaskHandler extends TaskHandler {
   void onRepeatEvent(DateTime timestamp) {}
 
   @override
-  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    FlutterForegroundTask.sendDataToMain(_kServiceStopped);
+  }
 }
 
 /// Abstraction over [FlutterForegroundTask] static methods for testability.
@@ -188,7 +261,18 @@ abstract class ForegroundTaskOperations {
     required ForegroundTaskOptions foregroundTaskOptions,
   });
 
+  /// Calls [onStopped] whenever the service ends, whatever the reason.
+  void listenForStop(void Function() onStopped) {}
+
+  Future<bool> isServiceRunning() async => true;
+
+  /// Whether the service may start. Asks the user for the permission if needed.
   Future<bool> canStart();
+
+  /// Like [canStart], but never asks.
+  Future<bool> isPermitted() => canStart();
+
+  /// Throws when the service did not start.
 
   Future<void> start({
     required String notificationTitle,
@@ -222,19 +306,31 @@ class _DefaultForegroundTaskOperations extends ForegroundTaskOperations {
   }
 
   @override
+  void listenForStop(void Function() onStopped) {
+    FlutterForegroundTask.initCommunicationPort();
+    FlutterForegroundTask.addTaskDataCallback((Object data) {
+      if (data == _kServiceStopped) {
+        onStopped();
+      }
+    });
+  }
+
+  @override
+  Future<bool> isServiceRunning() => FlutterForegroundTask.isRunningService;
+
+  @override
+  Future<bool> isPermitted() async =>
+      await FlutterForegroundTask.checkNotificationPermission() ==
+      NotificationPermission.granted;
+
+  @override
   Future<bool> canStart() async {
     // Check notification permission on Android 13+.
-    final NotificationPermission permission =
-        await FlutterForegroundTask.checkNotificationPermission();
-    if (permission != NotificationPermission.granted) {
-      await FlutterForegroundTask.requestNotificationPermission();
-      final NotificationPermission afterRequest =
-          await FlutterForegroundTask.checkNotificationPermission();
-      if (afterRequest != NotificationPermission.granted) {
-        return false;
-      }
+    if (await isPermitted()) {
+      return true;
     }
-    return true;
+    await FlutterForegroundTask.requestNotificationPermission();
+    return isPermitted();
   }
 
   @override
@@ -244,12 +340,17 @@ class _DefaultForegroundTaskOperations extends ForegroundTaskOperations {
     NotificationIcon? notificationIcon,
     required Function callback,
   }) async {
-    await FlutterForegroundTask.startService(
-      notificationTitle: notificationTitle,
-      notificationText: notificationText,
-      notificationIcon: notificationIcon,
-      callback: callback,
-    );
+    final ServiceRequestResult result =
+        await FlutterForegroundTask.startService(
+          notificationTitle: notificationTitle,
+          notificationText: notificationText,
+          notificationIcon: notificationIcon,
+          callback: callback,
+        );
+    if (result is ServiceRequestFailure &&
+        result.error is! ServiceAlreadyStartedException) {
+      throw StateError('${result.error}');
+    }
   }
 
   @override

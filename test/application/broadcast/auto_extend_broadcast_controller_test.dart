@@ -105,6 +105,13 @@ void main() {
         host.update();
         async.elapse(const Duration(minutes: 26));
         expect(server.sends, hasLength(1));
+        // Heard before the message, so a notification still comes (Issue #888).
+        expect(host.results.single.outcome, AutoExtendOutcome.extended);
+        expect(host.results.single.minutes, 30);
+        expect(
+          host.results.single.endAt!.isAtSameMomentAs(server.endAt),
+          isTrue,
+        );
 
         host.throwsOnMessage = false;
         async.elapse(const Duration(minutes: 30));
@@ -1028,6 +1035,7 @@ class _Host {
         messages.add(message);
       },
       onEndTimeUpdated: updatedEnds.add,
+      onResult: results.add,
       successMessageBuilder: (int minutes, _) => '成功 +$minutes 分',
       failureMessageBuilder: (_) => '失敗',
       unconfirmedMessage: '確認できません',
@@ -1046,6 +1054,7 @@ class _Host {
   bool throwsOnMessage = false;
   final List<AppMessage> messages = <AppMessage>[];
   final List<DateTime> updatedEnds = <DateTime>[];
+  final List<AutoExtendResult> results = <AutoExtendResult>[];
 
   AutoExtendPhase get phase => controller.status.phase;
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:ui';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -88,6 +90,25 @@ void main() {
       expect(fakeOps.stopCallCount, 1);
     });
 
+    test(
+      'starts when wanted again while taking back a start (Issue #888)',
+      () async {
+        final Completer<void> startGate = fakeOps.startGate = Completer<void>();
+        final Completer<void> stopGate = fakeOps.stopGate = Completer<void>();
+        final Future<void> starting = manager.start(title: 'A', text: 'a');
+        await pumpEventQueue();
+        await manager.stop();
+        startGate.complete();
+        await pumpEventQueue();
+        await manager.start(title: 'B', text: 'b');
+        stopGate.complete();
+        await starting;
+
+        expect(manager.isRunning, isTrue);
+        expect(fakeOps.lastStartTitle, 'B');
+      },
+    );
+
     test('stop is no-op when not running', () async {
       await manager.stop();
 
@@ -157,6 +178,63 @@ void main() {
 
       expect(manager.isRunning, isTrue);
     });
+
+    test('notices when Android stops the service (Issue #888)', () async {
+      manager.init();
+      final List<bool> changes = <bool>[];
+      manager.running.addListener(() => changes.add(manager.isRunning));
+      await manager.start(title: 'A', text: 'a');
+
+      // A late message about an earlier stop.
+      fakeOps.reportStop(isServiceRunning: true);
+      await pumpEventQueue();
+      expect(changes, <bool>[true]);
+
+      fakeOps.reportStop(isServiceRunning: false);
+      await pumpEventQueue();
+      expect(changes, <bool>[true, false]);
+
+      await manager.start(title: 'B', text: 'b');
+      expect(manager.isRunning, isTrue);
+    });
+
+    test('starts only once, with the latest content (Issue #888)', () async {
+      final Completer<void> gate = fakeOps.startGate = Completer<void>();
+      final Future<void> first = manager.start(title: 'A', text: 'a');
+      await pumpEventQueue();
+      await manager.start(title: 'B', text: 'b');
+      expect(manager.isRunning, isFalse);
+      gate.complete();
+      await first;
+
+      expect(manager.isRunning, isTrue);
+      expect(fakeOps.startCallCount, 1);
+      expect(fakeOps.lastUpdateTitle, 'B');
+    });
+
+    test('does not stay when stopped while starting (Issue #888)', () async {
+      final Completer<void> gate = fakeOps.startGate = Completer<void>();
+      final Future<void> starting = manager.start(title: 'A', text: 'a');
+      await pumpEventQueue();
+      await manager.stop();
+      gate.complete();
+      await starting;
+
+      expect(manager.isRunning, isFalse);
+      expect(fakeOps.stopCallCount, 1);
+    });
+
+    test('can start without asking for the permission (Issue #888)', () async {
+      fakeOps
+        ..canStartResult = true
+        ..isPermittedResult = false;
+      await manager.start(title: 'A', text: 'a', askPermission: false);
+      expect(manager.isRunning, isFalse);
+
+      fakeOps.isPermittedResult = true;
+      await manager.start(title: 'A', text: 'a', askPermission: false);
+      expect(manager.isRunning, isTrue);
+    });
   });
 }
 
@@ -176,6 +254,26 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   Exception? startException;
   Exception? stopException;
   Exception? updateException;
+  Completer<void>? startGate;
+  Completer<void>? stopGate;
+  bool isPermittedResult = true;
+  bool _isServiceRunning = true;
+  void Function()? _onStopped;
+
+  /// What the service sends when it ends.
+  void reportStop({required bool isServiceRunning}) {
+    _isServiceRunning = isServiceRunning;
+    _onStopped!();
+  }
+
+  @override
+  void listenForStop(void Function() onStopped) => _onStopped = onStopped;
+
+  @override
+  Future<bool> isServiceRunning() async => _isServiceRunning;
+
+  @override
+  Future<bool> isPermitted() async => isPermittedResult;
 
   @override
   void init({
@@ -202,6 +300,7 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
     lastStartTitle = notificationTitle;
     lastStartText = notificationText;
     lastNotificationIcon = notificationIcon;
+    await startGate?.future;
     if (startException != null) {
       throw startException!;
     }
@@ -223,6 +322,7 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   @override
   Future<void> stop() async {
     stopCallCount++;
+    await stopGate?.future;
     if (stopException != null) {
       throw stopException!;
     }

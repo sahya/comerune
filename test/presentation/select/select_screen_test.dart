@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comerune/application/broadcast/auto_extend_background.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
@@ -22,6 +23,7 @@ import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
 
+import '../../helpers/fake_auto_extend_alerts.dart';
 import '../../helpers/fake_broadcaster_embed_resolver.dart';
 import '../../helpers/fake_broadcaster_ng_store.dart';
 import '../../helpers/in_memory_shared_preferences.dart';
@@ -138,35 +140,42 @@ void main() {
     expect(userStops, 1);
   });
 
-  testWidgets('hands the extension guard to the comment screen (Issue #888)', (
-    WidgetTester tester,
-  ) async {
-    final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
-      readProgramInfo:
-          ({required String programId, required String userSession}) async =>
-              throw UnimplementedError(),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: SelectScreen(
-          connectionSupervisor: ConnectionSupervisor(),
-          broadcastExtensionGuard: guard,
+  testWidgets(
+    'hands the extension guard and the background state to the comment '
+    'screen (Issue #888)',
+    (WidgetTester tester) async {
+      final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
+        readProgramInfo:
+            ({required String programId, required String userSession}) async =>
+                throw UnimplementedError(),
+      );
+      final AutoExtendBackground background = AutoExtendBackground(
+        isServiceRunning: ValueNotifier<bool>(false),
+        alerts: FakeAutoExtendAlerts(),
+      );
+      addTearDown(background.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: ConnectionSupervisor(),
+            broadcastExtensionGuard: guard,
+            autoExtendBackground: background,
+          ),
         ),
-      ),
-    );
-    await tester.pump();
-    await tester.enterText(inputField(), 'lv345678901');
-    await tester.pump();
-    await tester.tap(connectButton());
-    await tester.pumpAndSettle();
+      );
+      await tester.pump();
+      await tester.enterText(inputField(), 'lv345678901');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
 
-    expect(
-      tester
-          .widget<CommentScreen>(find.byType(CommentScreen))
-          .broadcastExtensionGuard,
-      same(guard),
-    );
-  });
+      final CommentScreen screen = tester.widget<CommentScreen>(
+        find.byType(CommentScreen),
+      );
+      expect(screen.broadcastExtensionGuard, same(guard));
+      expect(screen.autoExtendBackground, same(background));
+    },
+  );
 
   testWidgets('shows and removes the reason why an ended program cannot be '
       'fetched on the comment screen', (WidgetTester tester) async {

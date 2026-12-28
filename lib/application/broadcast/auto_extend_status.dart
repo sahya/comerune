@@ -34,6 +34,19 @@ class AutoExtendStatus {
 
   final AutoExtendPhase phase;
 
+  /// Whether an extension may still come, or its result is still awaited.
+  bool get isPending => switch (phase) {
+    AutoExtendPhase.endTimeUnknown ||
+    AutoExtendPhase.scheduled ||
+    AutoExtendPhase.checking ||
+    AutoExtendPhase.confirming => true,
+    AutoExtendPhase.off ||
+    AutoExtendPhase.loginRequired ||
+    AutoExtendPhase.unconfirmed ||
+    AutoExtendPhase.failed ||
+    AutoExtendPhase.ended => false,
+  };
+
   /// When the broadcast will be extended. Only for
   /// [AutoExtendPhase.scheduled].
   final DateTime? extendAt;
