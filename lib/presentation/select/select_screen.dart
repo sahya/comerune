@@ -895,7 +895,8 @@ class _SelectScreenState extends State<SelectScreen>
             // success — refresh _myProgram.endAt so the next
             // CommentScreen rebuild carries the updated value back into
             // the AutoExtendBroadcastController's `update()` cycle.
-            onBroadcastEndTimeExtended: _onBroadcastEndTimeExtended,
+            onBroadcastEndTimeExtended: (DateTime newEndAt) =>
+                _onBroadcastEndTimeExtended(lv, newEndAt),
             // Issue #876: forward client-side notifications synthesised
             // by the auto-extend controller into the timeline. When
             // there is no TimelineStore wired (rare) the message is
@@ -1657,11 +1658,13 @@ class _SelectScreenState extends State<SelectScreen>
   /// API call returned a new authoritative end time. We refresh
   /// `_myProgram.endAt` so the next rebuild flows the new value back
   /// into the auto-extend controller via `CommentProgramInfo.endAt`.
+  /// [lv] may be a program other than `_myProgram` (Issue #888), whose end
+  /// time must not change then.
   ///
   /// Equality check ensures unrelated parent rebuilds don't churn.
-  void _onBroadcastEndTimeExtended(DateTime newEndAt) {
+  void _onBroadcastEndTimeExtended(String lv, DateTime newEndAt) {
     final FollowProgram? myProgram = _myProgram;
-    if (myProgram == null) {
+    if (myProgram == null || myProgram.programId != lv) {
       return;
     }
     if (myProgram.endAt == newEndAt) {
