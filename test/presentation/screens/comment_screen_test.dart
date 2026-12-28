@@ -432,8 +432,9 @@ void main() {
     group('log writer exclusion table', () {
       // Table-driven coverage for _shouldIncludeInStatsAndLogs: for each
       // message type we verify whether it is persisted into the saved comment
-      // log. chat / operator / notification pass through; gift / nicoad and
-      // the system broadcast-ended row are excluded.
+      // log. chat / operator / notification pass through, and so do the
+      // notices about the automatic extension, which the statistics leave out;
+      // gift / nicoad and the system broadcast-ended row are excluded.
       final List<({String label, AppMessage input, bool expectedPersisted})>
       cases = <({String label, AppMessage input, bool expectedPersisted})>[
         (
@@ -461,6 +462,11 @@ void main() {
             type: AppMessageType.notification,
             content: 'お知らせ',
           ),
+          expectedPersisted: true,
+        ),
+        (
+          label: 'auto-extend notice is persisted',
+          input: _autoExtendNotice(DateTime(2026, 3, 22, 12, 35)),
           expectedPersisted: true,
         ),
         (
@@ -5965,6 +5971,43 @@ void main() {
       expect(find.byKey(const Key('stats-panel')), findsNothing);
     });
 
+    testWidgets('does not count the notices of the app itself', (
+      WidgetTester tester,
+    ) async {
+      final AppMessage notice = _autoExtendNotice(DateTime(2026, 3, 22, 12));
+      for (final (List<AppMessage> comments, int? total)
+          in <(List<AppMessage>, int?)>[
+            // As for any other broadcast without comments.
+            (const <AppMessage>[], null),
+            (
+              <AppMessage>[
+                _message(id: 'c1', type: AppMessageType.chat, content: 'hello'),
+              ],
+              1,
+            ),
+          ]) {
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: <AppMessage>[notice, ...comments],
+          ),
+        );
+
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pumpAndSettle();
+
+        final Finder panel = find.byKey(const Key('stats-panel'));
+        expect(
+          panel.evaluate().isEmpty
+              ? null
+              : tester.widget<CommentLogStatsPanel>(panel).stats.totalComments,
+          total,
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
     testWidgets('broadcast end without messages still freezes elapsed timer', (
       WidgetTester tester,
     ) async {
@@ -6255,6 +6298,36 @@ void main() {
         // Too close to the end to be at the top.
         await goToMinute(tester, 49);
         expect(row(49 * 60).hitTestable(), findsOneWidget);
+      });
+
+      testWidgets('the chart goes to the tapped minute when a notice of the '
+          'app itself is older than the comments', (WidgetTester tester) async {
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        final FakeTimeshiftFetchController controller =
+            FakeTimeshiftFetchController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: <AppMessage>[
+              _autoExtendNotice(DateTime(2026, 3, 22, 11, 57)),
+              ...unevenComments(0, 1200),
+            ],
+            timeshiftFetchController: controller,
+          ),
+        );
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        await finishFetch(tester, controller);
+
+        await goToMinute(tester, 5);
+        expect(
+          tester.getRect(row(300)).top,
+          inInclusiveRange(
+            tester.getRect(list).top,
+            tester.getRect(list).top + 20,
+          ),
+        );
       });
 
       group('in a newest-first list', () {
@@ -10718,6 +10791,16 @@ ConnectionSupervisor _buildStreamingSupervisor() {
   expect(supervisor.onNdgrEndpointResolved(), isTrue);
   return supervisor;
 }
+
+AppMessage _autoExtendNotice(DateTime timestamp) => AppMessage(
+  id: buildAutoExtendStartNotificationId(
+    epochMilliseconds: timestamp.millisecondsSinceEpoch,
+    sequence: 0,
+  ),
+  timestamp: timestamp,
+  content: '自動延長: ON',
+  type: AppMessageType.notification,
+);
 
 AppMessage _message({
   required String id,

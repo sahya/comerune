@@ -6368,13 +6368,22 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    // Use the first message in chronological order (before sorting).
-    final DateTime first = visibleMessages.first.timestamp;
+    // Use the first message in chronological order (before sorting). The chart
+    // does not count the app's own notices either.
+    final int firstIndex = visibleMessages.indexWhere(
+      (AppMessage message) => !message.isAppNotice,
+    );
+    if (firstIndex < 0) {
+      return;
+    }
+    final DateTime first = visibleMessages[firstIndex].timestamp;
 
     // The first comment of the minute, or of the next one that has any.
     final int chronologicalIndex = visibleMessages.indexWhere(
       (AppMessage message) =>
+          !message.isAppNotice &&
           message.timestamp.difference(first).inMinutes >= minuteOffset,
+      firstIndex,
     );
     if (chronologicalIndex < 0) {
       return;
@@ -6692,20 +6701,21 @@ class _CommentScreenState extends State<CommentScreen>
   /// accidentally leak into stats / persisted logs.
   ///
   /// Evaluation order (the order is load-bearing — see notes below):
-  ///   1. system broadcast-ended system rows are excluded (they are UI
-  ///      affordances, not real comments).
+  ///   1. the notices of the app itself are excluded (they are UI
+  ///      affordances, not real comments). Those about the automatic extension
+  ///      do go into the saved log, which has its own rules
+  ///      ([_messagesForLog]).
   ///   2. gift / nicoad messages are excluded to preserve the documented
   ///      contract of `CommentLogWriter` ("Callers are responsible for
   ///      filtering messages, e.g. excluding gift / nicoad types").
   ///   3. NG user messages are excluded.
   ///   4. NG word messages are excluded (this is stricter than
-  ///      `CommentLogStats._filterDisplayable`, which drops only gift /
-  ///      nicoad + NG user; the stats sheet recomputes from the same
-  ///      underlying list so the stricter filter here is safe).
+  ///      `CommentLogStats._filterDisplayable`, which does not look at NG
+  ///      words; the stats sheet recomputes from the same underlying list so
+  ///      the stricter filter here is safe).
   ///
   /// Difference from `CommentLogStats._filterDisplayable`:
-  ///   * `_filterDisplayable` excludes gift / nicoad and NG user only; it
-  ///     does NOT consult the NG word list.
+  ///   * `_filterDisplayable` does NOT consult the NG word list.
   ///   * This predicate additionally excludes NG word matches so that the
   ///     saved comment log / shared log file never contains content the
   ///     user has explicitly filtered out. Intentional divergence; the
@@ -6716,8 +6726,8 @@ class _CommentScreenState extends State<CommentScreen>
   /// cause gift / nicoad to be checked against NG user / NG word first).
   /// Keep early excludes before NG checks.
   bool _shouldIncludeInStatsAndLogs(AppMessage message) {
-    // Step 1: system broadcast-ended rows are UI-only.
-    if (_isSystemBroadcastEndedMessage(message)) {
+    // Step 1: the app's own notices are no part of the broadcast.
+    if (message.isAppNotice) {
       return false;
     }
     // Step 2: gift / nicoad are never persisted, matching CommentLogWriter's

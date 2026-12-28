@@ -1,4 +1,10 @@
-const String kSystemBroadcastEndedMessageIdPrefix = 'system:broadcast_ended:';
+/// How the ID of every row that the app itself adds to the comment list starts.
+/// Rows from the server keep the opaque ID that they came with, or get one that
+/// starts with `ndgr-` or `legacy-`.
+const String _appNoticeIdPrefix = 'system:';
+
+const String kSystemBroadcastEndedMessageIdPrefix =
+    '${_appNoticeIdPrefix}broadcast_ended:';
 
 /// Builds a unique system notification ID for broadcast-ended events.
 ///
@@ -18,14 +24,14 @@ String buildBroadcastEndedNotificationId({
 /// renderer to apply the success theme colour. The prefix-based dispatch
 /// follows the same pattern as [kSystemBroadcastEndedMessageIdPrefix].
 const String kSystemAutoExtendSuccessMessageIdPrefix =
-    'system:auto_extend_success:';
+    '${_appNoticeIdPrefix}auto_extend_success:';
 
 /// Issue #876: prefix for the failure counterpart of
 /// [kSystemAutoExtendSuccessMessageIdPrefix]. Surfaced when all retries
 /// fail; the failure theme colour is applied in the renderer via the
 /// id prefix check.
 const String kSystemAutoExtendFailureMessageIdPrefix =
-    'system:auto_extend_failure:';
+    '${_appNoticeIdPrefix}auto_extend_failure:';
 
 /// Builds a unique system notification ID for auto-extend success events.
 String buildAutoExtendSuccessNotificationId({
@@ -49,7 +55,8 @@ String buildAutoExtendStartNotificationId({
   required int epochMilliseconds,
   required int sequence,
 }) {
-  return 'system:auto_extend_start:$epochMilliseconds:$sequence';
+  return '${_appNoticeIdPrefix}auto_extend_start:'
+      '$epochMilliseconds:$sequence';
 }
 
 /// Semantic category of a message flowing into [CommentScreen].
@@ -163,6 +170,13 @@ class AppMessage {
   final int? commentNo;
 
   final Object? raw;
+
+  /// Whether the app itself added this row, to tell the user something. It did
+  /// not happen in the broadcast, so it is no part of the statistics.
+  ///
+  /// Not the same as [AppMessageType.system] or [AppMessageType.notification],
+  /// which the server also sends.
+  bool get isAppNotice => id.startsWith(_appNoticeIdPrefix);
 
   @override
   bool operator ==(Object other) {

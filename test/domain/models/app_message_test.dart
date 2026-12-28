@@ -35,6 +35,38 @@ void main() {
     expect(message.raw, isNull);
   });
 
+  test('isAppNotice is only for what the app itself adds', () {
+    bool isAppNotice(String id) => AppMessage(
+      id: id,
+      timestamp: DateTime(2026, 3, 22),
+      content: 'お知らせ',
+      type: AppMessageType.notification,
+    ).isAppNotice;
+
+    for (final String Function({
+          required int epochMilliseconds,
+          required int sequence,
+        })
+        buildId
+        in <
+          String Function({
+            required int epochMilliseconds,
+            required int sequence,
+          })
+        >[
+          buildBroadcastEndedNotificationId,
+          buildAutoExtendStartNotificationId,
+          buildAutoExtendSuccessNotificationId,
+          buildAutoExtendFailureNotificationId,
+        ]) {
+      final String id = buildId(epochMilliseconds: 42, sequence: 1);
+      expect(isAppNotice(id), isTrue, reason: id);
+    }
+    for (final String id in <String>['ndgr-notify-1', 'legacy-1', '1']) {
+      expect(isAppNotice(id), isFalse, reason: id);
+    }
+  });
+
   test('AppMessage equality is based on id only', () {
     final AppMessage left = AppMessage(
       id: 'message-003',
