@@ -381,6 +381,9 @@ class AppSettings {
     required this.showEmotion,
     required this.showGiftComment,
     required this.showNicoadComment,
+    required this.readOperatorComment,
+    required this.readSystemMessage,
+    required this.readEmotion,
     required this.readGiftComment,
     required this.readNicoadComment,
     required this.ngProtectionNotificationEnabled,
@@ -455,6 +458,9 @@ class AppSettings {
     showEmotion: true,
     showGiftComment: true,
     showNicoadComment: true,
+    readOperatorComment: false,
+    readSystemMessage: false,
+    readEmotion: false,
     readGiftComment: false,
     readNicoadComment: false,
     ngProtectionNotificationEnabled: false,
@@ -588,6 +594,22 @@ class AppSettings {
 
   /// ニコニ広告コメントを表示するかどうか。既定 true。
   final bool showNicoadComment;
+
+  /// 運営コメントを読み上げるかどうか。既定 false。
+  ///
+  /// 本文だけを読み上げる。表示の設定（[showOperatorComment]）とは独立。
+  final bool readOperatorComment;
+
+  /// システムメッセージ（ICHIBA 等）を読み上げるかどうか。既定 false。
+  ///
+  /// 本文だけを読み上げる。表示の設定（[showSystemMessage]）とは独立。
+  final bool readSystemMessage;
+
+  /// エモーションを読み上げるかどうか。既定 false。
+  ///
+  /// 本文だけを読み上げる。表示の設定（[showEmotion]）とは独立。
+  /// 通常コメントの読み上げを遅らせないよう、続けて届いた分は間引く。
+  final bool readEmotion;
 
   /// ギフトコメントを読み上げるかどうか。既定 false。
   ///
@@ -821,6 +843,9 @@ class AppSettings {
     bool? showEmotion,
     bool? showGiftComment,
     bool? showNicoadComment,
+    bool? readOperatorComment,
+    bool? readSystemMessage,
+    bool? readEmotion,
     bool? readGiftComment,
     bool? readNicoadComment,
     bool? ngProtectionNotificationEnabled,
@@ -896,6 +921,9 @@ class AppSettings {
       showEmotion: showEmotion ?? this.showEmotion,
       showGiftComment: showGiftComment ?? this.showGiftComment,
       showNicoadComment: showNicoadComment ?? this.showNicoadComment,
+      readOperatorComment: readOperatorComment ?? this.readOperatorComment,
+      readSystemMessage: readSystemMessage ?? this.readSystemMessage,
+      readEmotion: readEmotion ?? this.readEmotion,
       readGiftComment: readGiftComment ?? this.readGiftComment,
       readNicoadComment: readNicoadComment ?? this.readNicoadComment,
       ngProtectionNotificationEnabled:
@@ -1001,6 +1029,9 @@ class AppSettings {
       'showEmotion': showEmotion,
       'showGiftComment': showGiftComment,
       'showNicoadComment': showNicoadComment,
+      'readOperatorComment': readOperatorComment,
+      'readSystemMessage': readSystemMessage,
+      'readEmotion': readEmotion,
       'readGiftComment': readGiftComment,
       'readNicoadComment': readNicoadComment,
       'ngProtectionNotificationEnabled': ngProtectionNotificationEnabled,
@@ -1181,6 +1212,20 @@ class AppSettings {
       showGiftComment: json['showGiftComment'] as bool? ?? d.showGiftComment,
       showNicoadComment:
           json['showNicoadComment'] as bool? ?? d.showNicoadComment,
+      // Issue #474: 旧 Export ファイル（キーなし）や bool 以外の値は、既定値
+      // (false = 読み上げない) にフォールバックする。
+      readOperatorComment: switch (json['readOperatorComment']) {
+        bool b => b,
+        _ => d.readOperatorComment,
+      },
+      readSystemMessage: switch (json['readSystemMessage']) {
+        bool b => b,
+        _ => d.readSystemMessage,
+      },
+      readEmotion: switch (json['readEmotion']) {
+        bool b => b,
+        _ => d.readEmotion,
+      },
       readGiftComment: json['readGiftComment'] as bool? ?? d.readGiftComment,
       readNicoadComment:
           json['readNicoadComment'] as bool? ?? d.readNicoadComment,

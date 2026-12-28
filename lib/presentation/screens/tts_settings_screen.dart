@@ -9,6 +9,7 @@ import '../../comment_speech/comment_speech.dart';
 import '../../domain/models/app_settings.dart';
 import '../../domain/models/voicevox_model_info.dart';
 import '../mixins/settings_screen_mixin.dart';
+import '../strings/app_strings.dart';
 import '../widgets/settings_widgets.dart';
 import 'dictionary_rules_screen.dart';
 import 'voice_library_screen.dart';
@@ -27,6 +28,73 @@ void _errorLog(String message, {Object? error, StackTrace? stackTrace}) {
     stackTrace: stackTrace,
   );
 }
+
+/// 「読み上げるメッセージ種別」のトグル 1 つ分の定義。
+///
+/// トグルと、見出しの下に出すオンの種別の一覧が、同じ定義を使う。
+@immutable
+class _ReadMessageTypeSpec {
+  const _ReadMessageTypeSpec({
+    required this.key,
+    required this.shortName,
+    required this.title,
+    required this.subtitle,
+    required this.get,
+    required this.set,
+  });
+
+  final Key key;
+
+  /// 見出しの下に出す短い名前。「表示するメッセージ種別」の名前とそろえる。
+  final String shortName;
+  final String title;
+  final String subtitle;
+  final bool Function(AppSettings settings) get;
+  final AppSettings Function(AppSettings settings, bool value) set;
+}
+
+final List<_ReadMessageTypeSpec> _readMessageTypeSpecs = <_ReadMessageTypeSpec>[
+  _ReadMessageTypeSpec(
+    key: const Key('read-operator-comment-switch'),
+    shortName: '運営',
+    title: '運営コメントを読み上げる',
+    subtitle: '本文のみ読み上げます',
+    get: (AppSettings s) => s.readOperatorComment,
+    set: (AppSettings s, bool value) => s.copyWith(readOperatorComment: value),
+  ),
+  _ReadMessageTypeSpec(
+    key: const Key('read-system-message-switch'),
+    shortName: 'システム',
+    title: 'システムメッセージを読み上げる',
+    subtitle: '市場の商品登録などのお知らせを読み上げます',
+    get: (AppSettings s) => s.readSystemMessage,
+    set: (AppSettings s, bool value) => s.copyWith(readSystemMessage: value),
+  ),
+  _ReadMessageTypeSpec(
+    key: const Key('read-emotion-switch'),
+    shortName: 'エモーション',
+    title: 'エモーションを読み上げる',
+    subtitle: '続けて届いたときは、一部だけを読み上げます',
+    get: (AppSettings s) => s.readEmotion,
+    set: (AppSettings s, bool value) => s.copyWith(readEmotion: value),
+  ),
+  _ReadMessageTypeSpec(
+    key: const Key('read-gift-comment-switch'),
+    shortName: 'ギフト',
+    title: 'ギフトコメントを読み上げる',
+    subtitle: '本文のみ読み上げます',
+    get: (AppSettings s) => s.readGiftComment,
+    set: (AppSettings s, bool value) => s.copyWith(readGiftComment: value),
+  ),
+  _ReadMessageTypeSpec(
+    key: const Key('read-nicoad-comment-switch'),
+    shortName: 'ニコニ広告',
+    title: 'ニコニ広告コメントを読み上げる',
+    subtitle: '本文のみ読み上げます',
+    get: (AppSettings s) => s.readNicoadComment,
+    set: (AppSettings s, bool value) => s.copyWith(readNicoadComment: value),
+  ),
+];
 
 class TtsSettingsScreen extends StatefulWidget {
   const TtsSettingsScreen({
@@ -635,6 +703,35 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     } else {
       return '調整なしで互換再生です。特殊な端末向けです';
     }
+  }
+
+  /// 通常のコメント以外の種別ごとの読み上げトグルを、折りたたみにまとめる。
+  ///
+  /// 閉じたままでも設定が分かるように、オンの種別の名前を見出しの下に出す。
+  Widget _buildReadMessageTypesTile(AppSettings settings) {
+    return ExpansionTile(
+      key: const Key('read-message-types-tile'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(left: 16, top: 4, bottom: 4),
+      title: Text(AppStrings.ttsSettings.readMessageTypesTitle),
+      subtitle: Text(
+        AppStrings.ttsSettings.readMessageTypesSummary(<String>[
+          for (final _ReadMessageTypeSpec spec in _readMessageTypeSpecs)
+            if (spec.get(settings)) spec.shortName,
+        ]),
+      ),
+      children: <Widget>[
+        for (final _ReadMessageTypeSpec spec in _readMessageTypeSpecs)
+          SwitchListTile(
+            key: spec.key,
+            title: Text(spec.title),
+            subtitle: Text(spec.subtitle),
+            contentPadding: EdgeInsets.zero,
+            value: spec.get(settings),
+            onChanged: (bool value) => updateAndSave(spec.set(settings, value)),
+          ),
+      ],
+    );
   }
 
   Widget _buildPerformanceSection(AppSettings settings) {
@@ -1274,30 +1371,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                           updateAndSave(settings.copyWith(readUserName: value));
                         },
                       ),
-                      SwitchListTile(
-                        key: const Key('read-gift-comment-switch'),
-                        title: const Text('ギフトコメントを読み上げる'),
-                        subtitle: const Text('本文のみ読み上げます'),
-                        contentPadding: EdgeInsets.zero,
-                        value: settings.readGiftComment,
-                        onChanged: (bool value) {
-                          updateAndSave(
-                            settings.copyWith(readGiftComment: value),
-                          );
-                        },
-                      ),
-                      SwitchListTile(
-                        key: const Key('read-nicoad-comment-switch'),
-                        title: const Text('ニコニ広告コメントを読み上げる'),
-                        subtitle: const Text('本文のみ読み上げます'),
-                        contentPadding: EdgeInsets.zero,
-                        value: settings.readNicoadComment,
-                        onChanged: (bool value) {
-                          updateAndSave(
-                            settings.copyWith(readNicoadComment: value),
-                          );
-                        },
-                      ),
+                      _buildReadMessageTypesTile(settings),
                       // Issue #739: 配信終了時に残コメントを読み終えるための
                       // grace 期間 ON/OFF。grace 値（30秒）はハードコード。
                       SwitchListTile(

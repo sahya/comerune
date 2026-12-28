@@ -203,6 +203,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
   static const String _kShowEmotion = 'settings.comment.showEmotion';
   static const String _kShowGiftComment = 'settings.comment.showGift';
   static const String _kShowNicoadComment = 'settings.comment.showNicoad';
+  static const String _kReadOperatorComment = 'settings.tts.readOperator';
+  static const String _kReadSystemMessage = 'settings.tts.readSystem';
+  static const String _kReadEmotion = 'settings.tts.readEmotion';
   static const String _kReadGiftComment = 'settings.tts.readGift';
   static const String _kReadNicoadComment = 'settings.tts.readNicoad';
   static const String _kEmphasizeGiftNicoadComment =
@@ -358,6 +361,11 @@ class SharedPreferencesSettingsStore implements SettingsStore {
           _prefs.getBool(_kShowGiftComment) ?? defaults.showGiftComment,
       showNicoadComment:
           _prefs.getBool(_kShowNicoadComment) ?? defaults.showNicoadComment,
+      readOperatorComment:
+          _prefs.getBool(_kReadOperatorComment) ?? defaults.readOperatorComment,
+      readSystemMessage:
+          _prefs.getBool(_kReadSystemMessage) ?? defaults.readSystemMessage,
+      readEmotion: _prefs.getBool(_kReadEmotion) ?? defaults.readEmotion,
       readGiftComment:
           _prefs.getBool(_kReadGiftComment) ?? defaults.readGiftComment,
       readNicoadComment:
@@ -490,6 +498,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
     await _prefs.setBool(_kShowEmotion, settings.showEmotion);
     await _prefs.setBool(_kShowGiftComment, settings.showGiftComment);
     await _prefs.setBool(_kShowNicoadComment, settings.showNicoadComment);
+    await _prefs.setBool(_kReadOperatorComment, settings.readOperatorComment);
+    await _prefs.setBool(_kReadSystemMessage, settings.readSystemMessage);
+    await _prefs.setBool(_kReadEmotion, settings.readEmotion);
     await _prefs.setBool(_kReadGiftComment, settings.readGiftComment);
     await _prefs.setBool(_kReadNicoadComment, settings.readNicoadComment);
     await _prefs.setBool(
