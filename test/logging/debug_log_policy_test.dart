@@ -64,6 +64,18 @@ void main() {
       );
     });
 
+    test('SessionWsClient logs only through the debug-build helpers', () {
+      const String path = 'lib/domain/connection/session_ws_client.dart';
+
+      expect(
+        File(path).readAsStringSync(),
+        isNot(contains('debugPrint(')),
+        reason:
+            'debugPrint also prints in release builds, and the connect line '
+            'holds the program ID; use appDebugLog or appDebugLogLazy',
+      );
+    });
+
     test('keywords in docs/logcat-guide.md exist in the code', () {
       final List<String> sources = Directory('lib')
           .listSync(recursive: true)
