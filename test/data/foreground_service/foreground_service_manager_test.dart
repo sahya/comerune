@@ -90,6 +90,25 @@ void main() {
       expect(fakeOps.stopCallCount, 1);
     });
 
+    test(
+      'starts when wanted again while taking back a start (Issue #888)',
+      () async {
+        final Completer<void> startGate = fakeOps.startGate = Completer<void>();
+        final Completer<void> stopGate = fakeOps.stopGate = Completer<void>();
+        final Future<void> starting = manager.start(title: 'A', text: 'a');
+        await pumpEventQueue();
+        await manager.stop();
+        startGate.complete();
+        await pumpEventQueue();
+        await manager.start(title: 'B', text: 'b');
+        stopGate.complete();
+        await starting;
+
+        expect(manager.isRunning, isTrue);
+        expect(fakeOps.lastStartTitle, 'B');
+      },
+    );
+
     test('stop is no-op when not running', () async {
       await manager.stop();
 
@@ -236,6 +255,7 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   Exception? stopException;
   Exception? updateException;
   Completer<void>? startGate;
+  Completer<void>? stopGate;
   bool isPermittedResult = true;
   bool _isServiceRunning = true;
   void Function()? _onStopped;
@@ -302,6 +322,7 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   @override
   Future<void> stop() async {
     stopCallCount++;
+    await stopGate?.future;
     if (stopException != null) {
       throw stopException!;
     }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,6 +182,25 @@ void main() {
     });
 
     test(
+      'does not stay when the connection ends while starting (Issue #888)',
+      () async {
+        final Completer<bool> answer = fakeOps.permissionAnswer =
+            Completer<bool>();
+        final ForegroundServiceController controller = createController();
+        addTearDown(controller.dispose);
+
+        supervisor.startConnection();
+        await pumpEventQueue();
+        supervisor.stopByUser();
+        answer.complete(true);
+        await pumpEventQueue();
+
+        expect(manager.isRunning, isFalse);
+        expect(fakeOps.startCallCount, 0);
+      },
+    );
+
+    test(
       'starts again on return to the app while connected (Issue #888)',
       () async {
         manager.init();
@@ -226,6 +247,7 @@ class _RetryingSupervisor extends ConnectionSupervisor {
 
 class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   int askCount = 0;
+  Completer<bool>? permissionAnswer;
   void Function()? _onStopped;
 
   void stopByAndroid() => _onStopped!();
@@ -257,7 +279,7 @@ class FakeForegroundTaskOperations extends ForegroundTaskOperations {
   @override
   Future<bool> canStart() async {
     askCount++;
-    return true;
+    return await permissionAnswer?.future ?? true;
   }
 
   @override

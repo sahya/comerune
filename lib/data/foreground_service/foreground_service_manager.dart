@@ -123,26 +123,30 @@ class ForegroundServiceManager {
       final bool canStart = askPermission
           ? await _ops.canStart()
           : await _ops.isPermitted();
-      final _NotificationContent? content = _wanted;
-      if (!canStart || content == null) {
+      if (!canStart) {
         return;
       }
-
-      await _ops.start(
-        notificationTitle: content.title,
-        notificationText: content.text,
-        notificationIcon: _kNotificationIcon,
-        callback: _foregroundTaskCallback,
-      );
-      final _NotificationContent? latest = _wanted;
-      if (latest == null) {
-        // Stopped in the meantime.
+      for (
+        _NotificationContent? content = _wanted;
+        content != null;
+        content = _wanted
+      ) {
+        await _ops.start(
+          notificationTitle: content.title,
+          notificationText: content.text,
+          notificationIcon: _kNotificationIcon,
+          callback: _foregroundTaskCallback,
+        );
+        final _NotificationContent? latest = _wanted;
+        if (latest != null) {
+          _running.value = true;
+          if (latest != content) {
+            await updateNotification(title: latest.title, text: latest.text);
+          }
+          return;
+        }
+        // Stopped in the meantime, and possibly wanted again after that.
         await _ops.stop();
-        return;
-      }
-      _running.value = true;
-      if (latest != content) {
-        await updateNotification(title: latest.title, text: latest.text);
       }
     } catch (error, stackTrace) {
       developer.log(
@@ -181,7 +185,8 @@ class ForegroundServiceManager {
 
   /// Stops the foreground service.
   ///
-  /// No-op if not running.
+  /// Also takes back a [start] that is still going on. Otherwise a no-op if not
+  /// running.
   Future<void> stop() async {
     _wanted = null;
     if (!isRunning) {

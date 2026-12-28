@@ -172,9 +172,8 @@ class ForegroundServiceController {
 
   void _stopNow() {
     _cancelGraceTimer();
-    if (_manager.isRunning) {
-      unawaited(_manager.stop());
-    }
+    // Also when it is not running yet: it may be starting.
+    unawaited(_manager.stop());
   }
 
   void _onEnded() {
