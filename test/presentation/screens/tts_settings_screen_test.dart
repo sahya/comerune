@@ -274,10 +274,10 @@ void main() {
       AppSettings loaded = await settingsStore.load();
       expect(loaded.readGiftComment, isFalse);
 
-      await scrollToKeyInList(
+      await expandExpansionTileByKey(
         tester,
         _listKey,
-        const Key('read-gift-comment-switch'),
+        const Key('read-message-types-tile'),
       );
       await toggleSwitchByKey(
         tester,
@@ -301,10 +301,10 @@ void main() {
       AppSettings loaded = await settingsStore.load();
       expect(loaded.readNicoadComment, isFalse);
 
-      await scrollToKeyInList(
+      await expandExpansionTileByKey(
         tester,
         _listKey,
-        const Key('read-nicoad-comment-switch'),
+        const Key('read-message-types-tile'),
       );
       await toggleSwitchByKey(
         tester,
@@ -314,6 +314,88 @@ void main() {
 
       loaded = await settingsStore.load();
       expect(loaded.readNicoadComment, isTrue);
+    });
+
+    for (final (String key, String title, bool Function(AppSettings) read)
+        in <(String, String, bool Function(AppSettings))>[
+          (
+            'read-operator-comment-switch',
+            '運営コメントを読み上げる',
+            (AppSettings s) => s.readOperatorComment,
+          ),
+          (
+            'read-system-message-switch',
+            'システムメッセージを読み上げる',
+            (AppSettings s) => s.readSystemMessage,
+          ),
+          (
+            'read-emotion-switch',
+            'エモーションを読み上げる',
+            (AppSettings s) => s.readEmotion,
+          ),
+        ]) {
+      testWidgets('$key persists value (default OFF)', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore settingsStore =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+
+        await tester.pumpWidget(_buildScreen(settingsStore));
+        await tester.pumpAndSettle();
+        expect(read(await settingsStore.load()), isFalse);
+
+        await expandExpansionTileByKey(
+          tester,
+          _listKey,
+          const Key('read-message-types-tile'),
+        );
+        expect(
+          find.descendant(of: find.byKey(Key(key)), matching: find.text(title)),
+          findsOneWidget,
+        );
+        await toggleSwitchByKey(tester, _listKey, Key(key));
+
+        expect(read(await settingsStore.load()), isTrue);
+      });
+    }
+
+    testWidgets('read message types are folded and list the enabled names', (
+      WidgetTester tester,
+    ) async {
+      final SharedPreferencesSettingsStore settingsStore =
+          SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+      // 折りたたむ前からギフトをオンにしていた人の設定。
+      await settingsStore.save(
+        AppSettings.defaults.copyWith(readGiftComment: true),
+      );
+      const Key tileKey = Key('read-message-types-tile');
+      Finder inTile(String text) =>
+          find.descendant(of: find.byKey(tileKey), matching: find.text(text));
+
+      await tester.pumpWidget(_buildScreen(settingsStore));
+      await tester.pumpAndSettle();
+      await scrollToKeyInList(tester, _listKey, tileKey);
+
+      expect(inTile('オン: ギフト'), findsOneWidget);
+      expect(find.byKey(const Key('read-gift-comment-switch')), findsNothing);
+
+      await expandExpansionTileByKey(tester, _listKey, tileKey);
+      for (final (String key, String summary) in <(String, String)>[
+        ('read-gift-comment-switch', 'オン: なし（通常のコメントのみ）'),
+        ('read-nicoad-comment-switch', 'オン: ニコニ広告'),
+        ('read-gift-comment-switch', 'オン: ギフト、ニコニ広告'),
+        ('read-emotion-switch', 'オン: エモーション、ギフト、ニコニ広告'),
+        ('read-system-message-switch', 'オン: システム、エモーション、ギフト、ニコニ広告'),
+        ('read-operator-comment-switch', 'オン: 運営、システム、エモーション、ギフト、ニコニ広告'),
+      ]) {
+        await toggleSwitchByKey(tester, _listKey, Key(key));
+        expect(inTile(summary), findsOneWidget);
+      }
+
+      await tester.tap(inTile('読み上げるメッセージ種別'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('read-gift-comment-switch')), findsNothing);
+      expect(inTile('オン: 運営、システム、エモーション、ギフト、ニコニ広告'), findsOneWidget);
     });
 
     // Issue #1014: duck-other-audio Switch persists and reaches the engine.
