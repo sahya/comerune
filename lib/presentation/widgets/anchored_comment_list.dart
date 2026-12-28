@@ -64,9 +64,15 @@ class CommentListAnchor {
 
   /// The index of [anchor], or of the next comment if it was hidden or
   /// dropped, which is then as good.
-  static int _indexAt(List<AppMessage> messages, AppMessage anchor) {
+  static int _indexAt(
+    List<AppMessage> messages,
+    AppMessage anchor, {
+    bool newestFirst = false,
+  }) {
     final int next = messages.indexWhere(
-      (AppMessage message) => !message.timestamp.isBefore(anchor.timestamp),
+      (AppMessage message) => newestFirst
+          ? !message.timestamp.isAfter(anchor.timestamp)
+          : !message.timestamp.isBefore(anchor.timestamp),
     );
     if (next < 0) {
       return messages.length;
@@ -82,6 +88,45 @@ class CommentListAnchor {
     }
     return next;
   }
+}
+
+/// The same for the newest-first list. Older comments are added at its end and
+/// move nothing, so it is measured from its first row, which shows new
+/// comments at once. Only after going to a row far down is it measured from
+/// there, until going back to the first row.
+class NewestFirstListAnchor {
+  AppMessage? _anchor;
+
+  /// The index in [messages] (newest first) to measure the scroll position
+  /// from.
+  int resolve(List<AppMessage> messages) {
+    final AppMessage? anchor = _anchor;
+    if (anchor == null || messages.isEmpty) {
+      _anchor = null;
+      return 0;
+    }
+    final int index = CommentListAnchor._indexAt(
+      messages,
+      anchor,
+      newestFirst: true,
+    );
+    return index <= CommentListAnchor._lastIndexFor(messages)
+        ? index
+        : moveTo(messages, index);
+  }
+
+  /// Measures from the row at [index] in [messages] from now on, or from the
+  /// closest one before it that has enough rows below. Returns its index.
+  int moveTo(List<AppMessage> messages, int index) {
+    final int allowed = math.min(
+      index,
+      CommentListAnchor._lastIndexFor(messages),
+    );
+    _anchor = allowed > 0 ? messages[allowed] : null;
+    return allowed;
+  }
+
+  void clear() => _anchor = null;
 }
 
 /// A vertical list like [ListView.builder] whose scroll offset 0 is the row
@@ -110,13 +155,19 @@ class AnchoredCommentList extends StatelessWidget {
   final GlobalKey anchorKey;
 
   /// The scroll offset that puts the row [rowsBelowAnchor] rows below the
-  /// anchor at the top of the list. Exact if that row is laid out, otherwise a
-  /// guess from the closest one that is. Null before the first layout.
-  static double? offsetOfRow(GlobalKey anchorKey, int rowsBelowAnchor) {
+  /// anchor at the top of the list, or with [atBottom] at the bottom, above the
+  /// padding. Exact if that row is laid out, otherwise a guess from the closest
+  /// one that is. Null before the first layout.
+  static double? offsetOfRow(
+    GlobalKey anchorKey,
+    int rowsBelowAnchor, {
+    bool atBottom = false,
+  }) {
     final RenderObject? padding = anchorKey.currentContext?.findRenderObject();
-    final RenderSliver? rows = padding is RenderSliverPadding
-        ? padding.child
-        : null;
+    if (padding is! RenderSliverPadding) {
+      return null;
+    }
+    final RenderSliver? rows = padding.child;
     if (rows is! RenderSliverMultiBoxAdaptor) {
       return null;
     }
@@ -125,8 +176,10 @@ class AnchoredCommentList extends StatelessWidget {
     if (first == null || last == null) {
       return null;
     }
-    double offsetOf(RenderBox child) =>
-        RenderAbstractViewport.of(child).getOffsetToReveal(child, 0).offset;
+    double offsetOf(RenderBox child, {double alignment = 0}) =>
+        RenderAbstractViewport.of(
+          child,
+        ).getOffsetToReveal(child, alignment).offset;
     RenderBox closest = first;
     while (rows.indexOf(closest) < rowsBelowAnchor && closest != last) {
       closest = rows.childAfter(closest)!;
@@ -134,7 +187,10 @@ class AnchoredCommentList extends StatelessWidget {
     final double averageHeight =
         (offsetOf(last) + last.size.height - offsetOf(first)) /
         (rows.indexOf(last) - rows.indexOf(first) + 1);
-    return offsetOf(closest) +
+    final double closestOffset = atBottom
+        ? offsetOf(closest, alignment: 1) + padding.resolvedPadding!.bottom
+        : offsetOf(closest);
+    return closestOffset +
         (rowsBelowAnchor - rows.indexOf(closest)) * averageHeight;
   }
 
