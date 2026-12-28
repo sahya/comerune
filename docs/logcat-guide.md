@@ -5,7 +5,7 @@
 
 ## 1. 先に知っておくこと
 
-**調査にはデバッグビルドを使います。** リリースビルドでは、ほとんどのログが出ません。
+**調査にはデバッグビルドを使います。** リリースビルドでは、[3 章](#3-目的別キーワード)のキーワードのうち、`[FlutterError]` と `[PlatformDispatcher.onError]` しか出ません。
 
 | コードでの書き方 | デバッグビルドの logcat | リリースビルドの logcat |
 |---|---|---|
@@ -98,7 +98,7 @@ adb logcat -d -v time -b crash
 | 必須 | `[NdgrClient] NDGR stream failed:` | × | NDGR の接続か受信が例外で終わった。続く文言は例外の型名だけ。`connected=false` なら受信を始める前、`true` なら受信の途中 |
 | 必須 | `[LegacyCommentClient] Legacy websocket connect failed:` | × | 旧方式の接続に失敗した。続く文言は例外の型名だけ |
 | 必須 | `[LegacyCommentClient] Legacy websocket stream failed:` | × | 旧方式の受信中に例外が起きた。続く文言は例外の型名だけ |
-| 必須 | `[SessionWsClient] connect:` | ○ | 視聴 WebSocket の進み具合。下の「視聴 WebSocket の読み方」を参照 |
+| 必須 | `[SessionWsClient] connect:` | × | 視聴 WebSocket の進み具合。下の「視聴 WebSocket の読み方」を参照 |
 | 必須 | `[FlutterError]` / `[PlatformDispatcher.onError]` | ○ | 捕捉されなかった例外 |
 | 任意 | `[WatchPageWebSocketUrlResolver] fetch failed:` | × | 視聴ページの取得に失敗した |
 | 任意 | `[TimeshiftFetchStarter] Timeshift view URI unavailable:` | × | 終了した番組のコメントを取得できない理由（`notLoggedIn`、`notWatchable`、`timedOut` など） |
@@ -119,7 +119,7 @@ adb logcat -d -v time -b crash
 
 `mode=full` で、`startWatching sent` の後にコメントサーバーの接続先が届かず時間切れになると、`[ConnectionSupervisor] status:` の行に `error=SESSION_WS_TIMEOUT` が出ます。リリースビルドには出ないので、画面のエラーコードで確かめてください。
 
-`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。`override=true` は視聴ページの認証つき URL を、`false` は番組 ID だけの URL を使ったことを表します。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。リリースビルドでは `falling back to WebSocket` が出ないので、`mode=full` の行がフォールバックの手がかりになります。
+`mode` は接続の用途です。`full` はライブのフォールバック、`minimal` は終了した番組、`commentOnly` はコメント投稿です。`override=true` は視聴ページの認証つき URL を、`false` は番組 ID だけの URL を使ったことを表します。コメントを投稿しただけでも `connect:` が出るので、フォールバックかどうかは `mode` で判断してください。
 
 ### 受信と再接続
 
@@ -129,8 +129,8 @@ adb logcat -d -v time -b crash
 | 必須 | `[NdgrClient] NDGR stream stalled:` | × | NDGR からデータが届かない時間が上限を超えたので、つなぎ直す。続く数字が届かなかった秒数 |
 | 必須 | `[CommentScreen] newComment:` | × | コメント画面を開いている間に、チャットのコメントが届いた。途切れた時刻と再開した時刻から、受信が止まっていた時間がわかる |
 | 任意 | `Resolved NDGR endpoint via programinfo API` の 2 回目以降 | × | 番組情報の取得からやり直して再接続した。最初の接続に失敗して、自動でやり直したとき（最大 3 回）も出る |
-| 任意 | `[SessionWsClient] no ping for` | ○ | 視聴 WebSocket の `ping` が途絶えたので、切断として扱った。`mode` の意味は「視聴 WebSocket の読み方」を参照 |
-| 任意 | `[SessionWsClient] disconnect: unknown reason=` | ○ | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。`=` の後が届いた理由（マスク済み、40 文字まで）。自動では再接続しない。`mode=commentOnly` なら投稿用の接続だけが切れ、受信は続く |
+| 任意 | `[SessionWsClient] no ping for` | × | 視聴 WebSocket の `ping` が途絶えたので、切断として扱った。`mode` の意味は「視聴 WebSocket の読み方」を参照 |
+| 任意 | `[SessionWsClient] disconnect: unknown reason=` | × | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。`=` の後が届いた理由（マスク済み、40 文字まで）。自動では再接続しない。`mode=commentOnly` なら投稿用の接続だけが切れ、受信は続く |
 
 コメントの少ない番組では、受信が続いていても `newComment:` の間隔が空きます。受信が止まったかどうかは、`status:` と `stalled:` の行と合わせて判断してください。リリースビルドにはどちらも出ないので、画面の再接続回数を見ます。
 
@@ -227,7 +227,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | `ENDPOINT_RESOLVE_FAILED` | コメントサーバーの接続先の取得 |
 | `NDGR_STREAM_FAILED` | NDGR の接続または受信 |
 | `LEGACY_WS_FAILED` | 旧方式の接続または受信 |
-| `UNKNOWN_DISCONNECT_REASON` | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。届いた理由は、logcat の `[SessionWsClient] disconnect: unknown reason=` で確認する |
+| `UNKNOWN_DISCONNECT_REASON` | サーバーが、アプリの知らない理由で視聴 WebSocket を切断した。届いた理由は、デバッグビルドの logcat の `[SessionWsClient] disconnect: unknown reason=` で確認する |
 
 次のコードは、接続の失敗ではなく、つながなかった理由や終わった理由を表します。`[ConnectionSupervisor] status:` の `error=` にも出ます。
 
@@ -265,7 +265,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 
 ## 6. 共有する前に伏せるもの
 
-ログには、個人や番組を特定できる値が残ります。リリースビルドのログにも、番組 ID や例外の文言が出ます。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
+ログには、個人や番組を特定できる値が残ります。リリースビルドのログにも、捕捉されなかった例外の文言が出ます。Issue や PR に貼る前に、必要な行だけを抜き出し、次の値を `***` に置き換えてください。
 
 | 伏せるもの | 出る場所の例 |
 |---|---|

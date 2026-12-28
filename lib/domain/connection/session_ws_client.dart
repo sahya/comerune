@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -259,10 +258,11 @@ class SessionWsClient {
         _webSocketUriOverride ??
         Uri.parse('wss://a.live2.nicovideo.jp/wsapi/v2/watch/$lv');
     _sessionWsUri = uri;
-    debugPrint(
-      '[SessionWsClient] connect: ${uri.host}${uri.path} '
-      '(mode=${_startWatchingMode.name}, '
-      'override=${_webSocketUriOverride != null})',
+    appDebugLogLazy(
+      () =>
+          '[SessionWsClient] connect: ${uri.host}${uri.path} '
+          '(mode=${_startWatchingMode.name}, '
+          'override=${_webSocketUriOverride != null})',
     );
 
     final int generation = _connectGeneration;
@@ -274,11 +274,11 @@ class SessionWsClient {
       if (_isConnectCancelled(generation)) {
         // disconnect()/dispose() ran while the channel was being opened.
         // Close the late channel instead of reviving a discarded client.
-        debugPrint('[SessionWsClient] connect: cancelled, closing channel');
+        appDebugLog('[SessionWsClient] connect: cancelled, closing channel');
         unawaited(channel.close().catchError((Object _) {}));
         return;
       }
-      debugPrint('[SessionWsClient] connect: channel ready');
+      appDebugLog('[SessionWsClient] connect: channel ready');
       _channel = channel;
       _subscription = channel.stream.listen(
         _handleIncoming,
@@ -303,14 +303,15 @@ class SessionWsClient {
       );
 
       _isConnected = true;
-      debugPrint('[SessionWsClient] connect: sending startWatching...');
+      appDebugLog('[SessionWsClient] connect: sending startWatching...');
       try {
         _sendStartWatching();
-        debugPrint('[SessionWsClient] connect: startWatching sent');
+        appDebugLog('[SessionWsClient] connect: startWatching sent');
       } catch (error, stackTrace) {
-        debugPrint(
-          '[SessionWsClient] connect: startWatching failed: '
-          '${SessionWsLogSanitizer.sanitizeText('$error')}',
+        appDebugLogLazy(
+          () =>
+              '[SessionWsClient] connect: startWatching failed: '
+              '${SessionWsLogSanitizer.sanitizeText('$error')}',
         );
         await _cleanupConnectionState(emitDisconnected: false);
         final SessionWsErrorDetail detail = _buildErrorDetail(
@@ -341,9 +342,10 @@ class SessionWsClient {
       }
       // dart:io's WebSocketException embeds the full request URL (query
       // string included) in its message, so strip it before logging.
-      debugPrint(
-        '[SessionWsClient] connect: channel open failed: '
-        '${SessionWsLogSanitizer.sanitizeText('$error')}',
+      appDebugLogLazy(
+        () =>
+            '[SessionWsClient] connect: channel open failed: '
+            '${SessionWsLogSanitizer.sanitizeText('$error')}',
       );
       final SessionWsErrorDetail detail = _buildErrorDetail(
         code: SessionWsErrorCode.connectFailed,
@@ -442,9 +444,10 @@ class SessionWsClient {
     _postCommentCompleter = completer;
 
     try {
-      debugPrint(
-        '[SessionWsClient] postComment: sending '
-        '(text=${text.length} chars, vpos=$vpos)',
+      appDebugLogLazy(
+        () =>
+            '[SessionWsClient] postComment: sending '
+            '(text=${text.length} chars, vpos=$vpos)',
       );
       _sendJson(<String, Object>{
         'type': 'postComment',
@@ -458,7 +461,7 @@ class SessionWsClient {
           'font': 'defont',
         },
       });
-      debugPrint('[SessionWsClient] postComment: sent, waiting for response');
+      appDebugLog('[SessionWsClient] postComment: sent, waiting for response');
     } on Object catch (e) {
       _postCommentCompleter = null;
       return CommentPostResult(
@@ -480,9 +483,10 @@ class SessionWsClient {
           _isConnected = false;
           unawaited(
             disconnect().catchError((Object error) {
-              debugPrint(
-                '[SessionWsClient] postComment: disconnect after timeout '
-                'failed: ${SessionWsLogSanitizer.sanitizeText('$error')}',
+              appDebugLogLazy(
+                () =>
+                    '[SessionWsClient] postComment: disconnect after timeout '
+                    'failed: ${SessionWsLogSanitizer.sanitizeText('$error')}',
               );
             }),
           );
@@ -587,9 +591,10 @@ class SessionWsClient {
       final String? reason = SessionWsMessageParser._loggableDisconnectReason(
         decoded,
       );
-      debugPrint(
-        '[SessionWsClient] disconnect: unknown reason=${reason ?? '(none)'} '
-        '(mode=${_startWatchingMode.name})',
+      appDebugLogLazy(
+        () =>
+            '[SessionWsClient] disconnect: unknown reason=${reason ?? '(none)'} '
+            '(mode=${_startWatchingMode.name})',
       );
       final SessionWsErrorDetail detail = _buildErrorDetail(
         code: SessionWsErrorCode.unknownBroadcastEndEvent,
@@ -958,9 +963,10 @@ class SessionWsClient {
   /// right away, like a regular close, and closes the socket in the background:
   /// closing a dead one can take seconds or fail.
   void _handlePingTimeout() {
-    debugPrint(
-      '[SessionWsClient] no ping for ${_pingTimeout.inSeconds}s, '
-      'treating the connection as dead (mode=${_startWatchingMode.name})',
+    appDebugLogLazy(
+      () =>
+          '[SessionWsClient] no ping for ${_pingTimeout.inSeconds}s, '
+          'treating the connection as dead (mode=${_startWatchingMode.name})',
     );
     final StreamSubscription<dynamic>? subscription = _subscription;
     final SessionWsChannel? channel = _channel;
@@ -969,9 +975,10 @@ class SessionWsClient {
     _handleDone();
     unawaited(
       channel?.close().catchError((Object error) {
-        debugPrint(
-          '[SessionWsClient] closing the dead connection failed: '
-          '${SessionWsLogSanitizer.sanitizeText('$error')}',
+        appDebugLogLazy(
+          () =>
+              '[SessionWsClient] closing the dead connection failed: '
+              '${SessionWsLogSanitizer.sanitizeText('$error')}',
         );
       }),
     );
