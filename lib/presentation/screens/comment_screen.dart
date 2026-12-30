@@ -179,6 +179,7 @@ class CommentScreen extends StatefulWidget {
     this.broadcastExtensionGuard,
     this.autoExtendBackground,
     this.ownOnAirProgramId,
+    this.loginChanges,
     this.clock,
     this.recentBroadcastStats,
   });
@@ -307,6 +308,10 @@ class CommentScreen extends StatefulWidget {
   /// app on this device (Issue #888). While the app is hidden nothing is built,
   /// so a plain value would arrive only on the return.
   final ValueListenable<String?>? ownOnAirProgramId;
+
+  /// Notifies when the stored login has changed while something, such as the
+  /// settings, covers this screen.
+  final Listenable? loginChanges;
 
   /// Clock abstraction used for the NG-protection snackbar throttle window.
   ///
@@ -447,6 +452,10 @@ class _CommentScreenState extends State<CommentScreen>
   /// Timestamp at which the broadcast transitioned to ended/stopped.
   /// Used to freeze the status-bar elapsed timer display.
   DateTime? _endedAt;
+
+  /// Whether [_endedAt] is only when the screen found out, because the program
+  /// had already ended when the user opened it. How long it lasted is unknown.
+  bool _hadEndedWhenOpened = false;
 
   /// Stats captured when the broadcast ends, or when the user opens the stats
   /// of a timeshift. Non-null implies the stats panel is rendered; null means
@@ -802,6 +811,7 @@ class _CommentScreenState extends State<CommentScreen>
     widget.timeshiftFetchController?.addListener(_handleTimeshiftFetchChanged);
     unawaited(_resolveCommentPostContext());
     widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
+    widget.loginChanges?.addListener(_handleLoginChanged);
 
     // Issue #876: register lifecycle observer so the auto-extend Timer
     // can pause when the app goes to background and resume on return.
@@ -1157,6 +1167,10 @@ class _CommentScreenState extends State<CommentScreen>
       );
       widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
     }
+    if (oldWidget.loginChanges != widget.loginChanges) {
+      oldWidget.loginChanges?.removeListener(_handleLoginChanged);
+      widget.loginChanges?.addListener(_handleLoginChanged);
+    }
 
     if (_pinnedMessageIds.isNotEmpty) {
       _cleanUpStalePinnedIds();
@@ -1290,6 +1304,7 @@ class _CommentScreenState extends State<CommentScreen>
     // chain settles against a still-valid State.
     WidgetsBinding.instance.removeObserver(this);
     widget.ownOnAirProgramId?.removeListener(_handleOwnOnAirProgramChanged);
+    widget.loginChanges?.removeListener(_handleLoginChanged);
     _autoExtendController?.dispose();
     _autoExtendController = null;
     // Issue #762: detach the reactive submit listener before tearing down
@@ -2456,7 +2471,9 @@ class _CommentScreenState extends State<CommentScreen>
         }
       }
 
-      _debugLogLazy(() => '[CommentScreen] submitComment: $speechText');
+      _debugLogLazy(
+        () => '[CommentScreen] submitComment: ${speechText.length} chars',
+      );
       final RawComment comment = RawComment(
         id: message.id,
         text: speechText,
@@ -2566,7 +2583,7 @@ class _CommentScreenState extends State<CommentScreen>
     _debugLogLazy(
       () =>
           '[CommentScreen] submitBody: type=${message.type}, '
-          'text=${message.content}',
+          '${message.content.length} chars',
     );
     final RawComment comment = RawComment(
       id: message.id,
@@ -2751,6 +2768,18 @@ class _CommentScreenState extends State<CommentScreen>
     if (!_isBroadcaster && _isOwnProgramOnAir) {
       unawaited(_resolveCommentPostContext());
     }
+  }
+
+  /// Forgets the old login at once, so that the automatic extension stops even
+  /// if the stored login cannot be read, and then goes on with the login of now.
+  void _handleLoginChanged() {
+    setState(() {
+      _commentPostUserSession = '';
+      _isBroadcaster = false;
+      _commentInputExpanded = false;
+    });
+    _evaluateAutoExtendController();
+    unawaited(_resolveCommentPostContext());
   }
 
   /// Opens the settings, and picks up a login that changed there: posting,
@@ -3420,7 +3449,11 @@ class _CommentScreenState extends State<CommentScreen>
                   supervisor: widget.connectionSupervisor,
                   debugMode: widget.debugMode,
                   broadcasterUserId: widget.programInfo.broadcasterUserId,
-                  beginAt: widget.programInfo.beginAt,
+                  // Without it, no elapsed time is shown. It would count the
+                  // days since the end of the program as well.
+                  beginAt: _hadEndedWhenOpened
+                      ? null
+                      : widget.programInfo.beginAt,
                   endedAt: _endedAt,
                   themeColors: themeColors,
                   statisticsEnabled: widget.statistics.enabled,
@@ -5624,7 +5657,10 @@ class _CommentScreenState extends State<CommentScreen>
     final bool isEnded =
         status == ConnectionStatus.ended || status == ConnectionStatus.stopped;
     if (isEnded) {
-      _endedAt ??= DateTime.now();
+      if (_endedAt == null) {
+        _endedAt = DateTime.now();
+        _hadEndedWhenOpened = _isOpenedEndedProgram(status);
+      }
       return;
     }
     final DateTime? endedAt = _isReceivingLive ? null : _endedAt;
@@ -5633,6 +5669,7 @@ class _CommentScreenState extends State<CommentScreen>
     }
     setState(() {
       _endedAt = endedAt;
+      _hadEndedWhenOpened = _hadEndedWhenOpened && endedAt != null;
       _pendingStats = null;
       _pendingStatsMessages = const <AppMessage>[];
       _statsPanelExpanded = false;

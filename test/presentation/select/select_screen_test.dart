@@ -4024,6 +4024,8 @@ void main() {
         InMemoryUserSessionStore? sessionStore,
         AutoExtendBackground? autoExtendBackground,
         VoidCallback? onReadProgramInfo,
+        BroadcastControlRepository? broadcastControlRepository,
+        Duration Function()? timeLeft,
       }) async {
         final SettingsStore settingsStore = SharedPreferencesSettingsStore(
           prefs: InMemorySharedPreferences(),
@@ -4048,7 +4050,8 @@ void main() {
                 liveCommentRepository: LiveCommentRepository(),
                 myProgramRepository: screen,
               ),
-              broadcastControlRepository: BroadcastControlRepository(),
+              broadcastControlRepository:
+                  broadcastControlRepository ?? BroadcastControlRepository(),
               broadcastExtensionGuard: BroadcastExtensionGuard(
                 readProgramInfo:
                     ({
@@ -4060,7 +4063,9 @@ void main() {
                         viewUri: Uri.parse('https://example.invalid/view'),
                         programStatus: ProgramStatus.onAir,
                         endAt: endAt,
-                        serverTime: DateTime.now(),
+                        serverTime: timeLeft == null
+                            ? DateTime.now()
+                            : endAt.subtract(timeLeft()),
                       );
                     },
               ),
@@ -4316,6 +4321,88 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
+
+      for (final (String change, List<String> extendedWith)
+          in <(String, List<String>)>[
+            ('nothing', <String>['test_session']),
+            ('a logout that fails halfway', <String>[]),
+            ('another login', <String>[]),
+            ('the broadcaster logging in again', <String>['test_session']),
+          ]) {
+        testWidgets('while the settings are open, extends only for the login '
+            'of now: $change', (WidgetTester tester) async {
+          final InMemoryUserSessionStore sessionStore =
+              InMemoryUserSessionStore();
+          final _ExtensionLoginRecorder recorder = _ExtensionLoginRecorder();
+          Duration timeLeft = const Duration(minutes: 30);
+          final (
+            _FakeMyProgramRepository list,
+            _FakeMyProgramRepository screen,
+          ) = await open(
+            tester,
+            sessionStore: sessionStore,
+            broadcastControlRepository: recorder,
+            timeLeft: () => timeLeft,
+          );
+          for (final _FakeMyProgramRepository repository
+              in <_FakeMyProgramRepository>[list, screen]) {
+            repository
+              ..program = started
+              ..programSession = 'test_session';
+          }
+          await tester.pump(const Duration(seconds: 65));
+          await tester.pump(const Duration(seconds: 6));
+          await openMenu(tester);
+          expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+          await tester.tap(find.byKey(const Key('settings-button')));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+
+          final VoidCallback onLoginChanged = tester
+              .widget<SettingsScreen>(find.byType(SettingsScreen))
+              .onLoginChanged!;
+          switch (change) {
+            case 'a logout that fails halfway':
+              // No WebView exists in a test, so its cookies cannot be deleted.
+              final List<Object> errors = <Object>[];
+              await runZonedGuarded(
+                () => tester.tap(find.byKey(const Key('logout-button'))),
+                (Object error, _) => errors.add(error),
+              );
+              await tester.pump();
+              await tester.pump(const Duration(seconds: 1));
+              await tester.tap(
+                find.widgetWithText(
+                  TextButton,
+                  AppStrings.settings.logoutDialogConfirm,
+                ),
+              );
+              await tester.pump();
+              await tester.pump(const Duration(seconds: 1));
+              expect(errors, hasLength(1));
+              expect(await sessionStore.load(), isEmpty);
+            case 'another login':
+              await sessionStore.save('other_session');
+              onLoginChanged();
+            case 'the broadcaster logging in again':
+              await sessionStore.clear();
+              onLoginChanged();
+              await tester.pump();
+              await sessionStore.save('test_session');
+              onLoginChanged();
+          }
+          await tester.pump();
+          expect(find.byType(SettingsScreen), findsOneWidget);
+          timeLeft = const Duration(minutes: 1);
+          await tester.pump(const Duration(minutes: 29));
+          await tester.pump();
+
+          expect(find.byType(SettingsScreen), findsOneWidget);
+          expect(recorder.logins.toSet().toList(), extendedWith);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      }
     });
 
     testWidgets('own broadcast section appears above follow list', (
@@ -4524,6 +4611,21 @@ void main() {
       expect(find.text('フォロー放送'), findsOneWidget);
     });
   });
+}
+
+/// Records with which login each extension was sent.
+class _ExtensionLoginRecorder extends BroadcastControlRepository {
+  final List<String> logins = <String>[];
+
+  @override
+  Future<BroadcastControlResult> extendBroadcast({
+    required String programId,
+    required String userSession,
+    int minutes = 30,
+  }) async {
+    logins.add(userSession);
+    return const BroadcastControlResult(success: true);
+  }
 }
 
 class _FakeMyProgramRepository extends MyProgramRepository {

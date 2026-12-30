@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/recording_settings_store.dart';
+
 void main() {
   group('CommentInputBar (harness matches CommentScreen wiring)', () {
     testWidgets('renders nothing when not logged in', (
@@ -173,6 +175,35 @@ void main() {
         find.byKey(const Key('comment-post-send-button')),
       );
       expect(sendButton.onPressed, isNotNull);
+    });
+
+    testWidgets('never writes the typed text to the debug log', (
+      WidgetTester tester,
+    ) async {
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        await _pump(
+          tester,
+          isLoggedIn: true,
+          isBroadcaster: false,
+          onSend: _successSend,
+        );
+        await tester.tap(find.byKey(const Key('comment-post-fab')));
+        await tester.pumpAndSettle();
+        // The first is too long to be sent, the second is sent.
+        for (final String text in <String>['秘密' * 100, '秘密の本文']) {
+          await tester.enterText(
+            find.byKey(const Key('comment-post-textfield')),
+            text,
+          );
+          await tester.testTextInput.receiveAction(TextInputAction.send);
+          await tester.pumpAndSettle();
+        }
+      });
+
+      expect(logs, contains(contains('canSend=false')));
+      expect(logs, contains(contains('_send START: 5 chars')));
+      expect(logs, everyElement(isNot(contains('秘密'))));
     });
 
     testWidgets('send button disables when text exceeds normal limit', (

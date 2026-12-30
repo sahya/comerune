@@ -6454,6 +6454,44 @@ void main() {
         expect(find.byKey(const Key('stats-panel')), findsNothing);
       });
 
+      testWidgets('shows no elapsed time, unless it was watched live', (
+        WidgetTester tester,
+      ) async {
+        final Finder elapsed = find.byKey(const Key('status-elapsed'));
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            beginAt: DateTime.now().subtract(const Duration(hours: 45)),
+          ),
+        );
+
+        // Neither when it is opened nor after a reconnect.
+        for (int i = 0; i < 2; i++) {
+          expect(supervisor.endBroadcast(), isTrue);
+          await tester.pump();
+          expect(elapsed, findsNothing);
+          expect(supervisor.retryConnectionFromTerminal(), isTrue);
+          await tester.pump();
+          expect(elapsed, findsNothing);
+        }
+
+        // Live after all: the time runs, and stays after the end, even when a
+        // reconnect finds that the program is over.
+        expect(supervisor.onSessionWsConnected(), isTrue);
+        expect(supervisor.onNdgrEndpointResolved(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+        expect(supervisor.retryConnectionFromTerminal(), isTrue);
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+      });
+
       testWidgets('the strip opens the stats, and closing them leaves '
           'nothing at the bottom', (WidgetTester tester) async {
         final SemanticsHandle semantics = tester.ensureSemantics();

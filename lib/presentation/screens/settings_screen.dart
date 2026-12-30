@@ -42,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.settingsStore,
     this.userSessionStore,
+    this.onLoginChanged,
     this.themeModeNotifier,
     this.userAttributeStore,
     this.broadcasterNgStore,
@@ -57,6 +58,11 @@ class SettingsScreen extends StatefulWidget {
 
   final SettingsStore settingsStore;
   final UserSessionStore? userSessionStore;
+
+  /// Called as soon as the stored login has changed here, by logging out or by
+  /// logging in. What is below this screen must not go on using the old login
+  /// until this screen closes.
+  final VoidCallback? onLoginChanged;
   final ValueNotifier<AppThemeMode>? themeModeNotifier;
   final UserAttributeStore? userAttributeStore;
 
@@ -171,8 +177,9 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
 
     _isOpeningLogin = true;
+    final bool? hasLoggedIn;
     try {
-      await Navigator.of(context).push<bool>(
+      hasLoggedIn = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => LoginScreen(userSessionStore: sessionStore),
         ),
@@ -180,10 +187,14 @@ class _SettingsScreenState extends State<SettingsScreen>
     } finally {
       _isOpeningLogin = false;
     }
-
-    if (mounted) {
-      await _refreshLoginState();
+    if (!mounted) {
+      return;
     }
+    // Going back without logging in leaves the stored login as it was.
+    if (hasLoggedIn ?? false) {
+      widget.onLoginChanged?.call();
+    }
+    await _refreshLoginState();
   }
 
   Future<void> _logout() async {
@@ -223,6 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     await signOutEverywhere(
       sessionStore: sessionStore,
       clearWebViewCookies: () => WebViewCookieManager().clearCookies(),
+      onSessionCleared: widget.onLoginChanged,
       oauth: oauth,
     );
     if (mounted) {
