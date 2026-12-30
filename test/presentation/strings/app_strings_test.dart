@@ -455,4 +455,18 @@ void main() {
       expect(AppStrings.ngWordList.deleteTooltip, '削除');
     });
   });
+
+  group('AppStrings.dictionaryRules', () {
+    test('操作の結果を知らせる SnackBar の文言（引数を含む）', () {
+      expect(AppStrings.dictionaryRules.deletedSnackBar('abc'), '「abc」を削除しました');
+      expect(
+        AppStrings.dictionaryRules.alreadyChangedSnackBar('abc'),
+        '「abc」は先に変更されていたため、操作できませんでした。一覧を更新しました',
+      );
+      expect(
+        AppStrings.dictionaryRules.addedInsteadSnackBar('abc'),
+        '「abc」は先に変更されていたため、新しいルールとして追加しました',
+      );
+    });
+  });
 }
