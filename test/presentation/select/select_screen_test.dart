@@ -1046,6 +1046,70 @@ void main() {
     },
   );
 
+  testWidgets('the broadcaster icon stays while reconnecting to the same '
+      'program, and is gone for another one', (WidgetTester tester) async {
+    final ConnectionSupervisor supervisor = ConnectionSupervisor();
+    final ValueNotifier<String?> supplierUserId = ValueNotifier<String?>(null);
+    addTearDown(supplierUserId.dispose);
+    Completer<void>? preparation;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectScreen(
+          connectionSupervisor: supervisor,
+          supplierUserIdNotifier: supplierUserId,
+          userAttributeStore: InMemoryUserAttributeStore(),
+          onPrepareConnection: (String lv, AppSettings settings) async {
+            supplierUserId.value = null;
+            await preparation?.future;
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    Future<void> open(String lv) async {
+      await tester.enterText(inputField(), lv);
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+    }
+
+    CommentScreen screen() =>
+        tester.widget<CommentScreen>(find.byType(CommentScreen));
+    String? icon() => screen().programInfo.broadcasterIconUrl;
+
+    await open('lv111');
+    expect(icon(), isNull);
+    supplierUserId.value = '1111111';
+    await tester.pumpAndSettle();
+    final String? first = icon();
+    expect(first, contains('1111111'));
+    supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+    await tester.pumpAndSettle();
+
+    preparation = Completer<void>();
+    final Future<void> reconnect = screen().callbacks.onReconnectSameLv();
+    await tester.pump();
+    expect(icon(), first, reason: 'preparing');
+    preparation.complete();
+    await reconnect;
+    await tester.pump();
+    expect(icon(), first, reason: 'connecting');
+    supervisor.fail(ConnectionErrorCode.sessionWsConnectFailed);
+    await tester.pumpAndSettle();
+    expect(icon(), first, reason: 'failed');
+
+    supplierUserId.value = '2222222';
+    await tester.pumpAndSettle();
+    expect(icon(), contains('2222222'));
+
+    await screen().callbacks.onStopAllConnections();
+    Navigator.of(tester.element(find.byType(CommentScreen))).pop();
+    await tester.pumpAndSettle();
+    await open('lv222');
+    expect(icon(), isNull);
+  });
+
   testWidgets('does not add notification when user stops manually (stopped)', (
     WidgetTester tester,
   ) async {
