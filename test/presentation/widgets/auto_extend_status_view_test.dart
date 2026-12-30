@@ -27,9 +27,9 @@ void main() {
           AutoExtendPhase.off: ('接続を止めているか、放送が終わったため、延長しません', false),
           AutoExtendPhase.loginRequired: ('ログインが必要なため、延長できません', true),
           AutoExtendPhase.endTimeUnknown: ('終了時刻を確認できません。延長されないことがあります', true),
-          AutoExtendPhase.scheduled: ('21:55 ごろに 30 分延長します', false),
-          AutoExtendPhase.checking: ('放送の状態を確認しています', false),
-          AutoExtendPhase.confirming: ('延長できたか確認しています', false),
+          AutoExtendPhase.scheduled: ('終了の約5分前に30分延長', false),
+          AutoExtendPhase.checking: ('終了の約5分前に30分延長', false),
+          AutoExtendPhase.confirming: ('終了の約5分前に30分延長', false),
           AutoExtendPhase.unconfirmed: ('延長できたか確認できません。放送の終了時刻を確かめてください', true),
           AutoExtendPhase.failed: ('延長できませんでした。放送を続けるときは「放送を延長」を押してください', true),
           AutoExtendPhase.limitReached: (
@@ -54,7 +54,8 @@ void main() {
           ),
         );
         expect(find.text(text), findsOneWidget, reason: phase.name);
-        expect(find.text('コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます'), findsOneWidget);
+        // Nothing else.
+        expect(find.byType(Text), findsOneWidget, reason: phase.name);
         expect(
           find.byIcon(Icons.warning_amber_rounded),
           isProblem ? findsOneWidget : findsNothing,
@@ -75,7 +76,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
+      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+      expect(find.byType(Text), findsOneWidget);
       expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     });
 

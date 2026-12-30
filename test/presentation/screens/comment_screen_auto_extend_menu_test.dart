@@ -508,12 +508,12 @@ void main() {
       final Finder toggle = find.byKey(
         const Key('auto-extend-broadcast-toggle'),
       );
-      expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
-      expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+      expect(find.text('この画面の表示中だけ動きます'), findsNothing);
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
       // Read out together with the switch.
       expect(
         tester.getSemantics(toggle),
@@ -523,7 +523,7 @@ void main() {
         tester.getSemantics(toggle).getSemanticsData().label,
         allOf(
           startsWith('自動延長'),
-          contains('ごろに 30 分延長します'),
+          contains('終了の約5分前に30分延長'),
           contains('この画面の表示中だけ動きます'),
         ),
       );
