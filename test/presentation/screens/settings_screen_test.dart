@@ -62,7 +62,7 @@ void main() {
       expect(find.byKey(const Key('logout-button')), findsNothing);
       expect(find.text('放送中の公開番組のコメントは、ログインしなくても見られます。'), findsOneWidget);
       expect(
-        find.text('コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。'),
+        find.text('コメントの投稿、自分の放送の操作、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。'),
         findsOneWidget,
       );
     });
