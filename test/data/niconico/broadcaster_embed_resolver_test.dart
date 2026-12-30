@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comerune/data/connection/watch_page_web_socket_url_resolver.dart';
 import 'package:comerune/data/niconico/broadcaster_embed_resolver.dart';
+import 'package:comerune/data/niconico/niconico_authed_http_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -232,8 +234,11 @@ void main() {
       expect(info, isNotNull);
       expect(info!.userId, '12345');
       expect(info.name, '配信者X');
-      // User-Agent header should be set so niconico does not block us.
-      expect(client.requests.single.headers['User-Agent'], isNotNull);
+      // A mobile User-Agent is redirected to the mobile site first.
+      expect(
+        client.requests.single.headers['User-Agent'],
+        WatchPageWebSocketUrlResolver.desktopUserAgent,
+      );
       // URL must point at the watch endpoint with the lv appended.
       expect(
         client.requests.single.uri.toString(),
@@ -260,6 +265,30 @@ void main() {
         httpClient: client,
       );
       expect(await resolver.resolve('lv2'), isNull);
+      resolver.dispose();
+    });
+
+    test('returns null when a mobile User-Agent lands on the mobile site, '
+        'which has no embedded data', () async {
+      final _FakeHttpClient client = _FakeHttpClient();
+      client.responseBody = _wrapEmbedded(<String, Object?>{
+        'program': <String, Object?>{
+          'supplier': <String, Object?>{'programProviderId': '12345'},
+        },
+      });
+      client.mobileSiteBody = '<html><body>mobile site</body></html>';
+      final BroadcasterEmbedResolver mobile = BroadcasterEmbedResolver(
+        httpClient: client,
+        userAgent: NiconicoAuthedHttpClient.defaultUserAgent,
+      );
+      expect(await mobile.resolve('lv2'), isNull);
+      mobile.dispose();
+
+      // The default User-Agent gets the desktop page from the same server.
+      final BroadcasterEmbedResolver resolver = BroadcasterEmbedResolver(
+        httpClient: client,
+      );
+      expect((await resolver.resolve('lv2'))?.userId, '12345');
       resolver.dispose();
     });
 
@@ -382,6 +411,10 @@ enum _StreamMode {
 
 class _FakeHttpClient implements HttpClient {
   String responseBody = '';
+
+  /// When set, a request with a mobile User-Agent gets this body, as if it
+  /// had followed the redirect to the mobile site.
+  String? mobileSiteBody;
   int responseStatusCode = 200;
   Object? throwOnGetUrl;
   _StreamMode responseStreamMode = _StreamMode.immediate;
@@ -458,9 +491,10 @@ class _FakeHttpClientRequest implements HttpClientRequest {
     );
     _captured = captured;
     client.requests.add(captured);
+    final bool isMobile = headerMap['User-Agent']?.contains('Mobile') ?? false;
     final _FakeHttpClientResponse response = _FakeHttpClientResponse(
       statusCode: client.responseStatusCode,
-      body: client.responseBody,
+      body: (isMobile ? client.mobileSiteBody : null) ?? client.responseBody,
       streamMode: client.responseStreamMode,
     );
     _response = response;
