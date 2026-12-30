@@ -5,8 +5,9 @@ package com.example.comerune.speech.domain.model
  *
  * - [AUDIO_QUERY]: Two-step AudioQuery → Synthesis path. Supports speed/pitch/
  *   intonation/volume parameters. Higher quality but slower.
- * - [ONE_SHOT]: Single-step TTS path. Faster but ignores all audio parameters
- *   (speed/pitch/intonation/volume are fixed at engine defaults).
+ * - [ONE_SHOT]: Single-step TTS path. Faster but ignores speed/pitch/
+ *   intonation (fixed at engine defaults). The volume still applies: it is
+ *   changed in the audio afterwards.
  */
 enum class SynthesisMode {
     AUDIO_QUERY,
@@ -51,8 +52,8 @@ const val MAX_SPEECH_VOLUME = 3f
  *
  * In [SynthesisMode.AUDIO_QUERY] mode, the audio parameters (speed, pitch,
  * intonation, volume) are applied to the AudioQuery before synthesis.
- * In [SynthesisMode.ONE_SHOT] mode, these parameters are ignored by the
- * engine and the built-in defaults are used instead.
+ * In [SynthesisMode.ONE_SHOT] mode, the engine ignores them and uses its
+ * built-in defaults; only the volume is applied, to the synthesized audio.
  */
 data class SpeechSettings(
     val enabled: Boolean = true,

@@ -48,8 +48,9 @@ void main() {
       expect(webViewCookieClears, 1);
     });
 
-    test('still clears the OAuth tokens when clearing the WebView cookies '
-        'throws, and rethrows that error', () async {
+    test('tells that the login is gone, clears the OAuth tokens and rethrows '
+        'when clearing the WebView cookies throws', () async {
+      final List<String> events = <String>[];
       final InMemoryUserSessionStore sessionStore = InMemoryUserSessionStore();
       await sessionStore.save('user_session_abc');
       final InMemoryOAuthTokenStore tokenStore = InMemoryOAuthTokenStore();
@@ -59,11 +60,13 @@ void main() {
         signOutEverywhere(
           sessionStore: sessionStore,
           clearWebViewCookies: () async => throw StateError('webview'),
+          onSessionCleared: () => events.add('cleared'),
           oauth: buildTestOAuthAuthController(tokenStore: tokenStore),
         ),
         throwsA(isA<StateError>()),
       );
 
+      expect(events, <String>['cleared']);
       expect(await sessionStore.load(), isEmpty);
       expect(await tokenStore.read(), isNull);
     });

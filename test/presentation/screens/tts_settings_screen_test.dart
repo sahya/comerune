@@ -1069,6 +1069,37 @@ void main() {
     );
 
     testWidgets(
+      'pushes a dictionary rule that was added while the screen is open',
+      (WidgetTester tester) async {
+        const ReplaceRule taught = ReplaceRule(pattern: 'T', replacement: 't');
+        final SharedPreferencesSettingsStore settingsStore =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+        final FakeCommentSpeechPlatform fakePlatform =
+            FakeCommentSpeechPlatform();
+        await tester.pumpWidget(
+          _buildScreenWithPlatform(settingsStore, fakePlatform),
+        );
+        await tester.pumpAndSettle();
+        await settingsStore.save(
+          (await settingsStore.load()).copyWith(
+            dictionaryRules: const <ReplaceRule>[taught],
+          ),
+        );
+
+        await toggleSwitchByKey(
+          tester,
+          _listKey,
+          const Key('auto-read-switch'),
+        );
+
+        expect(
+          fakePlatform.lastUpdatedSettings!.dictionaryRules,
+          const <ReplaceRule>[taught],
+        );
+      },
+    );
+
+    testWidgets(
       'auto-read toggle pushes updated SpeechSettings to platform engine',
       (WidgetTester tester) async {
         final SharedPreferencesSettingsStore settingsStore =
@@ -2013,6 +2044,16 @@ void main() {
           );
           await tester.pumpAndSettle();
 
+          const ReplaceRule taught = ReplaceRule(
+            pattern: 'T',
+            replacement: 't',
+          );
+          await settingsStore.save(
+            (await settingsStore.load()).copyWith(
+              dictionaryRules: const <ReplaceRule>[taught],
+            ),
+          );
+
           // Clear tracking after initial load.
           platform.lastUpdatedSettings = null;
 
@@ -2043,6 +2084,10 @@ void main() {
 
           // Speaker was reverted to the original (10004).
           final AppSettings loaded = await settingsStore.load();
+          expect(
+            (await settingsStore.load()).dictionaryRules,
+            const <ReplaceRule>[taught],
+          );
           expect(loaded.voicevoxSpeaker, 10004);
         },
       );

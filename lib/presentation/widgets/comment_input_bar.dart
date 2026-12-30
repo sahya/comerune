@@ -154,12 +154,11 @@ class _CommentInputBarState extends State<CommentInputBar> {
   /// issue spec). Kept on state so the selection survives draft editing.
   bool _asOperator = true;
 
-  /// Whether the viewer asked to post as 184 (anonymous). Defaults to
-  /// `false` (=名札付き) per Issue #463. Reset back to `false` whenever
-  /// the bar switches into operator mode so a stale anonymous selection
-  /// cannot leak into a subsequent normal-mode post — operator mode has
-  /// no anonymous concept, and Issue #463 prefers a simple reset policy
-  /// over restoring the previous value.
+  /// Whether the viewer asked to post as 184 (anonymous). Starts as `true`.
+  /// Set to `false` whenever the bar switches into operator mode so a stale
+  /// anonymous selection cannot leak into a subsequent normal-mode post —
+  /// operator mode has no anonymous concept, and Issue #463 prefers this
+  /// simple rule over restoring the previous value.
   bool _isAnonymous = true;
 
   @override
@@ -274,7 +273,7 @@ class _CommentInputBarState extends State<CommentInputBar> {
       appDebugLogLazy(
         () =>
             '[CommentInputBar] _send: canSend=false '
-            'sending=$_sending text="${value.text}" '
+            'sending=$_sending '
             'length=${value.text.length} maxLength=$_maxLength',
       );
       return;
@@ -286,8 +285,7 @@ class _CommentInputBarState extends State<CommentInputBar> {
     appDebugLogLazy(
       () =>
           '[CommentInputBar] _send START: '
-          'text="${text.length > 20 ? '${text.substring(0, 20)}...' : text}" '
-          '(${text.length} chars) asOperator=$asOperator '
+          '${text.length} chars asOperator=$asOperator '
           'isAnonymous=$isAnonymous maxLength=$_maxLength '
           'isBroadcaster=${widget.isBroadcaster} '
           '_asOperator=$_asOperator _isAnonymous=$_isAnonymous',

@@ -14,6 +14,7 @@ import '../../application/app_update/version_update_checker.dart';
 import '../../application/auth/oauth_auth_controller.dart';
 import '../../application/auth/oauth_auth_scope.dart';
 import '../../application/auth/sign_out.dart';
+import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
 import '../../comment_speech/comment_speech.dart';
@@ -41,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.settingsStore,
     this.userSessionStore,
+    this.onLoginChanged,
     this.themeModeNotifier,
     this.userAttributeStore,
     this.broadcasterNgStore,
@@ -56,6 +58,11 @@ class SettingsScreen extends StatefulWidget {
 
   final SettingsStore settingsStore;
   final UserSessionStore? userSessionStore;
+
+  /// Called as soon as the stored login has changed here, by logging out or by
+  /// logging in. What is below this screen must not go on using the old login
+  /// until this screen closes.
+  final VoidCallback? onLoginChanged;
   final ValueNotifier<AppThemeMode>? themeModeNotifier;
   final UserAttributeStore? userAttributeStore;
 
@@ -170,8 +177,9 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
 
     _isOpeningLogin = true;
+    final bool? hasLoggedIn;
     try {
-      await Navigator.of(context).push<bool>(
+      hasLoggedIn = await Navigator.of(context).push<bool>(
         MaterialPageRoute<bool>(
           builder: (_) => LoginScreen(userSessionStore: sessionStore),
         ),
@@ -179,10 +187,14 @@ class _SettingsScreenState extends State<SettingsScreen>
     } finally {
       _isOpeningLogin = false;
     }
-
-    if (mounted) {
-      await _refreshLoginState();
+    if (!mounted) {
+      return;
     }
+    // Going back without logging in leaves the stored login as it was.
+    if (hasLoggedIn ?? false) {
+      widget.onLoginChanged?.call();
+    }
+    await _refreshLoginState();
   }
 
   Future<void> _logout() async {
@@ -222,6 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     await signOutEverywhere(
       sessionStore: sessionStore,
       clearWebViewCookies: () => WebViewCookieManager().clearCookies(),
+      onSessionCleared: widget.onLoginChanged,
       oauth: oauth,
     );
     if (mounted) {
@@ -237,11 +250,12 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   @override
-  void updateAndSave(AppSettings next) {
-    super.updateAndSave(next);
+  void updateAndSave(SettingsChange change) {
+    super.updateAndSave(change);
+    final AppThemeMode themeMode = settings!.themeMode;
     if (widget.themeModeNotifier != null &&
-        widget.themeModeNotifier!.value != next.themeMode) {
-      widget.themeModeNotifier!.value = next.themeMode;
+        widget.themeModeNotifier!.value != themeMode) {
+      widget.themeModeNotifier!.value = themeMode;
     }
   }
 
@@ -514,7 +528,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             if (value == null) {
               return;
             }
-            updateAndSave(settings.copyWith(themeMode: value));
+            updateAndSave((AppSettings s) => s.copyWith(themeMode: value));
           },
         ),
         const SizedBox(height: 8),
@@ -900,7 +914,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           contentPadding: EdgeInsets.zero,
           value: settings.debugMode,
           onChanged: (bool value) {
-            updateAndSave(settings.copyWith(debugMode: value));
+            updateAndSave((AppSettings s) => s.copyWith(debugMode: value));
           },
         ),
       ],

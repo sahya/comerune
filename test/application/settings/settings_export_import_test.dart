@@ -394,7 +394,7 @@ void main() {
       () async {
         await withClock(Clock.fixed(DateTime(2026, 4, 18, 0, 1, 23)), () async {
           final String path = await store.writeExportToTempFile();
-          final String name = path.split(Platform.pathSeparator).last;
+          final String name = File(path).uri.pathSegments.last;
 
           expect(name, 'comerune-settings_20260418_000123.json');
           expect(
