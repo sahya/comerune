@@ -470,6 +470,10 @@ void main() {
         );
         expect(label.right, lessThanOrEqualTo(switchRect.left));
         expect(
+          tester.getRect(find.text('終了の約5分前に30分延長')).right,
+          lessThanOrEqualTo(switchRect.left),
+        );
+        expect(
           switchRect.right,
           lessThanOrEqualTo(tester.getRect(toggle).right),
         );
@@ -508,24 +512,37 @@ void main() {
       final Finder toggle = find.byKey(
         const Key('auto-extend-broadcast-toggle'),
       );
-      expect(find.text('終了の約 5 分前に 30 分延長'), findsOneWidget);
-      expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+      expect(find.text('この画面の表示中だけ動きます'), findsNothing);
+      // Starts where the names of the items start, and the switch is centered
+      // beside the two lines.
+      final Rect name = tester.getRect(find.text('自動延長'));
+      final Finder description = find.text('終了の約5分前に30分延長');
+      expect(tester.getRect(description).left, name.left);
+      expect(
+        name.left,
+        moreOrLessEquals(tester.getRect(find.text('放送を延長')).left),
+      );
+      expect(
+        tester
+            .getCenter(
+              find.descendant(of: toggle, matching: find.byType(Switch)),
+            )
+            .dy,
+        moreOrLessEquals(tester.getCenter(toggle).dy),
+      );
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
-      // Read out together with the switch.
+      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+      // Read out together with the switch, its name first.
       expect(
         tester.getSemantics(toggle),
         isSemantics(hasToggledState: true, isToggled: true),
       );
       expect(
         tester.getSemantics(toggle).getSemanticsData().label,
-        allOf(
-          startsWith('自動延長'),
-          contains('ごろに 30 分延長します'),
-          contains('この画面の表示中だけ動きます'),
-        ),
+        '自動延長\n終了の約5分前に30分延長\nこの画面の表示中だけ動きます',
       );
       // The user switched it ON just now, so the comment list does not tell.
       expect(messages, isEmpty);

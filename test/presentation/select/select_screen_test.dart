@@ -25,6 +25,7 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
+import 'package:comerune/presentation/widgets/auto_extend_status_view.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 import 'package:comerune/presentation/widgets/comment_row_parts.dart';
 import 'package:comerune/presentation/screens/settings_screen.dart';
@@ -4336,6 +4337,12 @@ void main() {
         const Key('auto-extend-broadcast-toggle'),
       );
 
+      /// When the opened menu's switch is going to extend the broadcast.
+      DateTime? plannedExtension(WidgetTester tester) => tester
+          .widget<AutoExtendMenuStatus>(find.byType(AutoExtendMenuStatus))
+          .status
+          ?.extendAt;
+
       testWidgets('offers the broadcaster actions once it is on air', (
         WidgetTester tester,
       ) async {
@@ -4361,7 +4368,7 @@ void main() {
           find.byKey(const Key('extend-broadcast-button')),
           findsOneWidget,
         );
-        expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+        expect(plannedExtension(tester), isNotNull);
 
         // The list failing to read it later does not take them away.
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
@@ -4450,10 +4457,9 @@ void main() {
         list.program = started;
         await tester.pump(const Duration(seconds: 65));
         await tester.pump(const Duration(seconds: 6));
-        final Finder plan = find.textContaining('ごろに 30 分延長します');
         await openMenu(tester);
-        expect(plan, findsOneWidget);
-        final String? planned = tester.widget<Text>(plan).data;
+        final DateTime? planned = plannedExtension(tester);
+        expect(planned, isNotNull);
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump(const Duration(seconds: 1));
         final (int, int, int) before = (
@@ -4484,7 +4490,7 @@ void main() {
         );
         expect((reads, list.fetchCallCount, screen.fetchCallCount), before);
         await openMenu(tester);
-        expect(tester.widget<Text>(plan).data, planned);
+        expect(plannedExtension(tester), planned);
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -4595,7 +4601,7 @@ void main() {
           await tester.pump(const Duration(seconds: 65));
           await tester.pump(const Duration(seconds: 6));
           await openMenu(tester);
-          expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+          expect(plannedExtension(tester), isNotNull);
           await tester.tap(find.byKey(const Key('settings-button')));
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
@@ -4668,9 +4674,9 @@ void main() {
         screen.program = started;
         await tester.pump(const Duration(seconds: 65));
         await tester.pump(const Duration(seconds: 6));
-        final Finder plan = find.textContaining('ごろに 30 分延長します');
         await openMenu(tester);
-        final String? planned = tester.widget<Text>(plan).data;
+        final DateTime? planned = plannedExtension(tester);
+        expect(planned, isNotNull);
 
         list.answerAfter = Completer<void>().future;
         await tester.tap(find.byKey(const Key('settings-button')));
@@ -4689,7 +4695,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
 
         await openMenu(tester);
-        expect(tester.widget<Text>(plan).data, planned);
+        expect(plannedExtension(tester), planned);
         timeLeft = const Duration(minutes: 1);
         await tester.pump(const Duration(minutes: 29));
         await tester.pump();

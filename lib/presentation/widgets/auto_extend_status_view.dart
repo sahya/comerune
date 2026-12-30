@@ -4,7 +4,8 @@ import '../../application/broadcast/auto_extend_background.dart';
 import '../../application/broadcast/auto_extend_status.dart';
 import '../strings/app_strings.dart';
 
-/// Tells below the "自動延長" switch in the menu what will happen (Issue #888).
+/// Tells below the "自動延長" switch in the menu what it does, or why it will not
+/// (Issue #888). Always the same short line as long as nothing is wrong.
 class AutoExtendMenuStatus extends StatelessWidget {
   const AutoExtendMenuStatus({
     super.key,
@@ -43,17 +44,21 @@ class AutoExtendMenuStatus extends StatelessWidget {
       ],
     );
     final (IconData? icon, String text) = _describe();
+    // Says nothing about the background when no extension will come anyway.
+    final String? limit = isSwitchedOn && (status?.isPending ?? false)
+        ? AppStrings.autoExtendBroadcast.backgroundLimit(background)
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         line(icon, text),
-        line(
-          isSwitchedOn &&
-                  background == AutoExtendBackgroundState.notificationsOff
-              ? _warning
-              : null,
-          AppStrings.autoExtendBroadcast.whereItRuns(background),
-        ),
+        if (limit != null)
+          line(
+            background == AutoExtendBackgroundState.notificationsOff
+                ? _warning
+                : null,
+            limit,
+          ),
       ],
     );
   }
@@ -71,12 +76,9 @@ class AutoExtendMenuStatus extends StatelessWidget {
       AutoExtendPhase.off => (null, strings.menuNotRunning),
       AutoExtendPhase.loginRequired => (_warning, strings.menuLoginRequired),
       AutoExtendPhase.endTimeUnknown => (_warning, strings.menuEndTimeUnknown),
-      AutoExtendPhase.scheduled => (
-        null,
-        strings.menuScheduled(status.extendAt!),
-      ),
-      AutoExtendPhase.checking => (null, strings.menuChecking),
-      AutoExtendPhase.confirming => (null, strings.menuConfirming),
+      AutoExtendPhase.scheduled ||
+      AutoExtendPhase.checking ||
+      AutoExtendPhase.confirming => (null, strings.menuDescription),
       AutoExtendPhase.unconfirmed => (_warning, strings.menuUnconfirmed),
       AutoExtendPhase.failed => (_warning, strings.menuFailed),
       AutoExtendPhase.limitReached => (
