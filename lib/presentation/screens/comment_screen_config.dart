@@ -110,6 +110,7 @@ class CommentCallbacks {
     required this.onReconnectSameLv,
     required this.onDifferentLvConnected,
     this.onOpenSettings,
+    this.onSpeechSettingsClosed,
     this.onToggleNgUser,
     this.onDictionaryRulesChanged,
     this.onSpeechMuteToggled,
@@ -130,6 +131,12 @@ class CommentCallbacks {
   final Future<void> Function(String previousLv, String nextLv)
   onDifferentLvConnected;
   final Future<void> Function()? onOpenSettings;
+
+  /// Called after the read-aloud settings that this screen opens itself (from
+  /// the speech error notice) have closed. The host must read the settings
+  /// again: it still has the old ones, and would write them back on its next
+  /// save.
+  final Future<void> Function()? onSpeechSettingsClosed;
 
   /// Called to toggle NG status for a user.
   final void Function(String userId)? onToggleNgUser;
