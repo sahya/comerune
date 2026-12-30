@@ -2,6 +2,7 @@ package com.example.comerune.speech.infrastructure.engine
 
 import android.content.Context
 import android.util.Log
+import com.example.comerune.BuildConfig
 import com.example.comerune.speech.domain.engine.VoicevoxEngine
 import com.example.comerune.speech.domain.model.MAX_SPEECH_VOLUME
 import com.example.comerune.speech.domain.model.SpeechRequest
@@ -823,10 +824,12 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
         // the sets are already empty so this is a harmless no-op.
         synchronized(stateLock) {
             if (state == TtsEngineState.UNINITIALIZED) {
-                Log.d(
-                    TAG,
-                    "clearLoadedModel: modelId=$modelId skipped (engine uninitialized)"
-                )
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        TAG,
+                        "clearLoadedModel: modelId=$modelId skipped (engine uninitialized)"
+                    )
+                }
                 return
             }
             val removedPath = loadedModelPaths.removeAll { path ->

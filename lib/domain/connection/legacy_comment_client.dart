@@ -70,13 +70,13 @@ class LegacyCommentClient {
       if (generation != _connectGeneration) {
         rethrow;
       }
+      // Only the type: the text can hold the URL.
       log(
         'Failed to connect to legacy websocket. url=${_sanitizeUrlForLog(legacyWsUrl)}',
         name: 'LegacyCommentClient',
-        error: error,
+        error: error.runtimeType,
         stackTrace: stackTrace,
       );
-      // Only the type: the text can hold the URL.
       appErrorLog(
         name: 'LegacyCommentClient',
         message: 'Legacy websocket connect failed: ${error.runtimeType}',
@@ -152,7 +152,7 @@ class LegacyCommentClient {
     log(
       'Legacy websocket stream error.',
       name: 'LegacyCommentClient',
-      error: error,
+      error: error.runtimeType,
       stackTrace: stackTrace,
     );
     appErrorLog(

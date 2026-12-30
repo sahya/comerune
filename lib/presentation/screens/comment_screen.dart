@@ -2629,9 +2629,11 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   void _onSpeechEventInner(SpeechEvent event) {
+    // Not the whole payload: it holds the text that is read aloud.
     _debugLogLazy(
       () =>
-          '[CommentScreen] speechEvent: ${event.type}, payload=${event.payload}',
+          '[CommentScreen] speechEvent: ${event.type}, '
+          'commentId=${event.payload['commentId']}',
     );
     // Issue #739: if we are in the broadcast-end grace window, an empty
     // queue means there is nothing left to read — finish immediately

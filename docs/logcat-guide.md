@@ -95,6 +95,7 @@ adb logcat -d -v time -b crash
 | 必須 | `No program has this ID` | × | 番組情報と視聴ページがどちらも 404 だった。視聴 WebSocket は試さない |
 | 必須 | `[ConnectionSupervisor] status:` の `error=` | × | 接続の状態が変わった理由。値は [4 章](#4-logcat-に出ないものの調べ方)のエラーコード。`-> FAILED` なら、接続をあきらめた。読み方は「接続の状態の読み方」を参照 |
 | 必須 | `[NdgrClient] NDGR request failed: HTTP` | × | NDGR のサーバーが 200 番台以外を返した。続く数字が HTTP ステータス。`phase` は、`head` がコメントの入口、`segment` がコメントの本体、`backward` が過去のコメント |
+| 任意 | `[NdgrTimeshiftClient] NDGR timeshift request failed: HTTP` | × | 終わった番組のコメントを取得したときに、サーバーが 200 番台以外を返した |
 | 必須 | `[NdgrClient] NDGR stream failed:` | × | NDGR の接続か受信が例外で終わった。続く文言は例外の型名だけ。`connected=false` なら受信を始める前、`true` なら受信の途中 |
 | 必須 | `[LegacyCommentClient] Legacy websocket connect failed:` | × | 旧方式の接続に失敗した。続く文言は例外の型名だけ |
 | 必須 | `[LegacyCommentClient] Legacy websocket stream failed:` | × | 旧方式の受信中に例外が起きた。続く文言は例外の型名だけ |
@@ -204,8 +205,8 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 
 | 調べたいこと | `name` | 主な文言 |
 |---|---|---|
-| NDGR の失敗の詳しい内容（例外の文言）と、解析できなかったデータ | `NdgrClient` | `NDGR client connect failed`、`Failed to decode NDGR` |
-| 旧方式の失敗の詳しい内容（例外の文言） | `LegacyCommentClient` | `Failed to connect to legacy websocket.`、`Legacy websocket stream error.` |
+| NDGR の失敗の場所（例外の種類とスタックトレース）と、解析できなかったデータ | `NdgrClient` | `NDGR client connect failed`、`Failed to decode NDGR` |
+| 旧方式の失敗の場所（例外の種類とスタックトレース） | `LegacyCommentClient` | `Failed to connect to legacy websocket.`、`Legacy websocket stream error.` |
 | 無視した状態の変化と、切断の失敗 | `ConnectionSupervisor` | `Ignoring invalid transition:`、`Failed to disconnect` |
 | 視聴 WebSocket の受信内容 | `SessionWsClient` | 受信した JSON（トークンなどは伏せて出る） |
 | 番組情報が 404 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended` |

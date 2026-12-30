@@ -3,6 +3,7 @@ import 'dart:developer';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../app_logging.dart';
 import '../models/app_message.dart';
 import 'ndgr_message_normalizer.dart';
 import 'ndgr_protobuf_decoder.dart';
@@ -133,7 +134,7 @@ class NdgrTimeshiftClient {
       log(
         'Timeshift fetch failed',
         name: 'NdgrTimeshiftClient',
-        error: error,
+        error: error.runtimeType,
         stackTrace: stackTrace,
       );
       _emit(NdgrTimeshiftEvent.error(error: error));
@@ -169,7 +170,7 @@ class NdgrTimeshiftClient {
       log(
         'Timeshift fetchMore failed',
         name: 'NdgrTimeshiftClient',
-        error: error,
+        error: error.runtimeType,
         stackTrace: stackTrace,
       );
       _emit(NdgrTimeshiftEvent.error(error: error));
@@ -310,7 +311,7 @@ class NdgrTimeshiftClient {
           log(
             'Failed to normalize timeshift backward message. Skip.',
             name: 'NdgrTimeshiftClient',
-            error: error,
+            error: error.runtimeType,
             stackTrace: stackTrace,
           );
         }
@@ -446,7 +447,7 @@ class NdgrTimeshiftClient {
             'Failed to decode/normalize timeshift segment message. '
             'Skip frame.',
             name: 'NdgrTimeshiftClient',
-            error: error,
+            error: error.runtimeType,
             stackTrace: stackTrace,
           );
         }
@@ -462,6 +463,12 @@ class NdgrTimeshiftClient {
     final HttpClientResponse response = await request.close();
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      appErrorLog(
+        name: 'NdgrTimeshiftClient',
+        message:
+            'NDGR timeshift request failed: HTTP ${response.statusCode} '
+            '(phase=$phase)',
+      );
       throw HttpException(
         'NDGR timeshift $phase request failed with status ${response.statusCode}',
         uri: uri,
