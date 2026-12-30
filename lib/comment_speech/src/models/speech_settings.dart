@@ -8,7 +8,8 @@ import 'replace_rule.dart';
 ///
 /// - [audioQuery]: Two-step AudioQuery → Synthesis path. Supports speed/pitch/
 ///   intonation/volume parameters. Higher quality but slower.
-/// - [oneShot]: Single-step TTS path. Faster but ignores all audio parameters.
+/// - [oneShot]: Single-step TTS path. Faster but ignores speed/pitch/intonation.
+///   The volume still applies: it is changed in the audio afterwards.
 enum SynthesisMode {
   audioQuery,
   oneShot;

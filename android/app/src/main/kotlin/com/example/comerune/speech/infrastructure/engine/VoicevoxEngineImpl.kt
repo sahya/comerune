@@ -665,8 +665,8 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
      * Synthesize WAV via the TTS one-shot API.
      *
      * This is faster than the AudioQuery path but does **not** support
-     * speed/pitch/intonation/volume parameters — those are fixed at the
-     * engine's built-in defaults.
+     * speed/pitch/intonation — those are fixed at the engine's built-in
+     * defaults. The volume is applied to the synthesized WAV instead.
      *
      * @throws RuntimeException if TTS synthesis fails
      */
