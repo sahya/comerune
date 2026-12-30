@@ -1259,11 +1259,25 @@ void main() {
       });
 
       test('the WebSocket names only the legacy server, or nothing', () {
-        for (final bool legacy in <bool>[true, false]) {
+        final Uri legacyUrl = Uri.parse('wss://example.com/legacy');
+        for (final (
+              String? message,
+              Uri? expectedUrl,
+              SessionWsConnectFailureKind? expectedKind,
+            )
+            in <(String?, Uri?, SessionWsConnectFailureKind?)>[
+              ('{"uri":"$legacyUrl"}', legacyUrl, null),
+              (
+                '{"uri":"wss://example.com:bad/legacy"}',
+                null,
+                SessionWsConnectFailureKind.endpointParseFailed,
+              ),
+              (null, null, SessionWsConnectFailureKind.endpointResolveTimeout),
+            ]) {
           fakeAsync((FakeAsync async) {
             channel = FakeSessionWsChannel();
-            if (legacy) {
-              channel.pushIncoming('{"uri":"wss://example.com/legacy"}');
+            if (message != null) {
+              channel.pushIncoming(message);
             }
             final SessionWsClient adapter = build(
               () async => throw TimeoutException('slow'),
@@ -1278,20 +1292,13 @@ void main() {
             );
             async.elapse(const Duration(minutes: 1));
 
-            if (legacy) {
-              expect(
-                endpoints?.legacyWsUrl,
-                Uri.parse('wss://example.com/legacy'),
-              );
-              expect(endpoints?.ndgrViewApiUri, isNull);
-              expect(failure, isNull);
-            } else {
-              expect(endpoints, isNull);
-              expect(
-                (failure as SessionWsConnectException?)?.kind,
-                SessionWsConnectFailureKind.endpointResolveTimeout,
-              );
-            }
+            expect(endpoints?.legacyWsUrl, expectedUrl, reason: message);
+            expect(endpoints?.ndgrViewApiUri, isNull, reason: message);
+            expect(
+              (failure as SessionWsConnectException?)?.kind,
+              expectedKind,
+              reason: message,
+            );
             adapter.disconnect();
             async.flushMicrotasks();
           });

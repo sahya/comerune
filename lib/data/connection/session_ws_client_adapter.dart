@@ -83,6 +83,9 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
   @override
   Stream<reconnect.SessionWsEvent> get events => _eventsController.stream;
 
+  /// Every `await` of an attempt is in this method, and the methods it calls are
+  /// synchronous on purpose: a stop cannot come between [_throwIfSuperseded] and
+  /// what the attempt does with the answer.
   @override
   Future<reconnect.SessionEndpoints> connectAndResolveEndpoints() async {
     // Read before waiting: another attempt or a stop that comes in during
@@ -95,27 +98,12 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
     if (lv.isEmpty) {
       throw StateError('lv is empty');
     }
-    // Throws when this attempt was replaced or the user opened another
-    // program, before any result reaches the screen (Issue #1048). The
-    // supervisor ignores the failure of a replaced connection.
-    void throwIfSuperseded() {
-      if (attempt != _attemptGeneration || _lvProvider() != lv) {
-        throw const reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.connectFailed,
-          cause: 'Connection attempt was superseded',
-        );
-      }
-    }
 
-    // Try N Air approach: programinfo API → viewUri directly.
-    // Even if viewUri resolution fails (e.g. rooms missing), the exception
-    // may carry the program title so we emit it for the fallback path.
-    // We attempt this even without user_session — the API may return the
-    // title (and possibly viewUri) for public broadcasts without auth.
     final String userSession = await _userSessionProvider();
-    throwIfSuperseded();
+    _throwIfSuperseded(attempt, lv);
+
     // One attempt reads the watch page at most once, so that it stays within
-    // [ConnectionAttemptTimeBudget]: the fallback below uses the page that the
+    // ConnectionAttemptTimeBudget: the fallback below uses the page that the
     // program info lookup has read.
     final ProgramInfoWatchPageLookup? watchPageLookup = _watchPageLookup;
     Future<WatchPageWebSocketUrlResult>? watchPage;
@@ -124,133 +112,28 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
       required String userSession,
     }) => watchPage ??= watchPageLookup!(lv: lv, userSession: userSession);
 
-    // Reported instead of the fallback's own failure (Issue #1035).
-    reconnect.SessionWsConnectFailureKind? permanentFailureKind;
-    String? programInfoTitle;
+    // Try N Air approach: programinfo API → viewUri directly.
+    // We attempt this even without user_session — the API may return the
+    // title (and possibly viewUri) for public broadcasts without auth.
+    ProgramInfoResolveException? programInfoFailure;
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
         userSession: userSession,
         watchPageLookup: watchPageLookup == null ? null : readWatchPageOnce,
       );
-      throwIfSuperseded();
-      // Notify callbacks in dependency order:
-      //   1. title — no dependencies, shown first in the UI header.
-      //   2. beginAt — no dependencies, enables elapsed-time display
-      //      as soon as comments start arriving.
-      //   3. vposBaseAt — no dependencies; authoritative reference for
-      //      comment vpos (Issue #465). Emitted adjacent to beginAt so
-      //      the comment-post pipeline sees both at once and does not
-      //      fall back to beginAt for a frame when both are available.
-      //   4. broadcasterName — emitted even when supplierUserId is absent.
-      //      If supplierUserId exists, this also seeds the name cache so
-      //      the subsequent supplierUserId callback can skip a redundant
-      //      HTTP resolve.
-      //   5. supplierUserId — triggers name resolution; the cache is
-      //      already warm if broadcasterName was available.
-      if (programInfo.title != null) {
-        _onProgramTitleResolved?.call(programInfo.title!);
-      }
-      if (programInfo.beginAt != null) {
-        _onBeginAtResolved?.call(programInfo.beginAt!);
-      }
-      if (programInfo.vposBaseAt != null) {
-        _onVposBaseAtResolved?.call(programInfo.vposBaseAt!);
-      }
-      if (programInfo.broadcasterName != null) {
-        _onBroadcasterNameResolved?.call(
-          programInfo.supplierUserId,
-          programInfo.broadcasterName!,
-        );
-      }
-      if (programInfo.supplierUserId != null) {
-        _onSupplierUserIdResolved?.call(programInfo.supplierUserId!);
-      }
-      // Issue #639 cause 2: for ended broadcasts (timeshift) notify the
-      // caller so they can route fetching through the NDGR timeshift HTTP
-      // flow. The view URI may be `null` here because ended broadcasts can
-      // return `rooms=[]` (Issue #654).
-      if (programInfo.isTimeshift) {
-        _onTimeshiftDetected?.call(programInfo.viewUri);
-      }
-      appDebugLog(
-        '[SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API '
-        '(status: ${programInfo.programStatus?.name ?? 'unknown'})',
-      );
-      // Issue #639 follow-up: when the broadcast is already ended,
-      // short-circuit the live NDGR streaming path. Both
-      // `NdgrClient` (live) and `NdgrTimeshiftClient` (HTTP) would
-      // otherwise race on the same viewUri — independent HttpClient
-      // instances, same host, same query shape — which risks:
-      //   - server-side rate limits (HTTP 429) on duplicated fetches
-      //   - contradictory UI state (`ndgrStreamFailed` snackbar while
-      //     timeshift panel shows a different error classification)
-      //   - wasted bandwidth for the ~N00 ms until the live path
-      //     receives the ended signal on its first chunk
-      // Throwing `broadcastEnded` routes ConnectionSupervisor directly
-      // to `ConnectionStatus.ended` via `endBroadcast()` without
-      // attempting to stream. The timeshift fetch started via
-      // `onTimeshiftDetected` above continues independently.
-      if (programInfo.isTimeshift) {
-        throw const reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.broadcastEnded,
-        );
-      }
-      // The resolver guarantees a viewUri for non-ended programs. Guard
-      // anyway so a contract break falls back to the WebSocket handshake
-      // below instead of crashing.
-      final Uri? viewUri = programInfo.viewUri;
-      if (viewUri == null) {
-        throw ProgramInfoResolveException(
-          'Program info returned no viewUri for a non-ended program',
-          title: programInfo.title,
-        );
-      }
-      return reconnect.SessionEndpoints(ndgrViewApiUri: viewUri);
+      _throwIfSuperseded(attempt, lv);
+      _notifyProgramInfo(programInfo);
+      return _endpointsFromProgramInfo(programInfo);
     } on reconnect.SessionWsConnectException {
       // Re-throw our own signalling exception so it is not swallowed by
       // the broad fallback handlers below. ConnectionSupervisor maps
       // `broadcastEnded` into `endBroadcast()` directly.
       rethrow;
     } on ProgramInfoResolveException catch (error) {
-      throwIfSuperseded();
-      programInfoTitle = error.title;
-      if (programInfoTitle != null) {
-        _onProgramTitleResolved?.call(programInfoTitle);
-      }
-      if (error.broadcasterName != null) {
-        _onBroadcasterNameResolved?.call(null, error.broadcasterName!);
-      }
-      // Issue #1069: tell the user why nothing arrives. No program has this
-      // ID, so the WebSocket fallback below is not tried (Issue #1035).
-      if (error.programNotFound) {
-        _onProgramNotFound?.call();
-        appDebugLog('[SessionWsClientAdapter] No program has this ID');
-        throw reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.programNotFound,
-          cause: error,
-        );
-      }
-      // Issue #1064: the program has ended and its comments need a login.
-      // Ask the user to log in, and end the connection as for any ended
-      // program instead of trying the live WebSocket.
-      if (error.loginRequiredForEndedProgram) {
-        if (_lvProvider() == lv) {
-          _onLoginRequiredForEndedProgram?.call();
-        }
-        appDebugLog(
-          '[SessionWsClientAdapter] programinfo needs a login for an ended '
-          'program',
-        );
-        throw const reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.broadcastEnded,
-        );
-      }
-      permanentFailureKind = error.permanentFailureKind;
-      appDebugLog(
-        '[SessionWsClientAdapter] programinfo resolution failed, '
-        'falling back to WebSocket: $error',
-      );
+      _throwIfSuperseded(attempt, lv);
+      _handleProgramInfoFailure(error, lv: lv);
+      programInfoFailure = error;
     } on Object catch (error) {
       // Log only the type: the message can contain the response body
       // (FormatException) or the URL (HttpException).
@@ -258,7 +141,7 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
         '[SessionWsClientAdapter] Unexpected error during programinfo '
         'resolution, falling back to WebSocket: ${error.runtimeType}',
       );
-      throwIfSuperseded();
+      _throwIfSuperseded(attempt, lv);
     }
 
     // Fallback: the WebSocket handshake. The server refuses a URL that has
@@ -271,43 +154,231 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
         lv: lv,
         userSession: userSession,
       );
-      throwIfSuperseded();
-      // Without a login, programinfo tells nothing about the program, but the
-      // page does.
-      final String? pageTitle = page.programTitle;
-      if (programInfoTitle == null && pageTitle != null) {
-        _onProgramTitleResolved?.call(pageTitle);
-      }
-      // The user ID is left out: it also decides whose nicknames and colors
-      // are saved, which the name alone does not.
-      if (page.broadcasterName != null) {
-        _onBroadcasterNameResolved?.call(null, page.broadcasterName!);
-      }
-      if (page.programEnded) {
-        // As for an ended program that programinfo does know.
-        _onTimeshiftDetected?.call(null);
-        throw const reconnect.SessionWsConnectException(
-          reconnect.SessionWsConnectFailureKind.broadcastEnded,
-        );
-      }
-      // Not for an ended program: the screen counts up to when it was opened.
-      if (page.beginAt != null) {
-        _onBeginAtResolved?.call(page.beginAt!);
-      }
-      if (page.vposBaseAt != null) {
-        _onVposBaseAtResolved?.call(page.vposBaseAt!);
-      }
+      _throwIfSuperseded(attempt, lv);
+      _handleWatchPage(page, isTitleKnown: programInfoFailure?.title != null);
       webSocketUrl = page.url;
-      appDebugLog(
-        '[SessionWsClientAdapter] watch page for the fallback: '
-        '${page.status.name}',
-      );
-      if (webSocketUrl != null) {
-        // The page lets this user watch, so a failure from here on is not
-        // about the login or the right to watch.
-        permanentFailureKind = null;
-      }
     }
+
+    final Completer<reconnect.SessionEndpoints> endpoints =
+        Completer<reconnect.SessionEndpoints>();
+    await _startSessionClient(
+      lv: lv,
+      userSession: userSession,
+      webSocketUrl: webSocketUrl,
+      endpoints: endpoints,
+    ).connect();
+    try {
+      return await endpoints.future;
+    } on reconnect.SessionWsConnectException catch (error) {
+      // With a URL, the page lets this user watch, so the failure is not
+      // about the login or the right to watch.
+      final reconnect.SessionWsConnectFailureKind? permanentFailureKind =
+          webSocketUrl == null
+          ? programInfoFailure?.permanentFailureKind
+          : null;
+      // What the server said on the WebSocket is newer than what programinfo
+      // answered, so it wins.
+      if (permanentFailureKind == null ||
+          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded ||
+          error.kind ==
+              reconnect.SessionWsConnectFailureKind.unknownDisconnectReason) {
+        rethrow;
+      }
+      // Reported instead of the fallback's own failure (Issue #1035).
+      throw reconnect.SessionWsConnectException(
+        permanentFailureKind,
+        cause: error.cause,
+      );
+    }
+  }
+
+  /// Throws when [attempt] was replaced or the user opened another program
+  /// than [lv], before any result reaches the screen (Issue #1048). The
+  /// supervisor ignores the failure of a replaced connection.
+  void _throwIfSuperseded(int attempt, String lv) {
+    if (attempt != _attemptGeneration || _lvProvider() != lv) {
+      throw const reconnect.SessionWsConnectException(
+        reconnect.SessionWsConnectFailureKind.connectFailed,
+        cause: 'Connection attempt was superseded',
+      );
+    }
+  }
+
+  /// Tells the app what programinfo knows about the program, in dependency
+  /// order:
+  ///   1. title — no dependencies, shown first in the UI header.
+  ///   2. beginAt — no dependencies, enables elapsed-time display
+  ///      as soon as comments start arriving.
+  ///   3. vposBaseAt — no dependencies; authoritative reference for
+  ///      comment vpos (Issue #465). Emitted adjacent to beginAt so
+  ///      the comment-post pipeline sees both at once and does not
+  ///      fall back to beginAt for a frame when both are available.
+  ///   4. broadcasterName — emitted even when supplierUserId is absent.
+  ///      If supplierUserId exists, this also seeds the name cache so
+  ///      the subsequent supplierUserId callback can skip a redundant
+  ///      HTTP resolve.
+  ///   5. supplierUserId — triggers name resolution; the cache is
+  ///      already warm if broadcasterName was available.
+  void _notifyProgramInfo(ProgramInfo programInfo) {
+    if (programInfo.title != null) {
+      _onProgramTitleResolved?.call(programInfo.title!);
+    }
+    if (programInfo.beginAt != null) {
+      _onBeginAtResolved?.call(programInfo.beginAt!);
+    }
+    if (programInfo.vposBaseAt != null) {
+      _onVposBaseAtResolved?.call(programInfo.vposBaseAt!);
+    }
+    if (programInfo.broadcasterName != null) {
+      _onBroadcasterNameResolved?.call(
+        programInfo.supplierUserId,
+        programInfo.broadcasterName!,
+      );
+    }
+    if (programInfo.supplierUserId != null) {
+      _onSupplierUserIdResolved?.call(programInfo.supplierUserId!);
+    }
+  }
+
+  /// Returns where the comments of a program on the air come from. For an
+  /// ended one, starts the timeshift instead and throws `broadcastEnded`.
+  reconnect.SessionEndpoints _endpointsFromProgramInfo(
+    ProgramInfo programInfo,
+  ) {
+    // Issue #639 cause 2: for ended broadcasts (timeshift) notify the
+    // caller so they can route fetching through the NDGR timeshift HTTP
+    // flow. The view URI may be `null` here because ended broadcasts can
+    // return `rooms=[]` (Issue #654).
+    if (programInfo.isTimeshift) {
+      _onTimeshiftDetected?.call(programInfo.viewUri);
+    }
+    appDebugLog(
+      '[SessionWsClientAdapter] Resolved NDGR endpoint via programinfo API '
+      '(status: ${programInfo.programStatus?.name ?? 'unknown'})',
+    );
+    // Issue #639 follow-up: when the broadcast is already ended,
+    // short-circuit the live NDGR streaming path. Both
+    // `NdgrClient` (live) and `NdgrTimeshiftClient` (HTTP) would
+    // otherwise race on the same viewUri — independent HttpClient
+    // instances, same host, same query shape — which risks:
+    //   - server-side rate limits (HTTP 429) on duplicated fetches
+    //   - contradictory UI state (`ndgrStreamFailed` snackbar while
+    //     timeshift panel shows a different error classification)
+    //   - wasted bandwidth for the ~N00 ms until the live path
+    //     receives the ended signal on its first chunk
+    // Throwing `broadcastEnded` routes ConnectionSupervisor directly
+    // to `ConnectionStatus.ended` via `endBroadcast()` without
+    // attempting to stream. The timeshift fetch started via
+    // `onTimeshiftDetected` above continues independently.
+    if (programInfo.isTimeshift) {
+      throw const reconnect.SessionWsConnectException(
+        reconnect.SessionWsConnectFailureKind.broadcastEnded,
+      );
+    }
+    // The resolver guarantees a viewUri for non-ended programs. Guard
+    // anyway so a contract break falls back to the WebSocket handshake
+    // instead of crashing.
+    final Uri? viewUri = programInfo.viewUri;
+    if (viewUri == null) {
+      throw ProgramInfoResolveException(
+        'Program info returned no viewUri for a non-ended program',
+        title: programInfo.title,
+      );
+    }
+    return reconnect.SessionEndpoints(ndgrViewApiUri: viewUri);
+  }
+
+  /// Tells the app what [error] still knows about the program. Throws when the
+  /// WebSocket cannot help either; returns when it is worth trying.
+  void _handleProgramInfoFailure(
+    ProgramInfoResolveException error, {
+    required String lv,
+  }) {
+    // Even if viewUri resolution fails (e.g. rooms missing), the exception
+    // may carry the program title.
+    if (error.title != null) {
+      _onProgramTitleResolved?.call(error.title!);
+    }
+    if (error.broadcasterName != null) {
+      _onBroadcasterNameResolved?.call(null, error.broadcasterName!);
+    }
+    // Issue #1069: tell the user why nothing arrives. No program has this
+    // ID, so the WebSocket fallback is not tried (Issue #1035).
+    if (error.programNotFound) {
+      _onProgramNotFound?.call();
+      appDebugLog('[SessionWsClientAdapter] No program has this ID');
+      throw reconnect.SessionWsConnectException(
+        reconnect.SessionWsConnectFailureKind.programNotFound,
+        cause: error,
+      );
+    }
+    // Issue #1064: the program has ended and its comments need a login.
+    // Ask the user to log in, and end the connection as for any ended
+    // program instead of trying the live WebSocket.
+    if (error.loginRequiredForEndedProgram) {
+      if (_lvProvider() == lv) {
+        _onLoginRequiredForEndedProgram?.call();
+      }
+      appDebugLog(
+        '[SessionWsClientAdapter] programinfo needs a login for an ended '
+        'program',
+      );
+      throw const reconnect.SessionWsConnectException(
+        reconnect.SessionWsConnectFailureKind.broadcastEnded,
+      );
+    }
+    appDebugLog(
+      '[SessionWsClientAdapter] programinfo resolution failed, '
+      'falling back to WebSocket: $error',
+    );
+  }
+
+  /// Tells the app what the watch page knows about the program: without a
+  /// login, programinfo tells nothing, but the page does. For an ended
+  /// program, starts the timeshift and throws `broadcastEnded`, as for one
+  /// that programinfo does know.
+  ///
+  /// The page's title is left out when [isTitleKnown]: programinfo gave one.
+  void _handleWatchPage(
+    WatchPageWebSocketUrlResult page, {
+    required bool isTitleKnown,
+  }) {
+    if (!isTitleKnown && page.programTitle != null) {
+      _onProgramTitleResolved?.call(page.programTitle!);
+    }
+    // The user ID is left out: it also decides whose nicknames and colors
+    // are saved, which the name alone does not.
+    if (page.broadcasterName != null) {
+      _onBroadcasterNameResolved?.call(null, page.broadcasterName!);
+    }
+    if (page.programEnded) {
+      _onTimeshiftDetected?.call(null);
+      throw const reconnect.SessionWsConnectException(
+        reconnect.SessionWsConnectFailureKind.broadcastEnded,
+      );
+    }
+    // Not for an ended program: the screen counts up to when it was opened.
+    if (page.beginAt != null) {
+      _onBeginAtResolved?.call(page.beginAt!);
+    }
+    if (page.vposBaseAt != null) {
+      _onVposBaseAtResolved?.call(page.vposBaseAt!);
+    }
+    appDebugLog(
+      '[SessionWsClientAdapter] watch page for the fallback: '
+      '${page.status.name}',
+    );
+  }
+
+  /// Makes a new client the active one, and has it answer through [endpoints].
+  /// The caller connects it. A `null` [webSocketUrl] uses the URL that has
+  /// only the program ID.
+  session_impl.SessionWsClient _startSessionClient({
+    required String lv,
+    required String userSession,
+    required Uri? webSocketUrl,
+    required Completer<reconnect.SessionEndpoints> endpoints,
+  }) {
     final session_impl.SessionWsClient client = session_impl.SessionWsClient(
       lv: lv,
       webSocketUri: webSocketUrl,
@@ -319,15 +390,13 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
               'X-Niconico-Session': userSession,
             },
     );
-    final Completer<reconnect.SessionEndpoints> completer =
-        Completer<reconnect.SessionEndpoints>();
 
     _activeClient = client;
-    _pendingEndpointsCompleter = completer;
+    _pendingEndpointsCompleter = endpoints;
     _lastSessionFailure = null;
     _activeSubscription = client.events.listen(
       (session_impl.SessionWsEvent event) {
-        _handleClientEvent(event, completer);
+        _handleClientEvent(event, endpoints);
       },
       onError: (Object error, StackTrace stackTrace) {
         final reconnect.SessionWsConnectException failure =
@@ -336,27 +405,10 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
               cause: error,
             );
         _recordSessionFailure(failure);
-        _completeEndpointError(completer, failure, stackTrace: stackTrace);
+        _completeEndpointError(endpoints, failure, stackTrace: stackTrace);
       },
     );
-
-    await client.connect();
-    try {
-      return await completer.future;
-    } on reconnect.SessionWsConnectException catch (error) {
-      // What the server said on the WebSocket is newer than what programinfo
-      // answered, so it wins.
-      if (permanentFailureKind == null ||
-          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded ||
-          error.kind ==
-              reconnect.SessionWsConnectFailureKind.unknownDisconnectReason) {
-        rethrow;
-      }
-      throw reconnect.SessionWsConnectException(
-        permanentFailureKind,
-        cause: error.cause,
-      );
-    }
+    return client;
   }
 
   @override
