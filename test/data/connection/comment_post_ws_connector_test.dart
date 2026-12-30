@@ -46,6 +46,27 @@ int _postCount(FakeSessionWsChannel channel) => channel.sentMessages
 void main() {
   group('CommentPostWsConnector (Issue #1029)', () {
     const String lv = 'lv123456789';
+    const String session = 'session-value';
+
+    /// The watch page cannot be read, so posts connect with the cookie.
+    HttpClient offline() => throw const SocketException('offline');
+
+    /// A connection opened while [userSession] was stored.
+    Future<SessionWsClient> connected(
+      FakeSessionWsChannel channel, {
+      String userSession = session,
+      Uri? webSocketUri,
+    }) async {
+      final SessionWsClient client = SessionWsClient(
+        lv: lv,
+        webSocketUri: webSocketUri,
+        channelFactory: (_, _) => channel,
+        connectHeaders: <String, String>{'X-Niconico-Session': userSession},
+      );
+      addTearDown(client.dispose);
+      await client.connect();
+      return client;
+    }
 
     Future<CommentPostResult> post(
       CommentPostWsConnector connector, {
@@ -65,7 +86,8 @@ void main() {
     test('opens a comment-only client and posts once', () async {
       final FakeSessionWsChannel channel = respondingSessionWsChannel();
       final CommentPostWsConnector connector = CommentPostWsConnector(
-        userSessionProvider: () async => '',
+        userSessionProvider: () async => session,
+        httpClientFactory: offline,
         channelFactory: (_, _) => channel,
       );
       final List<SessionWsClient> adopted = <SessionWsClient>[];
@@ -84,14 +106,10 @@ void main() {
 
     test('reuses a connected client without opening a new one', () async {
       final FakeSessionWsChannel channel = respondingSessionWsChannel();
-      final SessionWsClient current = SessionWsClient(
-        lv: lv,
-        channelFactory: (_, _) => channel,
-      );
-      await current.connect();
+      final SessionWsClient current = await connected(channel);
       int opened = 0;
       final CommentPostWsConnector connector = CommentPostWsConnector(
-        userSessionProvider: () async => '',
+        userSessionProvider: () async => session,
         channelFactory: (_, _) {
           opened += 1;
           return respondingSessionWsChannel();
@@ -103,14 +121,113 @@ void main() {
       expect(result.success, isTrue);
       expect(opened, 0);
       expect(_postCount(channel), 1);
-      await current.dispose();
+    });
+
+    test('sends nothing when the user is not logged in, also over a '
+        'connection from before the logout', () async {
+      final FakeSessionWsChannel channel = respondingSessionWsChannel();
+      final SessionWsClient current = await connected(channel);
+      int opened = 0;
+      for (final String stored in <String>['', '  ']) {
+        final CommentPostWsConnector connector = CommentPostWsConnector(
+          userSessionProvider: () async => stored,
+          httpClientFactory: offline,
+          channelFactory: (_, _) {
+            opened += 1;
+            return respondingSessionWsChannel();
+          },
+        );
+        for (final SessionWsClient? client in <SessionWsClient?>[
+          null,
+          current,
+        ]) {
+          final CommentPostResult result = await post(
+            connector,
+            current: client,
+          );
+
+          expect(result.success, isFalse);
+          expect(result.errorCode, CommentPostErrorCode.unauthorized);
+        }
+      }
+      expect(opened, 0);
+      expect(_postCount(channel), 0);
+      expect(channel.closeCount, 0);
+    });
+
+    test('sends nothing over a guest connection, which the server gives when '
+        'the login has expired', () async {
+      final FakeSessionWsChannel channel = respondingSessionWsChannel();
+      final SessionWsClient current = await connected(
+        channel,
+        webSocketUri: Uri.parse(
+          'wss://a.live2.nicovideo.jp/wsapi/v2/x?audience_token=anonymous-1',
+        ),
+      );
+      final CommentPostWsConnector connector = CommentPostWsConnector(
+        userSessionProvider: () async => session,
+      );
+
+      final CommentPostResult result = await post(connector, current: current);
+
+      expect(result.errorCode, CommentPostErrorCode.unauthorized);
+      expect(_postCount(channel), 0);
+      expect(current.isConnected, isTrue);
+    });
+
+    test('replaces a connection that was opened with another login', () async {
+      final FakeSessionWsChannel before = respondingSessionWsChannel();
+      final FakeSessionWsChannel after = respondingSessionWsChannel();
+      final SessionWsClient current = await connected(
+        before,
+        userSession: 'another-session',
+      );
+      Map<String, String>? openedHeaders;
+      final CommentPostWsConnector connector = CommentPostWsConnector(
+        userSessionProvider: () async => session,
+        httpClientFactory: offline,
+        channelFactory: (_, Map<String, String> headers) {
+          openedHeaders = headers;
+          return after;
+        },
+      );
+      final List<SessionWsClient> adopted = <SessionWsClient>[];
+
+      final CommentPostResult result = await post(
+        connector,
+        current: current,
+        adopted: adopted,
+      );
+
+      expect(result.success, isTrue);
+      expect(openedHeaders?['Cookie'], 'user_session=$session');
+      expect(_postCount(before), 0);
+      expect(_postCount(after), 1);
+      expect(current.isDisposed, isTrue);
+      await adopted.single.dispose();
+    });
+
+    test('sends nothing when the stored login cannot be read', () async {
+      final FakeSessionWsChannel channel = respondingSessionWsChannel();
+      final CommentPostWsConnector connector = CommentPostWsConnector(
+        userSessionProvider: () async => throw StateError('storage'),
+      );
+
+      final CommentPostResult result = await post(
+        connector,
+        current: await connected(channel),
+      );
+
+      expect(result.errorCode, CommentPostErrorCode.networkError);
+      expect(_postCount(channel), 0);
     });
 
     test('sends nothing and keeps the shared connection when the caller '
         'refuses the new client (Issue #1036)', () async {
       int opened = 0;
       final CommentPostWsConnector connector = CommentPostWsConnector(
-        userSessionProvider: () async => '',
+        userSessionProvider: () async => session,
+        httpClientFactory: offline,
         channelFactory: (_, _) {
           opened += 1;
           return respondingSessionWsChannel();
@@ -140,7 +257,8 @@ void main() {
           responding,
         ];
         final CommentPostWsConnector connector = CommentPostWsConnector(
-          userSessionProvider: () async => '',
+          userSessionProvider: () async => session,
+          httpClientFactory: offline,
           channelFactory: (_, _) => channels.removeAt(0),
         );
         final List<SessionWsClient> adopted = <SessionWsClient>[];
@@ -183,7 +301,8 @@ void main() {
       final FakeSessionWsChannel responding = respondingSessionWsChannel();
       bool failOpen = true;
       final CommentPostWsConnector connector = CommentPostWsConnector(
-        userSessionProvider: () async => '',
+        userSessionProvider: () async => session,
+        httpClientFactory: offline,
         channelFactory: (_, _) {
           if (failOpen) {
             // What the bounded real channel factory throws at its limit.

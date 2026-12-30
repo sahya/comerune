@@ -21,6 +21,10 @@ import 'watch_page_web_socket_url_resolver.dart';
 /// On-device steps (reading the stored session, [post]'s `adoptClient`
 /// callback) are not bounded.
 ///
+/// Every [post] reads the stored session first. Nothing is sent without one,
+/// or over a connection that was opened without a login or with another one:
+/// the user may have logged out, or switched accounts, since it was opened.
+///
 /// A comment is sent at most once per [post] call. When the watch page
 /// cannot be read, the connection falls back to cookie authentication
 /// before anything is sent, so the fallback never sends a second copy.
@@ -45,6 +49,8 @@ class CommentPostWsConnector {
        _connectTimeout = connectTimeout,
        _responseTimeout = responseTimeout;
 
+  static const String _sessionHeader = 'X-Niconico-Session';
+
   final Future<String> Function() _userSessionProvider;
   final WatchPageWebSocketUrlResolver _watchPageResolver;
 
@@ -54,9 +60,13 @@ class CommentPostWsConnector {
   final Duration _connectTimeout;
   final Duration _responseTimeout;
 
-  /// Posts [text] through [current] when it is connected. Otherwise
-  /// disposes [current], opens a new comment-only client and posts
-  /// through it.
+  /// Posts [text] through [current] when it is connected with the stored
+  /// session. Otherwise disposes [current], opens a new comment-only client
+  /// and posts through it.
+  ///
+  /// Returns [CommentPostErrorCode.unauthorized] without sending anything
+  /// when no session is stored, or when the server gave [current] a guest
+  /// URL, which it does when the stored session has expired.
   ///
   /// [adoptClient] receives the new client before it connects, so the
   /// caller can keep it as its active client (and dispose it on
@@ -78,12 +88,34 @@ class CommentPostWsConnector {
       );
     }
 
+    final String userSession;
+    try {
+      userSession = await _userSessionProvider();
+    } on Object catch (error) {
+      appDebugLog(
+        '[CommentPostWsConnector] post: reading the session failed: '
+        '${error.runtimeType}',
+      );
+      return const CommentPostResult(
+        success: false,
+        errorCode: CommentPostErrorCode.networkError,
+        errorMessage: 'Stored session could not be read',
+      );
+    }
+    if (userSession.trim().isEmpty) {
+      return _loginRequired;
+    }
+
     SessionWsClient? client = current;
-    if (client == null || client.isDisposed || !client.isConnected) {
+    if (client == null ||
+        client.isDisposed ||
+        !client.isConnected ||
+        !_isOpenedWith(client, userSession)) {
       client = null;
       try {
         client = await _openClient(
           lv: lv,
+          userSession: userSession,
           previous: current,
           adoptClient: adoptClient,
         );
@@ -100,12 +132,15 @@ class CommentPostWsConnector {
           errorMessage: 'WebSocket not connected',
         );
       }
+    } else if (_isGuest(client)) {
+      return _loginRequired;
     }
     return client.postComment(text: text, vpos: vpos, isAnonymous: isAnonymous);
   }
 
   Future<SessionWsClient> _openClient({
     required String lv,
+    required String userSession,
     required SessionWsClient? previous,
     required FutureOr<void> Function(SessionWsClient client) adoptClient,
   }) async {
@@ -118,38 +153,30 @@ class CommentPostWsConnector {
       );
     }
 
-    final String userSession = await _userSessionProvider();
-
-    Uri? resolvedWsUri;
-    if (userSession.isNotEmpty) {
-      // `null` on any failure, including the fetch deadline; the client
-      // then connects with cookie auth instead.
-      final WatchPageWebSocketUrlResult result = await _watchPageResolver
-          .resolve(lv: lv, userSession: userSession);
-      resolvedWsUri = result.url;
-
-      if (resolvedWsUri != null && _isAnonymousWsUri(resolvedWsUri)) {
-        appDebugLog(
-          '[CommentPostWsConnector] anonymous token despite user_session; '
-          'falling back to cookie auth',
-        );
-        resolvedWsUri = null;
-      }
+    // `null` on any failure, including the fetch deadline; the client
+    // then connects with cookie auth instead.
+    final WatchPageWebSocketUrlResult result = await _watchPageResolver.resolve(
+      lv: lv,
+      userSession: userSession,
+    );
+    Uri? resolvedWsUri = result.url;
+    if (resolvedWsUri != null && _isAnonymousWsUri(resolvedWsUri)) {
+      appDebugLog(
+        '[CommentPostWsConnector] anonymous token despite user_session; '
+        'falling back to cookie auth',
+      );
+      resolvedWsUri = null;
     }
-
-    final Map<String, String>? connectHeaders = userSession.isNotEmpty
-        ? <String, String>{
-            'Cookie': 'user_session=$userSession',
-            'X-Niconico-Session': userSession,
-          }
-        : null;
 
     final SessionWsClient client = SessionWsClient(
       lv: lv,
       webSocketUri: resolvedWsUri,
       channelFactory: _channelFactory,
       startWatchingMode: SessionWsStartWatchingMode.commentOnly,
-      connectHeaders: connectHeaders,
+      connectHeaders: <String, String>{
+        'Cookie': 'user_session=$userSession',
+        _sessionHeader: userSession,
+      },
       connectTimeout: _connectTimeout,
       postCommentTimeout: _responseTimeout,
       // Comment-only: a post timeout means the socket is dead, so drop it
@@ -160,6 +187,20 @@ class CommentPostWsConnector {
     await adoptClient(client);
     await client.connect();
     return client;
+  }
+
+  static const CommentPostResult _loginRequired = CommentPostResult(
+    success: false,
+    errorCode: CommentPostErrorCode.unauthorized,
+    errorMessage: 'Login is required to post',
+  );
+
+  static bool _isOpenedWith(SessionWsClient client, String userSession) =>
+      client.connectHeaders[_sessionHeader] == userSession;
+
+  static bool _isGuest(SessionWsClient client) {
+    final Uri? uri = client.webSocketUri;
+    return uri != null && _isAnonymousWsUri(uri);
   }
 
   static bool _isAnonymousWsUri(Uri uri) {

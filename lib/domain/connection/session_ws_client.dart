@@ -241,6 +241,10 @@ class SessionWsClient {
   Stream<SessionWsEvent> get events => _eventsController.stream;
   bool get isConnected => _isConnected;
   bool get isDisposed => _isDisposed;
+
+  /// The URL given at creation, or `null` for the default one that has only
+  /// the program ID. It can hold a token: never log it.
+  Uri? get webSocketUri => _webSocketUriOverride;
   SessionWsStartWatchingMode get startWatchingMode => _startWatchingMode;
   Map<String, String> get connectHeaders =>
       Map<String, String>.unmodifiable(_connectHeaders);
