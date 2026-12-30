@@ -250,191 +250,26 @@ void main() {
       expect(spokenTexts(), <String>['☆本文', '/本文']);
     });
 
-    group('emotion burst', () {
-      void addEmotion(_SpeechTestHostState host, String id) {
-        host.addMessage(
-          _typedMessage(id: id, content: id, type: AppMessageType.emotion),
-        );
-      }
-
-      testWidgets('queues one emotion at a time and never holds back chat', (
-        WidgetTester tester,
-      ) async {
-        final _SpeechTestHostState host = await pumpWithReadToggles(
-          tester,
-          readTypes: const <AppMessageType>{AppMessageType.emotion},
-        );
-
-        for (int i = 0; i < 30; i++) {
-          addEmotion(host, 'emotion-$i');
-        }
-        host.addMessage(_chatMessage(id: 'chat-1', content: 'こんにちは'));
-        await tester.pump();
-
-        expect(
-          fakePlatform.submittedComments.map((RawComment c) => c.id),
-          <String>['emotion-0', 'chat-1'],
-        );
-
-        // Another comment finishing does not free the slot.
-        fakePlatform.emitEvent(
-          const SpeechEvent(
-            type: SpeechEventType.speechCompleted,
-            payload: <String, dynamic>{'commentId': 'chat-1'},
-          ),
-        );
-        await tester.pump();
-        addEmotion(host, 'emotion-while-pending');
-        await tester.pump();
-
-        expect(fakePlatform.submittedComments, hasLength(2));
-      });
-
-      for (final (String label, SpeechEvent event)
-          in const <(String, SpeechEvent)>[
-            (
-              'it was read',
-              SpeechEvent(
-                type: SpeechEventType.speechCompleted,
-                payload: <String, dynamic>{'commentId': 'emotion-1'},
-              ),
-            ),
-            (
-              'it failed',
-              SpeechEvent(
-                type: SpeechEventType.speechFailed,
-                payload: <String, dynamic>{'commentId': 'emotion-1'},
-              ),
-            ),
-            (
-              'it was skipped',
-              SpeechEvent(
-                type: SpeechEventType.commentSkipped,
-                payload: <String, dynamic>{'commentId': 'emotion-1'},
-              ),
-            ),
-            (
-              'the queue became empty',
-              SpeechEvent(
-                type: SpeechEventType.queueUpdated,
-                payload: <String, dynamic>{'size': 0},
-              ),
-            ),
-          ]) {
-        testWidgets('reads the next emotion after $label', (
-          WidgetTester tester,
-        ) async {
-          final _SpeechTestHostState host = await pumpWithReadToggles(
-            tester,
-            readTypes: const <AppMessageType>{AppMessageType.emotion},
-          );
-          addEmotion(host, 'emotion-1');
-          await tester.pump();
-
-          fakePlatform.emitEvent(event);
-          await tester.pump();
-          addEmotion(host, 'emotion-2');
-          await tester.pump();
-
-          expect(spokenTexts(), <String>['emotion-1', 'emotion-2']);
-        });
-      }
-
-      testWidgets('reads the next emotion after the engine rejected one', (
-        WidgetTester tester,
-      ) async {
-        final _SpeechTestHostState host = await pumpWithReadToggles(
-          tester,
-          readTypes: const <AppMessageType>{AppMessageType.emotion},
-        );
-
-        fakePlatform.submitResultToReturn = const SubmitResult(
-          accepted: false,
-          skipped: false,
-          skipReason: 'queue_full',
-          queueSize: 20,
-        );
-        addEmotion(host, 'emotion-rejected');
-        await tester.pump();
-
-        fakePlatform.submitCommentError = StateError('channel error');
-        addEmotion(host, 'emotion-error');
-        await tester.pump();
-
-        addEmotion(host, 'emotion-next');
-        await tester.pump();
-
-        expect(spokenTexts(), <String>[
-          'emotion-rejected',
-          'emotion-error',
-          'emotion-next',
-        ]);
-      });
-
-      testWidgets(
-        'a late rejection does not free the slot of a newer emotion',
-        (WidgetTester tester) async {
-          final _SpeechTestHostState host = await pumpWithReadToggles(
-            tester,
-            readTypes: const <AppMessageType>{AppMessageType.emotion},
-          );
-
-          final Completer<void> lateResult = Completer<void>();
-          fakePlatform.submitCommentCompleter = lateResult;
-          fakePlatform.submitResultToReturn = const SubmitResult(
-            accepted: false,
-            skipped: true,
-            skipReason: 'duplicate',
-            queueSize: 0,
-          );
-          addEmotion(host, 'emotion-1');
-          await tester.pump();
-
-          // The skip event arrives before the result of the same submission.
-          fakePlatform.emitEvent(
-            const SpeechEvent(
-              type: SpeechEventType.commentSkipped,
-              payload: <String, dynamic>{'commentId': 'emotion-1'},
-            ),
-          );
-          await tester.pump();
-          fakePlatform.submitCommentCompleter = null;
-          fakePlatform.submitResultToReturn = const SubmitResult(
-            accepted: true,
-            skipped: false,
-            queueSize: 1,
-          );
-          addEmotion(host, 'emotion-2');
-          await tester.pump();
-
-          lateResult.complete();
-          await tester.pump();
-          addEmotion(host, 'emotion-3');
-          await tester.pump();
-
-          expect(spokenTexts(), <String>['emotion-1', 'emotion-2']);
-        },
+    testWidgets('reads every emotion in a burst, in order with chat', (
+      WidgetTester tester,
+    ) async {
+      final _SpeechTestHostState host = await pumpWithReadToggles(
+        tester,
+        readTypes: const <AppMessageType>{AppMessageType.emotion},
       );
 
-      testWidgets('starts clean after speech is turned off and on', (
-        WidgetTester tester,
-      ) async {
-        final _SpeechTestHostState host = await pumpWithReadToggles(
-          tester,
-          readTypes: const <AppMessageType>{AppMessageType.emotion},
-        );
-        addEmotion(host, 'emotion-1');
-        await tester.pump();
+      // No speech event arrives in between: the earlier ones are still waiting.
+      for (final AppMessage message in <AppMessage>[
+        _typedMessage(id: 'e-1', content: '一つ目', type: AppMessageType.emotion),
+        _typedMessage(id: 'e-2', content: '二つ目', type: AppMessageType.emotion),
+        _chatMessage(id: 'chat-1', content: 'こんにちは'),
+        _typedMessage(id: 'e-3', content: '三つ目', type: AppMessageType.emotion),
+      ]) {
+        host.addMessage(message);
+      }
+      await tester.pump();
 
-        host.updateSpeechSettings(const SpeechSettings(enabled: false));
-        await tester.pumpAndSettle();
-        host.updateSpeechSettings(const SpeechSettings(enabled: true));
-        await tester.pumpAndSettle();
-        addEmotion(host, 'emotion-2');
-        await tester.pump();
-
-        expect(spokenTexts(), <String>['emotion-1', 'emotion-2']);
-      });
+      expect(spokenTexts(), <String>['一つ目', '二つ目', 'こんにちは', '三つ目']);
     });
 
     testWidgets(

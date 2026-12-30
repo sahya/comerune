@@ -627,7 +627,7 @@ void main() {
         await tester.pump();
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
         await tester.pumpAndSettle();
-        expect(find.text('ほかのアプリの使用中も動きます'), findsOneWidget);
+        expect(find.text('コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます'), findsOneWidget);
 
         isServiceRunning.value = false;
         await tester.pump();

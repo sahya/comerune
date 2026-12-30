@@ -91,6 +91,15 @@ const double commentFontSizeMax = 48;
 /// コメント文字サイズのデフォルト値 (px)。
 const double commentFontSizeDefault = 14;
 
+/// 読み上げ音量の最大値（倍率。1.0 は合成したままの大きさ）。
+/// ネイティブ側の `MAX_SPEECH_VOLUME` と同じ値にする。
+const double speechVolumeMax = 3.0;
+
+/// 範囲外の音量（Import したファイルの値など）を、設定画面のスライダーで
+/// 扱える範囲に収める。
+double clampSpeechVolume(double volume) =>
+    volume.clamp(0.0, speechVolumeMax).toDouble();
+
 /// 二段表示の上段（時刻・ユーザー名）の文字サイズが、本文サイズに対して
 /// 占める割合の最小値 (%)。極端に小さい値でも、表示時には別途 9px の
 /// 下限が適用される（[commentTwoLineMetaFontPercentToRatio] と
@@ -608,7 +617,6 @@ class AppSettings {
   /// エモーションを読み上げるかどうか。既定 false。
   ///
   /// 本文だけを読み上げる。表示の設定（[showEmotion]）とは独立。
-  /// 通常コメントの読み上げを遅らせないよう、続けて届いた分は間引く。
   final bool readEmotion;
 
   /// ギフトコメントを読み上げるかどうか。既定 false。
@@ -662,7 +670,7 @@ class AppSettings {
   /// Android標準TTS の音高。0.5〜2.0、デフォ���ト 1.0。
   final double androidTtsPitch;
 
-  /// Android標準TTS の音量。0.0〜1.0、デフォルト 1.0。
+  /// Android標準TTS の音量。0.0〜3.0、デフォルト 1.0。
   final double androidTtsVolume;
 
   /// 配信が `ended` になった後も、最大 30 秒間は読み上げキューを継続させる
@@ -1131,8 +1139,9 @@ class AppSettings {
       voicevoxIntonation:
           (json['voicevoxIntonation'] as num?)?.toDouble() ??
           d.voicevoxIntonation,
-      voicevoxVolume:
-          (json['voicevoxVolume'] as num?)?.toDouble() ?? d.voicevoxVolume,
+      voicevoxVolume: clampSpeechVolume(
+        (json['voicevoxVolume'] as num?)?.toDouble() ?? d.voicevoxVolume,
+      ),
       queueLimit: json['queueLimit'] as int? ?? d.queueLimit,
       maxDelaySeconds: json['maxDelaySeconds'] as int? ?? d.maxDelaySeconds,
       omitUrl: json['omitUrl'] as bool? ?? d.omitUrl,
@@ -1244,8 +1253,9 @@ class AppSettings {
           (json['androidTtsSpeed'] as num?)?.toDouble() ?? d.androidTtsSpeed,
       androidTtsPitch:
           (json['androidTtsPitch'] as num?)?.toDouble() ?? d.androidTtsPitch,
-      androidTtsVolume:
-          (json['androidTtsVolume'] as num?)?.toDouble() ?? d.androidTtsVolume,
+      androidTtsVolume: clampSpeechVolume(
+        (json['androidTtsVolume'] as num?)?.toDouble() ?? d.androidTtsVolume,
+      ),
       // Issue #739: 旧 Export ファイル（このキーが存在しない）を Import しても
       // 既定値 (true) で復元できる。`bool` 以外の不正値はデフォルトに
       // フォールバックして安全側に倒す（他の parse* 関数と同じ規約）。

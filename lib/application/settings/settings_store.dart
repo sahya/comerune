@@ -273,8 +273,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
           _prefs.getDouble(_kVoicevoxPitch) ?? defaults.voicevoxPitch,
       voicevoxIntonation:
           _prefs.getDouble(_kVoicevoxIntonation) ?? defaults.voicevoxIntonation,
-      voicevoxVolume:
-          _prefs.getDouble(_kVoicevoxVolume) ?? defaults.voicevoxVolume,
+      voicevoxVolume: clampSpeechVolume(
+        _prefs.getDouble(_kVoicevoxVolume) ?? defaults.voicevoxVolume,
+      ),
       queueLimit: _prefs.getInt(_kQueueLimit) ?? defaults.queueLimit,
       maxDelaySeconds:
           _prefs.getInt(_kMaxDelaySeconds) ?? defaults.maxDelaySeconds,
@@ -386,8 +387,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
           _prefs.getDouble(_kAndroidTtsSpeed) ?? defaults.androidTtsSpeed,
       androidTtsPitch:
           _prefs.getDouble(_kAndroidTtsPitch) ?? defaults.androidTtsPitch,
-      androidTtsVolume:
-          _prefs.getDouble(_kAndroidTtsVolume) ?? defaults.androidTtsVolume,
+      androidTtsVolume: clampSpeechVolume(
+        _prefs.getDouble(_kAndroidTtsVolume) ?? defaults.androidTtsVolume,
+      ),
       playRemainingAfterEnded:
           _prefs.getBool(_kPlayRemainingAfterEnded) ??
           defaults.playRemainingAfterEnded,

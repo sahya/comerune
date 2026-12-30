@@ -1025,16 +1025,6 @@ class _CommentScreenState extends State<CommentScreen>
   Timer? _speechGraceTimer;
   bool _isInSpeechGrace = false;
 
-  /// ID of the emotion handed to the speech engine whose reading has not
-  /// finished yet, or null when there is none (Issue #474).
-  ///
-  /// The native queue is first-in first-out and rejects new items when full,
-  /// so a burst of emotions could delay or even drop chat comments. While
-  /// this is set, further emotions are dropped. Cleared when the emotion is done
-  /// ([_releasePendingEmotionSpeech]), when the engine did not queue it, and
-  /// when speech starts.
-  String? _pendingEmotionSpeechId;
-
   /// The ID of the last message processed for speech.
   /// Initialized when speech starts (baseline), then updated after each
   /// submission. This avoids depending on oldWidget.messages which may
@@ -2189,8 +2179,6 @@ class _CommentScreenState extends State<CommentScreen>
     try {
       _speechEventSub?.cancel();
       _speechEventSub = platform.events.listen(_onSpeechEvent);
-      // Events from the previous run no longer arrive, so start clean.
-      _pendingEmotionSpeechId = null;
 
       // Record baseline BEFORE awaiting engine start so that comments
       // arriving during initialization are not accidentally skipped.
@@ -2642,7 +2630,6 @@ class _CommentScreenState extends State<CommentScreen>
       () =>
           '[CommentScreen] speechEvent: ${event.type}, payload=${event.payload}',
     );
-    _releasePendingEmotionSpeech(event);
     // Issue #739: if we are in the broadcast-end grace window, an empty
     // queue means there is nothing left to read — finish immediately
     // instead of waiting out the full 30s.
@@ -2728,26 +2715,6 @@ class _CommentScreenState extends State<CommentScreen>
         _setSpeechEngineState(SpeechEngineState.ready);
       }
       return;
-    }
-  }
-
-  /// Lets the next emotion be read once [event] shows that the pending one is
-  /// done: it was read, failed or skipped, or the queue became empty (the
-  /// fallback for a reading that ended without its own event).
-  void _releasePendingEmotionSpeech(SpeechEvent event) {
-    if (_pendingEmotionSpeechId == null) {
-      return;
-    }
-    final bool isDone = switch (event.type) {
-      SpeechEventType.speechCompleted ||
-      SpeechEventType.speechFailed ||
-      SpeechEventType.commentSkipped =>
-        event.payload['commentId'] == _pendingEmotionSpeechId,
-      SpeechEventType.queueUpdated => event.payload['size'] == 0,
-      _ => false,
-    };
-    if (isDone) {
-      _pendingEmotionSpeechId = null;
     }
   }
 
@@ -2995,24 +2962,7 @@ class _CommentScreenState extends State<CommentScreen>
       _debugLog('[CommentScreen] submitComment: SKIP filtered non-chat');
       return;
     }
-    if (message.type != AppMessageType.emotion) {
-      unawaited(_submitBodySpeech(platform, message));
-      return;
-    }
-    if (_pendingEmotionSpeechId != null) {
-      _debugLog('[CommentScreen] submitComment: SKIP emotion (one pending)');
-      return;
-    }
-    _pendingEmotionSpeechId = message.id;
-    unawaited(
-      _submitBodySpeech(platform, message).then((bool accepted) {
-        // Not queued (duplicate, queue full, error): nothing will be read, so
-        // no speech event is guaranteed to follow.
-        if (!accepted && _pendingEmotionSpeechId == message.id) {
-          _pendingEmotionSpeechId = null;
-        }
-      }),
-    );
+    unawaited(_submitBodySpeech(platform, message));
   }
 
   /// Submits a gift / ニコニ広告 message body to TTS.
@@ -3034,14 +2984,13 @@ class _CommentScreenState extends State<CommentScreen>
     unawaited(_submitBodySpeech(platform, message));
   }
 
-  /// Submits only the body of [message] to TTS. Returns whether the engine
-  /// queued it; errors are logged and reported as `false`.
-  Future<bool> _submitBodySpeech(
+  /// Submits only the body of [message] to TTS. Errors are logged.
+  Future<void> _submitBodySpeech(
     CommentSpeechPlatform platform,
     AppMessage message,
   ) async {
     if (message.content.isEmpty) {
-      return false;
+      return;
     }
     _debugLogLazy(
       () =>
@@ -3055,15 +3004,13 @@ class _CommentScreenState extends State<CommentScreen>
       postedAtEpochMs: message.timestamp.millisecondsSinceEpoch,
     );
     try {
-      final SubmitResult result = await platform.submitComment(comment);
-      return result.accepted;
+      await platform.submitComment(comment);
     } on Object catch (e, stackTrace) {
       _errorLog(
         '[CommentScreen] submitBody FAILED',
         error: e,
         stackTrace: stackTrace,
       );
-      return false;
     }
   }
 
@@ -4851,7 +4798,7 @@ class _CommentScreenState extends State<CommentScreen>
       ConnectionErrorCode.unknownDisconnectReason =>
         AppStrings.connection.retryGuidance,
       _ when errorCode?.isRetryable ?? true =>
-        AppStrings.connection.retryGuidance,
+        AppStrings.connection.connectionFailureGuidance,
       _ => AppStrings.connection.nonRetryableNotice,
     };
 
@@ -4869,21 +4816,18 @@ class _CommentScreenState extends State<CommentScreen>
 
   String _failedMessage(ConnectionErrorCode? errorCode) {
     switch (errorCode) {
-      case ConnectionErrorCode.sessionWsConnectFailed:
-        return 'セッション接続に失敗しました';
-      case ConnectionErrorCode.sessionWsTimeout:
-        return 'セッション接続がタイムアウトしました';
-      case ConnectionErrorCode.endpointResolveFailed:
-        return 'コメントサーバーの取得に失敗しました';
       case ConnectionErrorCode.ndgrStreamFailed:
       case ConnectionErrorCode.legacyWsFailed:
-        return 'コメント受信に失敗しました';
+        return AppStrings.connection.receiveFailed;
       case ConnectionErrorCode.lvParseFailed:
         return '放送IDが見つかりません';
+      case ConnectionErrorCode.sessionWsConnectFailed:
+      case ConnectionErrorCode.sessionWsTimeout:
+      case ConnectionErrorCode.endpointResolveFailed:
       case ConnectionErrorCode.speechVoicevoxFailed:
       case ConnectionErrorCode.userStopped:
       case null:
-        return '接続に失敗しました';
+        return AppStrings.connection.connectFailed;
       case ConnectionErrorCode.broadcastEnded:
         return '放送が終了しました';
       case ConnectionErrorCode.programNotFound:
