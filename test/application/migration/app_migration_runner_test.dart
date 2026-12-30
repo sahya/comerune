@@ -119,9 +119,9 @@ void main() {
       await runner.run();
 
       // New key should not be overwritten.
-      final List<dynamic> rules =
-          jsonDecode(prefs.getString('settings.filter.ngWordRules')!)
-              as List<dynamic>;
+      final List<dynamic> rules = jsonDecode(
+        prefs.getString('settings.filter.ngWordRules')!,
+      ) as List<dynamic>;
       expect(rules.length, 1);
       expect(rules[0]['pattern'], 'existing');
     });
@@ -136,9 +136,9 @@ void main() {
       final runner = AppMigrationRunner(prefs: prefs);
       await runner.run();
 
-      final List<dynamic> rules =
-          jsonDecode(prefs.getString('settings.filter.ngWordRules')!)
-              as List<dynamic>;
+      final List<dynamic> rules = jsonDecode(
+        prefs.getString('settings.filter.ngWordRules')!,
+      ) as List<dynamic>;
       expect(rules.length, 2);
       expect(rules[0]['pattern'], 'hello');
       expect(rules[1]['pattern'], 'world');

@@ -181,9 +181,9 @@ class AnchoredCommentList extends StatelessWidget {
       return null;
     }
     double offsetOf(RenderBox child, {double alignment = 0}) =>
-        RenderAbstractViewport.of(
-          child,
-        ).getOffsetToReveal(child, alignment).offset;
+        RenderAbstractViewport.of(child)
+            .getOffsetToReveal(child, alignment)
+            .offset;
     RenderBox closest = first;
     while (rows.indexOf(closest) < rowsBelowAnchor && closest != last) {
       closest = rows.childAfter(closest)!;

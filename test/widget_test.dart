@@ -941,9 +941,8 @@ void main() {
       test('without a program ID, asks for nothing', () async {
         lv = '';
         await expectLater(
-          build(
-            () async => ProgramInfo(viewUri: viewUri),
-          ).connectAndResolveEndpoints(),
+          build(() async => ProgramInfo(viewUri: viewUri))
+              .connectAndResolveEndpoints(),
           throwsStateError,
         );
         expect(steps, isEmpty);
@@ -978,9 +977,8 @@ void main() {
               (ProgramInfo(viewUri: viewUri), <String>[]),
             ]) {
           steps.clear();
-          final SessionEndpoints endpoints = await build(
-            () async => info,
-          ).connectAndResolveEndpoints();
+          final SessionEndpoints endpoints = await build(() async => info)
+              .connectAndResolveEndpoints();
 
           expect(endpoints.ndgrViewApiUri, viewUri);
           expect(endpoints.legacyWsUrl, isNull);

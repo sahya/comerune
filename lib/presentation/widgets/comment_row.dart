@@ -207,9 +207,8 @@ class _CommentRowState extends State<CommentRow> {
     final Color? effectiveBg =
         specialBg ??
         (widget.zebraStripingEnabled && widget.commentIndex.isOdd
-            ? Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: _zebraStripingAlpha)
+            ? Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: _zebraStripingAlpha)
             : null);
 
     VoidCallback? onTap;

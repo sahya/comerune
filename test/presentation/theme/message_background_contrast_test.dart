@@ -32,43 +32,37 @@ void main() {
   ];
 
   group('gift / nicoad background contrast', () {
-    test(
-      'chat text color meets WCAG AA (4.5:1) on gift background for every theme',
-      () {
-        for (final AppThemeMode mode in concreteModes) {
-          final ThemeData theme = AppTheme.themeDataFor(mode);
-          final Color chatTextColor = theme.colorScheme.onSurface;
-          final Color bg = AppTheme.colorsFor(mode).giftMessageBackground;
-          final double ratio = wcagContrastRatio(chatTextColor, bg);
-          expect(
-            ratio,
-            greaterThanOrEqualTo(kWcagAaNormalText),
-            reason:
-                '${mode.name} gift background has contrast $ratio '
-                '(< $kWcagAaNormalText) against onSurface $chatTextColor',
-          );
-        }
-      },
-    );
+    test('chat text color meets WCAG AA (4.5:1) on gift background for every theme', () {
+      for (final AppThemeMode mode in concreteModes) {
+        final ThemeData theme = AppTheme.themeDataFor(mode);
+        final Color chatTextColor = theme.colorScheme.onSurface;
+        final Color bg = AppTheme.colorsFor(mode).giftMessageBackground;
+        final double ratio = wcagContrastRatio(chatTextColor, bg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(kWcagAaNormalText),
+          reason:
+              '${mode.name} gift background has contrast $ratio '
+              '(< $kWcagAaNormalText) against onSurface $chatTextColor',
+        );
+      }
+    });
 
-    test(
-      'chat text color meets WCAG AA (4.5:1) on nicoad background for every theme',
-      () {
-        for (final AppThemeMode mode in concreteModes) {
-          final ThemeData theme = AppTheme.themeDataFor(mode);
-          final Color chatTextColor = theme.colorScheme.onSurface;
-          final Color bg = AppTheme.colorsFor(mode).nicoadMessageBackground;
-          final double ratio = wcagContrastRatio(chatTextColor, bg);
-          expect(
-            ratio,
-            greaterThanOrEqualTo(kWcagAaNormalText),
-            reason:
-                '${mode.name} nicoad background has contrast $ratio '
-                '(< $kWcagAaNormalText) against onSurface $chatTextColor',
-          );
-        }
-      },
-    );
+    test('chat text color meets WCAG AA (4.5:1) on nicoad background for every theme', () {
+      for (final AppThemeMode mode in concreteModes) {
+        final ThemeData theme = AppTheme.themeDataFor(mode);
+        final Color chatTextColor = theme.colorScheme.onSurface;
+        final Color bg = AppTheme.colorsFor(mode).nicoadMessageBackground;
+        final double ratio = wcagContrastRatio(chatTextColor, bg);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(kWcagAaNormalText),
+          reason:
+              '${mode.name} nicoad background has contrast $ratio '
+              '(< $kWcagAaNormalText) against onSurface $chatTextColor',
+        );
+      }
+    });
 
     test('gift and nicoad backgrounds are distinct within each theme', () {
       for (final AppThemeMode mode in concreteModes) {
@@ -99,9 +93,8 @@ void main() {
         () {
           final ThemeData theme = AppTheme.themeDataFor(mode);
           final Color chatTextColor = theme.colorScheme.onSurface;
-          final Color bg = AppTheme.colorsFor(
-            mode,
-          ).notificationMessageBackground;
+          final Color bg = AppTheme.colorsFor(mode)
+              .notificationMessageBackground;
           final double ratio = wcagContrastRatio(chatTextColor, bg);
           expect(
             ratio,

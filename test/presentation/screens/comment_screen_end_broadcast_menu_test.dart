@@ -42,9 +42,9 @@ void main() {
       // Flip to broadcaster mode without supplying a repository — this
       // mirrors a misconfigured host or a debug build that intentionally
       // omits the broadcast-control wiring.
-      final CommentScreenTestAccess access =
-          tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-              as CommentScreenTestAccess;
+      final CommentScreenTestAccess access = tester.state<State<CommentScreen>>(
+        find.byType(CommentScreen),
+      ) as CommentScreenTestAccess;
       access.setBroadcasterForTesting(isBroadcaster: true);
       await tester.pumpAndSettle();
 
@@ -260,12 +260,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-abc',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-abc',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));

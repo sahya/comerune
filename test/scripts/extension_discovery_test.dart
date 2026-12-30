@@ -297,9 +297,8 @@ void main() {
     test('parses quoted pubspec names', () {
       final Directory dir = Directory('${tempRoot.path}/qpkg')
         ..createSync(recursive: true);
-      File(
-        '${dir.path}/pubspec.yaml',
-      ).writeAsStringSync('name: "qpkg"\nversion: 0.1.0\n');
+      File('${dir.path}/pubspec.yaml')
+          .writeAsStringSync('name: "qpkg"\nversion: 0.1.0\n');
       final IntegrationDiscoveryResult result = discoverIntegrations(
         rootPath: tempRoot.path,
       );
@@ -310,9 +309,8 @@ void main() {
     test('strips inline comments from name field', () {
       final Directory dir = Directory('${tempRoot.path}/cpkg')
         ..createSync(recursive: true);
-      File(
-        '${dir.path}/pubspec.yaml',
-      ).writeAsStringSync('name: cpkg # the package\nversion: 0.1.0\n');
+      File('${dir.path}/pubspec.yaml')
+          .writeAsStringSync('name: cpkg # the package\nversion: 0.1.0\n');
       final IntegrationDiscoveryResult result = discoverIntegrations(
         rootPath: tempRoot.path,
       );

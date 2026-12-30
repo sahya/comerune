@@ -208,9 +208,8 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
         error: e,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('ダウンロードに失敗しました: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('ダウンロードに失敗しました: $e')));
       return;
     }
 
@@ -234,9 +233,8 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
         error: e,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('モデルの読み込みに失敗しました: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('モデルの読み込みに失敗しました: $e')));
     }
   }
 
@@ -252,9 +250,8 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
       await _manager.deleteModel(model.modelId);
     } on Object catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('削除に失敗しました: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('削除に失敗しました: $e')));
     }
   }
 
@@ -263,9 +260,8 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
       await _manager.cancelDownload(model.modelId);
     } on Object catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('キャンセルに失敗しました: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('キャンセルに失敗しました: $e')));
     }
   }
 }
@@ -326,9 +322,8 @@ class _VoiceModelCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   'ダウンロードに失敗しました',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: Colors.red),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: Colors.red),
                 ),
               ),
             const SizedBox(height: 8),
@@ -451,9 +446,8 @@ class _VoicevoxTermsDialogState extends State<_VoicevoxTermsDialog> {
         stackTrace: stackTrace,
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('規約の読み込みに失敗しました')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('規約の読み込みに失敗しました')));
         Navigator.of(context).pop(false);
       }
     }
@@ -536,9 +530,8 @@ class _VoicevoxTermsDialogState extends State<_VoicevoxTermsDialog> {
                 _hasScrolledToEnd
                     ? 'あと $_cooldownSeconds 秒...'
                     : '規約を最後までお読みください',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.outline,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.outline),
               ),
           ],
         ),

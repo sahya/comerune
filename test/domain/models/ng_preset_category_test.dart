@@ -89,9 +89,8 @@ void main() {
             },
           },
         };
-        final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-          doc,
-        ).single;
+        final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+            .single;
         expect(parsed.policy, NgPolicy.defaultPolicy);
         expect(parsed.policy, NgPolicy.blockSpeechOnly);
         expect(parsed.displaySubcategory, isNull);
@@ -107,9 +106,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.policy, NgPolicy.defaultPolicy);
       expect(parsed.displaySubcategory, isNull);
       expect(parsed.words, <String>['foo', 'bar']);
@@ -139,9 +137,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.policy, NgPolicy.defaultPolicy);
       expect(parsed.displaySubcategory, NgDisplaySubcategory.violence);
     });
@@ -157,9 +154,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.displaySubcategory, isNull);
       expect(parsed.words, <String>['a']);
     });
@@ -175,9 +171,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.displaySubcategory, isNull);
     });
 
@@ -213,9 +208,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.policy, NgPolicy.defaultPolicy);
       expect(parsed.displaySubcategory, NgDisplaySubcategory.violence);
     });
@@ -231,9 +225,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.displaySubcategory, isNull);
     });
 
@@ -251,9 +244,8 @@ void main() {
             },
           },
         };
-        final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-          doc,
-        ).single;
+        final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+            .single;
         expect(parsed.description, '');
       },
     );
@@ -269,9 +261,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.words, <String>['ok', 'ok2']);
     });
 
@@ -286,9 +277,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.words, <String>['hello', 'world']);
     });
 
@@ -303,9 +293,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.words, <String>['a', 'b', 'c']);
     });
 
@@ -320,9 +309,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.words, isEmpty);
     });
 
@@ -338,9 +326,8 @@ void main() {
           },
         },
       };
-      final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-        doc,
-      ).single;
+      final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+          .single;
       expect(parsed.words.length, 5000);
       expect(parsed.words.first, 'w0');
       expect(parsed.words.last, 'w4999');
@@ -366,9 +353,8 @@ void main() {
             },
           },
         };
-        final NgPresetCategory parsed = NgPresetCategory.parseDocument(
-          doc,
-        ).single;
+        final NgPresetCategory parsed = NgPresetCategory.parseDocument(doc)
+            .single;
         expect(parsed.words, <String>[
           'ひらがな',
           'カタカナ',
@@ -563,47 +549,45 @@ void main() {
       }
     });
 
-    test(
-      'regression: severe_public_morals split preserves all original words',
-      () {
-        // Historical context: v2 had a single `severe_public_morals` category
-        // containing 5 words. v3 splits that into violence/sexual subcategories.
-        // This test guards against accidental word loss during the split.
-        final Object decoded = _loadShippedPresetDoc();
-        final List<NgPresetCategory> categories =
-            NgPresetCategory.parseDocument(decoded);
+    test('regression: severe_public_morals split preserves all original words', () {
+      // Historical context: v2 had a single `severe_public_morals` category
+      // containing 5 words. v3 splits that into violence/sexual subcategories.
+      // This test guards against accidental word loss during the split.
+      final Object decoded = _loadShippedPresetDoc();
+      final List<NgPresetCategory> categories = NgPresetCategory.parseDocument(
+        decoded,
+      );
 
-        final NgPresetCategory violenceCat = categories.firstWhere(
-          (NgPresetCategory c) => c.id == 'severe_public_morals_violence',
-        );
-        final NgPresetCategory sexualCat = categories.firstWhere(
-          (NgPresetCategory c) => c.id == 'severe_public_morals_sexual',
-        );
-        final Set<String> combined = <String>{
-          ...violenceCat.words,
-          ...sexualCat.words,
-        };
+      final NgPresetCategory violenceCat = categories.firstWhere(
+        (NgPresetCategory c) => c.id == 'severe_public_morals_violence',
+      );
+      final NgPresetCategory sexualCat = categories.firstWhere(
+        (NgPresetCategory c) => c.id == 'severe_public_morals_sexual',
+      );
+      final Set<String> combined = <String>{
+        ...violenceCat.words,
+        ...sexualCat.words,
+      };
 
-        // The 5 original v2 words must be preserved entirely across the
-        // split. Compared by SHA-256 digest so the plaintext words are not
-        // embedded in the test source.
-        const Set<String> originalV2WordHashes = <String>{
-          'fb7ff9fdeb0eed19d550221588c915d8f0a1098c6bac5d4bdeaef7ca7f5be1fc',
-          'fdb671bc3b17e05f8aa6fbbb01e4ca9434770a7bb3344e627a5961bf1e08044e',
-          'dfdb6153dcfd20400d3aff0948dbbcb5de3456db62784a19b7b509661e8ae530',
-          'ff45489f2434e0ad488203f3cbf6adabbb9f833a9574b06278203a93b73ddd9d',
-          'dbf84b8ed512e0bb61732d645ab67b8ee0ffa14c4029271ab052caad8714b745',
-        };
-        expect(
-          combined.map(_h).toSet(),
-          containsAll(originalV2WordHashes),
-          reason: 'all 5 original v2 words must survive the v3 split',
-        );
+      // The 5 original v2 words must be preserved entirely across the
+      // split. Compared by SHA-256 digest so the plaintext words are not
+      // embedded in the test source.
+      const Set<String> originalV2WordHashes = <String>{
+        'fb7ff9fdeb0eed19d550221588c915d8f0a1098c6bac5d4bdeaef7ca7f5be1fc',
+        'fdb671bc3b17e05f8aa6fbbb01e4ca9434770a7bb3344e627a5961bf1e08044e',
+        'dfdb6153dcfd20400d3aff0948dbbcb5de3456db62784a19b7b509661e8ae530',
+        'ff45489f2434e0ad488203f3cbf6adabbb9f833a9574b06278203a93b73ddd9d',
+        'dbf84b8ed512e0bb61732d645ab67b8ee0ffa14c4029271ab052caad8714b745',
+      };
+      expect(
+        combined.map(_h).toSet(),
+        containsAll(originalV2WordHashes),
+        reason: 'all 5 original v2 words must survive the v3 split',
+      );
 
-        // Each side must be classified correctly.
-        expect(violenceCat.displaySubcategory, NgDisplaySubcategory.violence);
-        expect(sexualCat.displaySubcategory, NgDisplaySubcategory.sexual);
-      },
-    );
+      // Each side must be classified correctly.
+      expect(violenceCat.displaySubcategory, NgDisplaySubcategory.violence);
+      expect(sexualCat.displaySubcategory, NgDisplaySubcategory.sexual);
+    });
   });
 }

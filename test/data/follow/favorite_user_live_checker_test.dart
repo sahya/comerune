@@ -40,10 +40,8 @@ String _buildHistoryResponse({
             'name': providerName,
             'programProviderId': <String, dynamic>{'value': '12345'},
             'icons': <String, dynamic>{
-              'uri50x50':
-                  'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/s/1234/12345.jpg',
-              'uri150x150':
-                  'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/1234/12345.jpg',
+              'uri50x50': 'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/s/1234/12345.jpg',
+              'uri150x150': 'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/1234/12345.jpg',
             },
           },
           'socialGroup': <String, dynamic>{

@@ -215,8 +215,9 @@ class CommentCallbacks {
 }
 
 /// Issue #766: callback signature for [CommentCallbacks.onBroadcastEndedStats].
-typedef BroadcastEndedStatsCallback =
-    void Function(BroadcastEndedStatsSnapshot snapshot);
+typedef BroadcastEndedStatsCallback = void Function(
+  BroadcastEndedStatsSnapshot snapshot,
+);
 
 /// Issue #766: snapshot of a finished broadcast's stats handed to the
 /// [CommentCallbacks.onBroadcastEndedStats] callback. Carries only the
@@ -331,8 +332,9 @@ class BroadcastEndedStatsPeak {
 /// [CommentCallbacks.onRecentBroadcastStatsCaptured]. The receiver is
 /// expected to inspect [RecentBroadcastStats.isBroadcaster] and only
 /// persist (in memory) when the local user owns the broadcast.
-typedef RecentBroadcastStatsCallback =
-    void Function(RecentBroadcastStats snapshot);
+typedef RecentBroadcastStatsCallback = void Function(
+  RecentBroadcastStats snapshot,
+);
 
 /// Content-based filtering and per-user rendering attributes for
 /// [CommentScreen].

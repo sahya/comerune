@@ -350,9 +350,8 @@ class _OnboardingPageLayoutState extends State<_OnboardingPageLayout> {
                 const SizedBox(height: 20),
                 Text(
                   widget.title,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.bold),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 12),

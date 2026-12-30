@@ -326,9 +326,9 @@ void main() {
           // Drain the scheduled lazy write.
           await Future<void>.delayed(Duration.zero);
 
-          final Map<String, dynamic> persisted =
-              json.decode(prefs.getString('broadcaster.names')!)
-                  as Map<String, dynamic>;
+          final Map<String, dynamic> persisted = json.decode(
+            prefs.getString('broadcaster.names')!,
+          ) as Map<String, dynamic>;
           final Map<String, dynamic> entry =
               persisted['aged-id'] as Map<String, dynamic>;
           expect(entry['name'], 'Aged');
@@ -363,9 +363,9 @@ void main() {
         expect(store.loadName('skew-id'), 'Skew');
         await Future<void>.delayed(Duration.zero);
 
-        final Map<String, dynamic> persisted =
-            json.decode(prefs.getString('broadcaster.names')!)
-                as Map<String, dynamic>;
+        final Map<String, dynamic> persisted = json.decode(
+          prefs.getString('broadcaster.names')!,
+        ) as Map<String, dynamic>;
         final Map<String, dynamic> entry =
             persisted['skew-id'] as Map<String, dynamic>;
         expect(

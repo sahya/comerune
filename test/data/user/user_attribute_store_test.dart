@@ -413,40 +413,38 @@ void main() {
         expect(result.nicknames, isEmpty);
       });
 
-      test(
-        'returns colors and nicknames consistent with loadColors + loadNicknames',
-        () async {
-          await store.setColor(
-            broadcasterId: 'b1',
-            userId: 'u1',
-            colorValue: 0xFFE53935,
-          );
-          await store.setNickname(
-            broadcasterId: 'b1',
-            userId: 'u2',
-            nickname: 'たろう',
-          );
-          await store.setColor(
-            broadcasterId: 'b1',
-            userId: 'u3',
-            colorValue: 0xFF1E88E5,
-          );
-          await store.setNickname(
-            broadcasterId: 'b1',
-            userId: 'u3',
-            nickname: 'じろう',
-          );
+      test('returns colors and nicknames consistent with loadColors + loadNicknames', () async {
+        await store.setColor(
+          broadcasterId: 'b1',
+          userId: 'u1',
+          colorValue: 0xFFE53935,
+        );
+        await store.setNickname(
+          broadcasterId: 'b1',
+          userId: 'u2',
+          nickname: 'たろう',
+        );
+        await store.setColor(
+          broadcasterId: 'b1',
+          userId: 'u3',
+          colorValue: 0xFF1E88E5,
+        );
+        await store.setNickname(
+          broadcasterId: 'b1',
+          userId: 'u3',
+          nickname: 'じろう',
+        );
 
-          final Map<String, int> viaLoadColors = await store.loadColors('b1');
-          final Map<String, String> viaLoadNicknames = await store
-              .loadNicknames('b1');
-          final ({Map<String, int> colors, Map<String, String> nicknames})
-          viaLoadAttributes = await store.loadAttributes('b1');
+        final Map<String, int> viaLoadColors = await store.loadColors('b1');
+        final Map<String, String> viaLoadNicknames = await store.loadNicknames(
+          'b1',
+        );
+        final ({Map<String, int> colors, Map<String, String> nicknames})
+        viaLoadAttributes = await store.loadAttributes('b1');
 
-          expect(viaLoadAttributes.colors, viaLoadColors);
-          expect(viaLoadAttributes.nicknames, viaLoadNicknames);
-        },
-      );
+        expect(viaLoadAttributes.colors, viaLoadColors);
+        expect(viaLoadAttributes.nicknames, viaLoadNicknames);
+      });
 
       test(
         'reads legacy int format as colors and ignores _lastUsedAt',

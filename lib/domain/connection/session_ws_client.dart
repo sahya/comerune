@@ -114,8 +114,10 @@ abstract class SessionWsChannel {
   Future<void> close([int? code, String? reason]);
 }
 
-typedef SessionWsChannelFactory =
-    FutureOr<SessionWsChannel> Function(Uri uri, Map<String, String> headers);
+typedef SessionWsChannelFactory = FutureOr<SessionWsChannel> Function(
+  Uri uri,
+  Map<String, String> headers,
+);
 
 class WebSocketSessionWsChannel implements SessionWsChannel {
   WebSocketSessionWsChannel(this._inner);

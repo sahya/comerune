@@ -8,21 +8,20 @@ import '../../application/comment_post/comment_post_controller.dart';
 ///
 /// Returns the result of the post attempt so the caller can show
 /// an error snackbar when it fails.
-typedef CommentSendCallback =
-    Future<CommentSendResult> Function({
-      required String text,
-      required bool asOperator,
+typedef CommentSendCallback = Future<CommentSendResult> Function({
+  required String text,
+  required bool asOperator,
 
-      /// The effective max length the UI enforced when the user pressed
-      /// send. Passed through to the controller's validator so client-side
-      /// checks stay in sync with the UI counter (SSOT).
-      required int maxLength,
+  /// The effective max length the UI enforced when the user pressed
+  /// send. Passed through to the controller's validator so client-side
+  /// checks stay in sync with the UI counter (SSOT).
+  required int maxLength,
 
-      /// When `true`, the viewer asked to post as 184 (anonymous: no
-      /// nickname / id shown to other clients). Ignored for operator
-      /// comments (operator posts are always labelled "運営" server-side).
-      required bool isAnonymous,
-    });
+  /// When `true`, the viewer asked to post as 184 (anonymous: no
+  /// nickname / id shown to other clients). Ignored for operator
+  /// comments (operator posts are always labelled "運営" server-side).
+  required bool isAnonymous,
+});
 
 /// Semi-transparent floating action button that opens the comment-post
 /// input overlay when tapped.

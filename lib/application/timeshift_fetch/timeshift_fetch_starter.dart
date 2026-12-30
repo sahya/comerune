@@ -5,8 +5,9 @@ import '../../data/connection/timeshift_view_uri_resolver.dart';
 import 'timeshift_fetch_controller.dart';
 
 /// Looks up the view URI of an ended program for [lv].
-typedef TimeshiftViewUriLookup =
-    Future<TimeshiftViewUriResult> Function(String lv);
+typedef TimeshiftViewUriLookup = Future<TimeshiftViewUriResult> Function(
+  String lv,
+);
 
 /// Why the comments of an ended program could not be fetched, as far as the
 /// user can act on it.

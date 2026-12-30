@@ -17,8 +17,7 @@ void main() {
       final Map<String, Object?> payload = <String, Object?>{
         'type': 'seat',
         'data': <String, Object?>{
-          'uri':
-              'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
+          'uri': 'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
           'messageServer':
               'wss://msgd.live2.nicovideo.jp/websocket?thread=123&token=abc',
         },
@@ -58,8 +57,7 @@ void main() {
       final Map<String, Object?> payload = <String, Object?>{
         'type': 'seat',
         'data': <String, Object?>{
-          'uri':
-              'http://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
+          'uri': 'http://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
           'messageServer':
               'wss://msgd.live2.nicovideo.jp/websocket?thread=123&token=abc',
         },
@@ -76,26 +74,21 @@ void main() {
       expect(resolution.preferredEndpoint, resolution.legacyWebSocketUrl);
     });
 
-    test(
-      'rejects http:// even when https:// candidate is also present and prefers https',
-      () {
-        // 同一応答に http:// と https:// が混在する場合、https:// だけを採用する。
-        final Map<String, Object?> payload = <String, Object?>{
-          'plain':
-              'http://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=plain',
-          'secure':
-              'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=secure',
-        };
+    test('rejects http:// even when https:// candidate is also present and prefers https', () {
+      // 同一応答に http:// と https:// が混在する場合、https:// だけを採用する。
+      final Map<String, Object?> payload = <String, Object?>{
+        'plain': 'http://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=plain',
+        'secure': 'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=secure',
+      };
 
-        final SessionEndpointResolution resolution =
-            SessionWsMessageParser.extractEndpoints(payload);
+      final SessionEndpointResolution resolution =
+          SessionWsMessageParser.extractEndpoints(payload);
 
-        expect(
-          resolution.ndgrViewUri,
-          'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=secure',
-        );
-      },
-    );
+      expect(
+        resolution.ndgrViewUri,
+        'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=secure',
+      );
+    });
 
     test('falls back to legacy when ndgr endpoint is not found', () {
       final SessionEndpointResolution resolution =
@@ -444,9 +437,9 @@ void main() {
       await client.connect();
 
       expect(fakeChannel.sentMessages, hasLength(1));
-      final Map<String, dynamic> startWatching =
-          jsonDecode(fakeChannel.sentMessages.first as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> startWatching = jsonDecode(
+        fakeChannel.sentMessages.first as String,
+      ) as Map<String, dynamic>;
       expect(startWatching['type'], 'startWatching');
       expect(
         (startWatching['data'] as Map<String, dynamic>)['room'],
@@ -463,9 +456,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(fakeChannel.sentMessages, hasLength(2));
-      final Map<String, dynamic> pong =
-          jsonDecode(fakeChannel.sentMessages.last as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> pong = jsonDecode(
+        fakeChannel.sentMessages.last as String,
+      ) as Map<String, dynamic>;
       expect(pong['type'], 'pong');
       expect(pong.containsKey('body'), isFalse);
       expect(
@@ -488,9 +481,9 @@ void main() {
       await client.connect();
 
       expect(fakeChannel.sentMessages, hasLength(1));
-      final Map<String, dynamic> startWatching =
-          jsonDecode(fakeChannel.sentMessages.first as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> startWatching = jsonDecode(
+        fakeChannel.sentMessages.first as String,
+      ) as Map<String, dynamic>;
       expect(startWatching['type'], 'startWatching');
       expect(startWatching['data'], <String, dynamic>{});
 
@@ -549,9 +542,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(fakeChannel.sentMessages, hasLength(2));
-      final Map<String, dynamic> pong =
-          jsonDecode(fakeChannel.sentMessages.last as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> pong = jsonDecode(
+        fakeChannel.sentMessages.last as String,
+      ) as Map<String, dynamic>;
       expect(pong['type'], 'pong');
       expect(pong.containsKey('body'), isFalse);
       await client.dispose();
@@ -584,9 +577,9 @@ void main() {
           async.elapse(const Duration(seconds: 2));
 
           expect(fakeChannel.sentMessages.length, greaterThanOrEqualTo(2));
-          final Map<String, dynamic> keepSeat =
-              jsonDecode(fakeChannel.sentMessages.last as String)
-                  as Map<String, dynamic>;
+          final Map<String, dynamic> keepSeat = jsonDecode(
+            fakeChannel.sentMessages.last as String,
+          ) as Map<String, dynamic>;
           expect(keepSeat['type'], 'keepSeat');
 
           unawaited(client.dispose());
@@ -674,8 +667,7 @@ void main() {
             'type': 'seat',
             'data': <String, Object?>{
               'legacy': 'wss://msgd.live2.nicovideo.jp/websocket?thread=123',
-              'ndgr':
-                  'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
+              'ndgr': 'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
             },
           }),
         );
@@ -726,8 +718,7 @@ void main() {
           jsonEncode(<String, Object?>{
             'type': 'seat',
             'data': <String, Object?>{
-              'ndgr':
-                  'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
+              'ndgr': 'https://mpn.live.nicovideo.jp/api/view/v4/watch?audience_token=abc',
             },
           }),
         );
@@ -1034,9 +1025,9 @@ void main() {
 
       expect(factoryCallCount, 2);
       expect(secondChannel.sentMessages, hasLength(1));
-      final Map<String, dynamic> startWatching =
-          jsonDecode(secondChannel.sentMessages.first as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> startWatching = jsonDecode(
+        secondChannel.sentMessages.first as String,
+      ) as Map<String, dynamic>;
       expect(startWatching['type'], 'startWatching');
 
       await client.dispose();
@@ -1181,9 +1172,9 @@ void main() {
 
         await Future<void>.delayed(Duration.zero);
 
-        final Map<String, dynamic> sent =
-            jsonDecode(fakeChannel.sentMessages.last as String)
-                as Map<String, dynamic>;
+        final Map<String, dynamic> sent = jsonDecode(
+          fakeChannel.sentMessages.last as String,
+        ) as Map<String, dynamic>;
         expect(sent['type'], 'postComment');
         expect((sent['data'] as Map<String, dynamic>)['text'], 'テスト');
         expect((sent['data'] as Map<String, dynamic>)['vpos'], 1200);

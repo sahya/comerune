@@ -37,8 +37,7 @@ void main() {
       expect(
         interpolatedWrapperCall.hasMatch(content),
         isFalse,
-        reason:
-            'Use _debugLogLazy for interpolated messages in SelectScreen high-frequency logs',
+        reason: 'Use _debugLogLazy for interpolated messages in SelectScreen high-frequency logs',
       );
     });
 

@@ -35,14 +35,11 @@ void main() {
       expect(s.length, 22);
     });
 
-    test(
-      'with a seeded Random, output is deterministic (no real entropy in tests)',
-      () {
-        final a = SecureOAuthStateGenerator(random: Random(42));
-        final b = SecureOAuthStateGenerator(random: Random(42));
-        expect(a.generate(), b.generate());
-      },
-    );
+    test('with a seeded Random, output is deterministic (no real entropy in tests)', () {
+      final a = SecureOAuthStateGenerator(random: Random(42));
+      final b = SecureOAuthStateGenerator(random: Random(42));
+      expect(a.generate(), b.generate());
+    });
 
     test('byteLength 0 is rejected by assertion', () {
       expect(

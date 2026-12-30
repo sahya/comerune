@@ -5,12 +5,11 @@ import '../../data/follow/my_program_repository.dart';
 import '../../domain/utils/unicode_sanitizer.dart';
 
 /// Sends a normal comment via session WebSocket.
-typedef WsCommentSender =
-    Future<CommentPostResult> Function({
-      required String text,
-      required int vpos,
-      required bool isAnonymous,
-    });
+typedef WsCommentSender = Future<CommentPostResult> Function({
+  required String text,
+  required int vpos,
+  required bool isAnonymous,
+});
 
 /// Maximum length of a normal (viewer) comment.
 const int kNormalCommentMaxLength = 75;

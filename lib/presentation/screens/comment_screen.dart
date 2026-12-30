@@ -444,9 +444,10 @@ class _CommentScreenState extends State<CommentScreen>
   late final BroadcastExtensionGuard _extensionGuard =
       widget.broadcastExtensionGuard ??
       BroadcastExtensionGuard(
-        readProgramInfo:
-            ({required String programId, required String userSession}) async =>
-                throw UnsupportedError('no program information'),
+        readProgramInfo: ({
+          required String programId,
+          required String userSession,
+        }) async => throw UnsupportedError('no program information'),
       );
 
   /// Timestamp at which the broadcast transitioned to ended/stopped.

@@ -106,9 +106,8 @@ class _BroadcasterNgListScreenState extends State<BroadcasterNgListScreen> {
         stackTrace: st,
       );
       if (mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(const SnackBar(content: Text('放送者一覧の更新に失敗しました')));
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('放送者一覧の更新に失敗しました')));
       }
       return;
     }

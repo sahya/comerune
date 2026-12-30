@@ -371,81 +371,77 @@ void main() {
       // Note: chat メッセージで `commentNo: 0` / `-1` のような不正値は
       // PR-1 (#787) の `_sanitizeCommentNo` が `null` 化するので、この
       // ファイル単独では「null か正の値」しか writer に届かない前提。
-      test(
-        'AppMessageType.system / gift / nicoad / operator emit empty commentNo column',
-        () async {
-          final FileCommentLogWriter writer = FileCommentLogWriter(
-            directory: tempDir,
-            tempDirectory: tempDir,
-          );
+      test('AppMessageType.system / gift / nicoad / operator emit empty commentNo column', () async {
+        final FileCommentLogWriter writer = FileCommentLogWriter(
+          directory: tempDir,
+          tempDirectory: tempDir,
+        );
 
-          final List<AppMessage> messages = <AppMessage>[
-            AppMessage(
-              id: 'sys',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 0),
-              userId: null,
-              content: '市場 sys',
-              type: AppMessageType.system,
-            ),
-            AppMessage(
-              id: 'em',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 1),
-              userId: null,
-              content: 'emotion ev',
-              type: AppMessageType.emotion,
-            ),
-            AppMessage(
-              id: 'noti',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 2),
-              userId: null,
-              content: '通知',
-              type: AppMessageType.notification,
-            ),
-            AppMessage(
-              id: 'gift',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 3),
-              userId: null,
-              content: 'gift presented',
-              type: AppMessageType.gift,
-            ),
-            AppMessage(
-              id: 'ad',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 4),
-              userId: null,
-              content: 'nicoad msg',
-              type: AppMessageType.nicoad,
-            ),
-            AppMessage(
-              id: 'op',
-              timestamp: DateTime(2026, 5, 1, 12, 0, 5),
-              userId: null,
-              content: '運営お知らせ',
-              type: AppMessageType.operator,
-            ),
-          ];
+        final List<AppMessage> messages = <AppMessage>[
+          AppMessage(
+            id: 'sys',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 0),
+            userId: null,
+            content: '市場 sys',
+            type: AppMessageType.system,
+          ),
+          AppMessage(
+            id: 'em',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 1),
+            userId: null,
+            content: 'emotion ev',
+            type: AppMessageType.emotion,
+          ),
+          AppMessage(
+            id: 'noti',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 2),
+            userId: null,
+            content: '通知',
+            type: AppMessageType.notification,
+          ),
+          AppMessage(
+            id: 'gift',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 3),
+            userId: null,
+            content: 'gift presented',
+            type: AppMessageType.gift,
+          ),
+          AppMessage(
+            id: 'ad',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 4),
+            userId: null,
+            content: 'nicoad msg',
+            type: AppMessageType.nicoad,
+          ),
+          AppMessage(
+            id: 'op',
+            timestamp: DateTime(2026, 5, 1, 12, 0, 5),
+            userId: null,
+            content: '運営お知らせ',
+            type: AppMessageType.operator,
+          ),
+        ];
 
-          final String? path = await writer.save(
-            lv: 'lv784e',
-            messages: messages,
+        final String? path = await writer.save(
+          lv: 'lv784e',
+          messages: messages,
+        );
+        final String content = await File(path!).readAsString();
+        final List<String> lines = content
+            .split('\n')
+            .where((String l) => l.isNotEmpty)
+            .toList();
+        expect(lines.length, messages.length);
+        for (final String line in lines) {
+          final List<String> cols = line.split('\t');
+          expect(cols.length, 4, reason: 'every type emits 4 columns: $line');
+          expect(
+            cols.first,
+            isEmpty,
+            reason: 'commentNo column must be empty for non-chat types: $line',
           );
-          final String content = await File(path!).readAsString();
-          final List<String> lines = content
-              .split('\n')
-              .where((String l) => l.isNotEmpty)
-              .toList();
-          expect(lines.length, messages.length);
-          for (final String line in lines) {
-            final List<String> cols = line.split('\t');
-            expect(cols.length, 4, reason: 'every type emits 4 columns: $line');
-            expect(
-              cols.first,
-              isEmpty,
-              reason:
-                  'commentNo column must be empty for non-chat types: $line',
-            );
-          }
-        },
-      );
+        }
+      });
 
       // Defence-in-depth: tab/newline injection in commentNo is impossible
       // because the field is `int?`, but pin the row shape explicitly so a
