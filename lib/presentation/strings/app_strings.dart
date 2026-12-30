@@ -146,6 +146,8 @@ abstract final class AppStrings {
       AutoExtendBroadcastStrings._();
   static const AppUpdateStrings appUpdate = AppUpdateStrings._();
   static const TtsSettingsStrings ttsSettings = TtsSettingsStrings._();
+  static const DictionaryRulesStrings dictionaryRules =
+      DictionaryRulesStrings._();
 }
 
 /// GitHub リリース連動のバージョン更新通知・強制更新で使う文字列。
@@ -903,20 +905,19 @@ final class AutoExtendBroadcastStrings {
     if (extendAt == null)
       '自動延長は ON ですが、$menuEndTimeUnknown'
     else
-      '自動延長は ON です。${menuScheduled(extendAt)}',
-    if (background != AutoExtendBackgroundState.available)
-      '（${whereItRuns(background)}）',
+      '自動延長は ON です。${formatWallClockHm(extendAt)} ごろに 30 分延長します',
+    if (backgroundLimit(background) case final String limit) '（$limit）',
   ].join();
 
-  // メニューの「自動延長」の下に出す、いまの状態（Issue #888）。
+  // メニューの「自動延長」の下に出す文言（Issue #888）。ふだんは
+  // [menuDescription] だけを出し、ほかは延長できないときなどに限る。
 
-  String get menuDescription => '終了の約 5 分前に 30 分延長';
+  String get menuDescription => '終了の約5分前に30分延長';
 
-  /// ON にする場所で、裏で動くかどうかは通知しだいだと伝える。
-  String whereItRuns(AutoExtendBackgroundState background) =>
+  /// 裏で動けないときの注意。動けるときは null。
+  String? backgroundLimit(AutoExtendBackgroundState background) =>
       switch (background) {
-        AutoExtendBackgroundState.available =>
-          'コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます',
+        AutoExtendBackgroundState.available => null,
         AutoExtendBackgroundState.unavailable => 'この画面の表示中だけ動きます',
         AutoExtendBackgroundState.notificationsOff =>
           'この画面の表示中だけ動きます。通知を許可すると、ほかのアプリの使用中も動きます',
@@ -924,10 +925,6 @@ final class AutoExtendBroadcastStrings {
   String get menuNotRunning => '接続を止めているか、放送が終わったため、延長しません';
   String get menuLoginRequired => 'ログインが必要なため、延長できません';
   String get menuEndTimeUnknown => '終了時刻を確認できません。延長されないことがあります';
-  String menuScheduled(DateTime extendAt) =>
-      '${formatWallClockHm(extendAt)} ごろに 30 分延長します';
-  String get menuChecking => '放送の状態を確認しています';
-  String get menuConfirming => '延長できたか確認しています';
   String get menuUnconfirmed => '延長できたか確認できません。放送の終了時刻を確かめてください';
   String get menuFailed => '延長できませんでした。放送を続けるときは「放送を延長」を押してください';
   String get menuEnded => '放送が終わったため、延長しません';
@@ -970,4 +967,23 @@ final class TtsSettingsStrings {
       enabledNames.isEmpty
       ? 'オン: なし（通常のコメントのみ）'
       : 'オン: ${enabledNames.join('、')}';
+}
+
+/// 読み上げ辞書の画面で使う文字列。
+///
+/// 操作の結果を知らせる SnackBar だけを集約している。この画面のほかの文言は
+/// 継続課題（[AppStrings] のスコープ説明を参照）。
+final class DictionaryRulesStrings {
+  const DictionaryRulesStrings._();
+
+  String deletedSnackBar(String pattern) => '「$pattern」を削除しました';
+
+  /// 画面を開いている間にコメントのコマンドで辞書が変わり、選んだ項目を
+  /// 特定できなかったときの SnackBar 文言（Issue #1166）。
+  String alreadyChangedSnackBar(String pattern) =>
+      '「$pattern」は先に変更されていたため、操作できませんでした。一覧を更新しました';
+
+  /// 同じ理由で、編集した内容を新しい項目として残したときの SnackBar 文言。
+  String addedInsteadSnackBar(String pattern) =>
+      '「$pattern」は先に変更されていたため、新しいルールとして追加しました';
 }

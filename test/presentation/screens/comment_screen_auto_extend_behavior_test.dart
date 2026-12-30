@@ -627,11 +627,13 @@ void main() {
         await tester.pump();
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
         await tester.pumpAndSettle();
-        expect(find.text('コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます'), findsOneWidget);
+        final Finder limit = find.text('この画面の表示中だけ動きます');
+        expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+        expect(limit, findsNothing);
 
         isServiceRunning.value = false;
         await tester.pump();
-        expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
+        expect(limit, findsOneWidget);
         await close(tester);
       });
     });

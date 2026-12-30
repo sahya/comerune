@@ -60,8 +60,9 @@ class OverflowMenuRow extends StatelessWidget {
 }
 
 /// Issue #875: AppBar オーバーフローメニュー用のトグル行。`OverflowMenuRow`
-/// と同じ高さ・余白を維持しつつ、左端のアイコン枠を空白で揃えて
-/// 行末に [Switch] を配置する。タップは PopupMenuItem 全体に任せる
+/// と同じ余白を維持しつつ、左端のアイコン枠を空白で揃えて行末に [Switch] を
+/// 配置する。[subtitle] はラベルの真下に、ラベルと左端をそろえて出し、
+/// [Switch] はその 2 つを合わせた高さの中央に置く。タップは PopupMenuItem 全体に任せる
 /// 設計のため、Switch 自体は [IgnorePointer] で包んで二重発火を防ぎ、
 /// `onChanged: (_) {}` で disable 表示にしないダミーを与える。
 ///
@@ -71,11 +72,17 @@ class OverflowMenuRow extends StatelessWidget {
 /// - [Tooltip] でタッチ長押し / ホバー時にラベルを表示する。
 /// - [ExcludeSemantics] で内部の [Text] / [Switch] の Semantics 重複を
 ///   防ぐ（外側の `Semantics.label` を一次情報源とする）。
+/// - [subtitle] は、外側の `Semantics.label` に続けて読まれる。
 class OverflowMenuToggleRow extends StatelessWidget {
-  const OverflowMenuToggleRow({required this.label, required this.checked});
+  const OverflowMenuToggleRow({
+    required this.label,
+    required this.checked,
+    required this.subtitle,
+  });
 
   final String label;
   final bool checked;
+  final Widget subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -86,16 +93,25 @@ class OverflowMenuToggleRow extends StatelessWidget {
         label: label,
         child: Tooltip(
           message: label,
-          child: ExcludeSemantics(
-            child: Row(
-              children: <Widget>[
-                // 既存メニュー項目の左端 Icon (24×24) と縦位置を揃える
-                // ためのダミー領域。空欄で残しておき、Switch は行末に
-                // 寄せる構成にする。
-                const SizedBox(width: 24, height: 24),
-                const SizedBox(width: 12),
-                Expanded(child: Text(label)),
-                IgnorePointer(
+          child: Row(
+            children: <Widget>[
+              // 既存メニュー項目の左端 Icon (24×24) と縦位置を揃える
+              // ためのダミー領域。空欄で残しておき、Switch は行末に
+              // 寄せる構成にする。
+              const SizedBox(width: 24, height: 24),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    ExcludeSemantics(child: Text(label)),
+                    subtitle,
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ExcludeSemantics(
+                child: IgnorePointer(
                   child: Switch(
                     value: checked,
                     // `onChanged: null` だと Switch が disabled 表示
@@ -106,8 +122,8 @@ class OverflowMenuToggleRow extends StatelessWidget {
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

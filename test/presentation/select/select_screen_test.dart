@@ -25,6 +25,7 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
+import 'package:comerune/presentation/widgets/auto_extend_status_view.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 import 'package:comerune/presentation/widgets/comment_row_parts.dart';
 import 'package:comerune/presentation/screens/settings_screen.dart';
@@ -2073,6 +2074,250 @@ void main() {
 
       expect(find.text('フォロー中の放送'), findsNothing);
     });
+
+    group('refreshes that overlap', () {
+      FollowProgram program(String title, {String id = 'lv301'}) =>
+          FollowProgram(programId: id, title: title, providerName: '架空の放送者');
+      final Finder oldProgram = find.text('前の一覧の番組');
+      final Finder newProgram = find.text('新しい一覧の番組');
+
+      late InMemoryUserSessionStore sessionStore;
+      late _FakeFollowProgramRepository repository;
+
+      Future<void> open(
+        WidgetTester tester, {
+        AppSettings? settings,
+        FavoriteUserLiveChecker? favoriteChecker,
+      }) async {
+        final SettingsStore settingsStore = SharedPreferencesSettingsStore(
+          prefs: InMemorySharedPreferences(),
+        );
+        if (settings != null) {
+          await settingsStore.save(settings);
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SelectScreen(
+              connectionSupervisor: ConnectionSupervisor(),
+              settingsStore: settingsStore,
+              initialSettings: settings ?? AppSettings.defaults,
+              userSessionStore: sessionStore,
+              followProgramRepository: repository,
+              favoriteUserLiveChecker: favoriteChecker,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> openSettings(WidgetTester tester) async {
+        await tester.tap(
+          find.byKey(const Key('select_screen_settings_button')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      /// Stores [login] and reports it the way the settings screen does.
+      Future<void> changeLogin(WidgetTester tester, String login) async {
+        await sessionStore.save(login);
+        tester
+            .widget<SettingsScreen>(find.byType(SettingsScreen))
+            .onLoginChanged!();
+      }
+
+      setUp(() async {
+        sessionStore = InMemoryUserSessionStore();
+        await sessionStore.save('test_session');
+        repository = _FakeFollowProgramRepository(<FollowProgram>[
+          program('前の一覧の番組'),
+        ]);
+      });
+
+      for (final (String change, String login, bool hasNewProgram)
+          in <(String, String, bool)>[
+            ('logging out', '', false),
+            ('another login without programs', 'other_session', false),
+            ('another login with a program', 'other_session', true),
+            ('the same login without programs', 'test_session', false),
+            ('the same login with a program', 'test_session', true),
+          ]) {
+        final List<FollowProgram> newPrograms = <FollowProgram>[
+          if (hasNewProgram) program('新しい一覧の番組', id: 'lv302'),
+        ];
+        final Matcher showsNewList = hasNewProgram
+            ? findsOneWidget
+            : findsNothing;
+
+        testWidgets('the list from before the settings does not come back: '
+            '$change', (WidgetTester tester) async {
+          final Completer<void> lateAnswer = Completer<void>();
+          repository.answerAfter = lateAnswer.future;
+          await open(tester);
+          repository.answerAfter = null;
+
+          await openSettings(tester);
+          if (login != 'test_session') {
+            await changeLogin(tester, login);
+          }
+          final List<FollowProgram> oldPrograms = repository.programs;
+          repository.programs = newPrograms;
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(seconds: 4));
+          expect(newProgram, showsNewList);
+          expect(repository.requestedSessions.last, login);
+
+          repository.programs = oldPrograms;
+          lateAnswer.complete();
+          await tester.pump();
+          await tester.pump();
+          expect(oldProgram, findsNothing);
+          expect(newProgram, showsNewList);
+          if (login.isEmpty) {
+            expect(
+              find.byKey(const Key('login-status-banner-required')),
+              findsOneWidget,
+            );
+          }
+
+          // The regular refresh still runs.
+          repository.requestedSessions.clear();
+          repository.programs = <FollowProgram>[
+            if (login.isNotEmpty) program('次の更新の番組'),
+          ];
+          await tester.pump(const Duration(seconds: 65));
+          await tester.pump();
+          expect(repository.requestedSessions, isNotEmpty);
+          expect(
+            find.text('次の更新の番組'),
+            login.isEmpty ? findsNothing : findsOneWidget,
+          );
+          // An empty list is asked for again after 1 and 2 seconds.
+          await tester.pump(const Duration(seconds: 4));
+        });
+      }
+
+      testWidgets('a retry for the previous login is given up', (
+        WidgetTester tester,
+      ) async {
+        repository.programs = const <FollowProgram>[];
+        await open(tester);
+        await openSettings(tester);
+        final int requests = repository.requestedSessions.length;
+        await changeLogin(tester, 'other_session');
+        repository.programs = <FollowProgram>[program('新しい一覧の番組')];
+        await tester.pump(const Duration(seconds: 4));
+        expect(repository.requestedSessions, hasLength(requests));
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 4));
+        expect(repository.requestedSessions.skip(requests), <String>[
+          'other_session',
+        ]);
+        expect(newProgram, findsOneWidget);
+      });
+
+      testWidgets('a login read before the change is not used after it', (
+        WidgetTester tester,
+      ) async {
+        final Completer<void> lateLogin = Completer<void>();
+        final _SlowUserSessionStore slowStore = _SlowUserSessionStore();
+        await slowStore.save('test_session');
+        sessionStore = slowStore;
+        await open(tester);
+        expect(oldProgram, findsOneWidget);
+
+        slowStore.answerAfter = lateLogin.future;
+        await tester.pump(const Duration(seconds: 65));
+        slowStore.answerAfter = null;
+        await openSettings(tester);
+        await changeLogin(tester, 'other_session');
+        repository.requestedSessions.clear();
+        lateLogin.complete();
+        await tester.pump(const Duration(seconds: 1));
+        expect(repository.requestedSessions, isEmpty);
+
+        // The regular refresh goes on although this one was given up.
+        await tester.pump(const Duration(seconds: 65));
+        expect(repository.requestedSessions, <String>['other_session']);
+      });
+
+      testWidgets('a login change empties the list at once and keeps the '
+          'favorites', (WidgetTester tester) async {
+        await open(
+          tester,
+          settings: AppSettings.defaults.copyWith(favoriteUserIds: '12345'),
+          favoriteChecker: _FakeFavoriteUserLiveChecker(
+            resultMap: <String, FollowProgram>{
+              '12345': program('お気に入りの番組', id: 'lv303'),
+            },
+          ),
+        );
+        expect(oldProgram, findsOneWidget);
+        expect(find.text('お気に入りの番組'), findsOneWidget);
+
+        await openSettings(tester);
+        await changeLogin(tester, 'other_session');
+        final Completer<void> newAnswer = Completer<void>();
+        repository.answerAfter = newAnswer.future;
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(oldProgram, findsNothing);
+        expect(find.text('お気に入りの番組'), findsOneWidget);
+
+        repository.programs = <FollowProgram>[program('新しい一覧の番組')];
+        newAnswer.complete();
+        await tester.pump();
+        await tester.pump();
+        expect(newProgram, findsOneWidget);
+        expect(find.text('お気に入りの番組'), findsOneWidget);
+      });
+
+      testWidgets('a pull keeps its result and stops its indicator when the '
+          'regular refresh answers later', (WidgetTester tester) async {
+        await open(tester);
+        final Completer<void> lateAnswer = Completer<void>();
+        repository.answerAfter = lateAnswer.future;
+        await tester.pump(const Duration(seconds: 65));
+        repository.answerAfter = null;
+
+        final List<FollowProgram> oldPrograms = repository.programs;
+        repository.programs = <FollowProgram>[program('新しい一覧の番組')];
+        await tester.fling(oldProgram, const Offset(0, 400), 1000);
+        await tester.pumpAndSettle();
+        expect(find.byType(RefreshProgressIndicator), findsNothing);
+        expect(newProgram, findsOneWidget);
+
+        repository.programs = oldPrograms;
+        lateAnswer.complete();
+        await tester.pump();
+        await tester.pump();
+        expect(oldProgram, findsNothing);
+        expect(newProgram, findsOneWidget);
+      });
+
+      testWidgets('the regular refresh goes on when the latest one never '
+          'answers', (WidgetTester tester) async {
+        await open(tester);
+        final Completer<void> lateAnswer = Completer<void>();
+        repository.answerAfter = lateAnswer.future;
+        await tester.pump(const Duration(seconds: 65));
+        repository.answerAfter = Completer<void>().future;
+        await openSettings(tester);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        lateAnswer.complete();
+        await tester.pump();
+
+        repository
+          ..answerAfter = null
+          ..programs = <FollowProgram>[program('新しい一覧の番組')];
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump();
+        expect(newProgram, findsOneWidget);
+      });
+    });
   });
 
   group('user attribute real-time reflection', () {
@@ -4092,6 +4337,12 @@ void main() {
         const Key('auto-extend-broadcast-toggle'),
       );
 
+      /// When the opened menu's switch is going to extend the broadcast.
+      DateTime? plannedExtension(WidgetTester tester) => tester
+          .widget<AutoExtendMenuStatus>(find.byType(AutoExtendMenuStatus))
+          .status
+          ?.extendAt;
+
       testWidgets('offers the broadcaster actions once it is on air', (
         WidgetTester tester,
       ) async {
@@ -4117,7 +4368,7 @@ void main() {
           find.byKey(const Key('extend-broadcast-button')),
           findsOneWidget,
         );
-        expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+        expect(plannedExtension(tester), isNotNull);
 
         // The list failing to read it later does not take them away.
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
@@ -4206,10 +4457,9 @@ void main() {
         list.program = started;
         await tester.pump(const Duration(seconds: 65));
         await tester.pump(const Duration(seconds: 6));
-        final Finder plan = find.textContaining('ごろに 30 分延長します');
         await openMenu(tester);
-        expect(plan, findsOneWidget);
-        final String? planned = tester.widget<Text>(plan).data;
+        final DateTime? planned = plannedExtension(tester);
+        expect(planned, isNotNull);
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump(const Duration(seconds: 1));
         final (int, int, int) before = (
@@ -4240,7 +4490,7 @@ void main() {
         );
         expect((reads, list.fetchCallCount, screen.fetchCallCount), before);
         await openMenu(tester);
-        expect(tester.widget<Text>(plan).data, planned);
+        expect(plannedExtension(tester), planned);
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -4351,7 +4601,7 @@ void main() {
           await tester.pump(const Duration(seconds: 65));
           await tester.pump(const Duration(seconds: 6));
           await openMenu(tester);
-          expect(find.textContaining('ごろに 30 分延長します'), findsOneWidget);
+          expect(plannedExtension(tester), isNotNull);
           await tester.tap(find.byKey(const Key('settings-button')));
           await tester.pump();
           await tester.pump(const Duration(seconds: 1));
@@ -4401,6 +4651,58 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         });
       }
+
+      testWidgets('keeps the planned extension after the broadcaster logged in '
+          'again, while the list is slow', (WidgetTester tester) async {
+        final InMemoryUserSessionStore sessionStore =
+            InMemoryUserSessionStore();
+        final _ExtensionLoginRecorder recorder = _ExtensionLoginRecorder();
+        Duration timeLeft = const Duration(minutes: 30);
+        final (
+          _FakeMyProgramRepository list,
+          _FakeMyProgramRepository screen,
+        ) = await open(
+          tester,
+          sessionStore: sessionStore,
+          broadcastControlRepository: recorder,
+          timeLeft: () => timeLeft,
+        );
+        // The login change takes away the end time that the list gave.
+        list.program = started.copyWith(
+          endAt: DateTime.now().add(const Duration(minutes: 20)),
+        );
+        screen.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        await openMenu(tester);
+        final DateTime? planned = plannedExtension(tester);
+        expect(planned, isNotNull);
+
+        list.answerAfter = Completer<void>().future;
+        await tester.tap(find.byKey(const Key('settings-button')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final VoidCallback onLoginChanged = tester
+            .widget<SettingsScreen>(find.byType(SettingsScreen))
+            .onLoginChanged!;
+        await sessionStore.clear();
+        onLoginChanged();
+        await tester.pump();
+        await sessionStore.save('test_session');
+        onLoginChanged();
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        await openMenu(tester);
+        expect(plannedExtension(tester), planned);
+        timeLeft = const Duration(minutes: 1);
+        await tester.pump(const Duration(minutes: 29));
+        await tester.pump();
+        expect(recorder.logins.toSet(), <String>{'test_session'});
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
     });
 
     testWidgets('own broadcast section appears above follow list', (
@@ -4608,6 +4910,83 @@ void main() {
       // Follow programs should still display despite the error.
       expect(find.text('フォロー放送'), findsOneWidget);
     });
+
+    testWidgets('a login change removes the own broadcast at once', (
+      WidgetTester tester,
+    ) async {
+      final _FakeMyProgramRepository repository = await pumpWithMyProgram(
+        tester,
+        myProgram: FollowProgram(
+          programId: 'lv100',
+          title: '前の自分の放送',
+          providerName: '自分',
+          isOwnBroadcast: true,
+        ),
+      );
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('前の自分の放送'), findsOneWidget);
+
+      final Completer<void> newAnswer = Completer<void>();
+      repository.answerAfter = newAnswer.future;
+      await tester.tap(find.byKey(const Key('select_screen_settings_button')));
+      await tester.pumpAndSettle();
+      final SettingsScreen settings = tester.widget(
+        find.byType(SettingsScreen),
+      );
+      await settings.userSessionStore!.save('other_session');
+      settings.onLoginChanged!();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('あなたの放送'), findsNothing);
+
+      repository.program = FollowProgram(
+        programId: 'lv101',
+        title: '新しい自分の放送',
+        providerName: '自分',
+        isOwnBroadcast: true,
+      );
+      newAnswer.complete();
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('前の自分の放送'), findsNothing);
+      expect(find.text('新しい自分の放送'), findsOneWidget);
+    });
+
+    testWidgets('an earlier refresh that answers late does not replace the '
+        'own broadcast', (WidgetTester tester) async {
+      final _FakeMyProgramRepository repository = await pumpWithMyProgram(
+        tester,
+        myProgram: FollowProgram(
+          programId: 'lv100',
+          title: '前の自分の放送',
+          providerName: '自分',
+          isOwnBroadcast: true,
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      final FollowProgram oldProgram = repository.program!;
+      final Completer<void> lateAnswer = Completer<void>();
+      repository.answerAfter = lateAnswer.future;
+      await tester.pump(const Duration(seconds: 65));
+
+      repository
+        ..answerAfter = null
+        ..program = null;
+      await tester.tap(find.byKey(const Key('select_screen_settings_button')));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('前の自分の放送'), findsNothing);
+
+      repository.program = oldProgram;
+      lateAnswer.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('前の自分の放送'), findsNothing);
+
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
+    });
   });
 }
 
@@ -4697,10 +5076,28 @@ class _FakeFavoriteUserLiveChecker extends FavoriteUserLiveChecker {
   void dispose() {}
 }
 
-class _FakeFollowProgramRepository extends FollowProgramRepository {
-  _FakeFollowProgramRepository(this._programs);
+/// Reads the login at once, but may hand it over later.
+class _SlowUserSessionStore extends InMemoryUserSessionStore {
+  Future<void>? answerAfter;
 
-  final List<FollowProgram> _programs;
+  @override
+  Future<String> load() async {
+    final String session = await super.load();
+    await answerAfter;
+    return session;
+  }
+}
+
+class _FakeFollowProgramRepository extends FollowProgramRepository {
+  _FakeFollowProgramRepository(this.programs);
+
+  List<FollowProgram> programs;
+
+  /// The login of each request, in order.
+  final List<String> requestedSessions = <String>[];
+
+  /// When non-null, [fetchOnAirPrograms] waits for it before it answers.
+  Future<void>? answerAfter;
 
   /// When true, [fetchOnAirPrograms] throws an exception instead of returning.
   bool shouldThrow = false;
@@ -4709,10 +5106,12 @@ class _FakeFollowProgramRepository extends FollowProgramRepository {
   Future<List<FollowProgram>> fetchOnAirPrograms({
     required String userSession,
   }) async {
+    requestedSessions.add(userSession);
+    await answerAfter;
     if (shouldThrow) {
       throw Exception('Simulated follow API error');
     }
-    return _programs;
+    return programs;
   }
 }
 

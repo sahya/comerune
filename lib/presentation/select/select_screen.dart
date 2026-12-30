@@ -300,6 +300,10 @@ class _SelectScreenState extends State<SelectScreen>
   final ValueNotifier<int> _loginChangesNotifier = ValueNotifier<int>(0);
   List<FollowProgram> _followPrograms = const <FollowProgram>[];
   FollowProgram? _myProgram;
+
+  /// Counts the refreshes of [_followPrograms] and [_myProgram], and the login
+  /// changes, which make a refresh that is still running out of date.
+  int _programRefreshGeneration = 0;
   Timer? _followRefreshTimer;
   late FavoriteUserLiveChecker _favoriteUserLiveChecker;
   bool _ownsFavoriteUserLiveChecker = false;
@@ -1833,6 +1837,11 @@ class _SelectScreenState extends State<SelectScreen>
     // First, because the comment screen trusts it for whatever login it reads.
     _ownOnAirLvNotifier.value = null;
     _loginChangesNotifier.value += 1;
+    _programRefreshGeneration += 1;
+    setState(() {
+      _followPrograms = const <FollowProgram>[];
+      _myProgram = null;
+    });
   }
 
   Future<void> _refreshAfterSettings() async {
@@ -1901,7 +1910,12 @@ class _SelectScreenState extends State<SelectScreen>
 
   /// Fetches the user's own broadcast and follow programs, then schedules
   /// the next refresh after [_followRefreshInterval].
+  ///
+  /// Refreshes can overlap. Only the one that started last may change the
+  /// screen, in whatever order they finish.
   Future<void> _fetchAllPrograms() async {
+    final int generation = ++_programRefreshGeneration;
+    bool isLatest() => mounted && generation == _programRefreshGeneration;
     final String userSession = await _loadUserSession();
     if (!mounted) {
       return;
@@ -1913,10 +1927,12 @@ class _SelectScreenState extends State<SelectScreen>
     // error in one fetch never prevents the refresh timer from being
     // rescheduled (which would silently stop all future updates).
     try {
-      await Future.wait<void>(<Future<void>>[
-        _fetchMyProgram(userSession),
-        _fetchFollowPrograms(userSession),
-      ]);
+      if (isLatest()) {
+        await Future.wait<void>(<Future<void>>[
+          _fetchMyProgram(userSession, isLatest),
+          _fetchFollowPrograms(userSession, isLatest),
+        ]);
+      }
     } on Object catch (e) {
       _errorLog('Unexpected error during program fetch', error: e);
     }
@@ -1925,6 +1941,8 @@ class _SelectScreenState extends State<SelectScreen>
       return;
     }
 
+    // Even when this refresh is out of date: a newer one may never get an
+    // answer, or may not have started yet.
     _followRefreshTimer?.cancel();
     _followRefreshTimer = Timer(
       _followRefreshInterval,
@@ -1986,7 +2004,10 @@ class _SelectScreenState extends State<SelectScreen>
     _scheduleFavoriteRefresh();
   }
 
-  Future<void> _fetchMyProgram(String userSession) async {
+  Future<void> _fetchMyProgram(
+    String userSession,
+    bool Function() isLatest,
+  ) async {
     final MyProgramRepository? repository = widget.myProgramRepository;
     if (repository == null) {
       return;
@@ -2004,7 +2025,7 @@ class _SelectScreenState extends State<SelectScreen>
                 userSession: userSession,
               )
             : await repository.fetchOwnProgram(userSession: userSession);
-        if (!mounted) {
+        if (!isLatest()) {
           return;
         }
         if (program != null || _myProgram != null) {
@@ -2014,7 +2035,7 @@ class _SelectScreenState extends State<SelectScreen>
           await Future<void>.delayed(
             Duration(seconds: math.pow(2, attempt).toInt()),
           );
-          if (!mounted) {
+          if (!isLatest()) {
             return;
           }
         }
@@ -2023,7 +2044,7 @@ class _SelectScreenState extends State<SelectScreen>
       // The login may have changed in the settings meanwhile, and the refresh
       // after that reads the program of the new one.
       final bool isLoginOfNow = await _loadUserSession() == userSession;
-      if (!mounted || !isLoginOfNow) {
+      if (!isLatest() || !isLoginOfNow) {
         return;
       }
 
@@ -2041,7 +2062,10 @@ class _SelectScreenState extends State<SelectScreen>
     }
   }
 
-  Future<void> _fetchFollowPrograms(String userSession) async {
+  Future<void> _fetchFollowPrograms(
+    String userSession,
+    bool Function() isLatest,
+  ) async {
     final FollowProgramRepository? repository = widget.followProgramRepository;
     if (repository == null) {
       return;
@@ -2054,7 +2078,7 @@ class _SelectScreenState extends State<SelectScreen>
     const int maxAttempts = 3;
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
       programs = await repository.fetchOnAirPrograms(userSession: userSession);
-      if (!mounted) {
+      if (!isLatest()) {
         return;
       }
       if (programs.isNotEmpty || _followPrograms.isNotEmpty) {
@@ -2064,13 +2088,13 @@ class _SelectScreenState extends State<SelectScreen>
         await Future<void>.delayed(
           Duration(seconds: math.pow(2, attempt).toInt()),
         );
-        if (!mounted) {
+        if (!isLatest()) {
           return;
         }
       }
     }
 
-    if (!mounted) {
+    if (!isLatest()) {
       return;
     }
 
