@@ -1379,6 +1379,7 @@ void main() {
             wsUrl,
             programEnded: true,
             programTitle: 'Page Title',
+            broadcasterName: 'Page Broadcaster',
           ),
         );
 
@@ -1387,6 +1388,7 @@ void main() {
         expect(info.isTimeshift, isTrue);
         expect(info.viewUri, isNull);
         expect(info.title, 'Page Title');
+        expect(info.broadcasterName, 'Page Broadcaster');
         expect(built.lookups, <String>['lv123/session']);
         built.resolver.dispose();
       });
@@ -1465,11 +1467,13 @@ void main() {
           wsUrl,
           programEnded: true,
           programTitle: 'Page Title',
+          broadcasterName: 'Page Broadcaster',
         ),
         'cannot be watched': () async =>
             const WatchPageWebSocketUrlResult.notWatchable(
               programEnded: true,
               programTitle: 'Page Title',
+              broadcasterName: 'Page Broadcaster',
             ),
       };
       for (final MapEntry<
@@ -1503,6 +1507,11 @@ void main() {
                     (ProgramInfoResolveException e) => e.title,
                     'title',
                     'Page Title',
+                  )
+                  .having(
+                    (ProgramInfoResolveException e) => e.broadcasterName,
+                    'broadcasterName',
+                    'Page Broadcaster',
                   ),
             ),
           );

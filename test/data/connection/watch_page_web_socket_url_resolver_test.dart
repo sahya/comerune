@@ -23,16 +23,20 @@ Map<String, Object?> _props({
   Object? webSocketUrl = _absent,
   Object? programStatus = _absent,
   Object? programTitle = _absent,
+  Map<String, Object?> program = const <String, Object?>{},
 }) {
   final Map<String, Object?> relive = <String, Object?>{};
   if (!identical(webSocketUrl, _absent)) {
     relive['webSocketUrl'] = webSocketUrl;
   }
   return <String, Object?>{
-    if (!identical(programStatus, _absent) || !identical(programTitle, _absent))
+    if (!identical(programStatus, _absent) ||
+        !identical(programTitle, _absent) ||
+        program.isNotEmpty)
       'program': <String, Object?>{
         if (!identical(programStatus, _absent)) 'status': programStatus,
         if (!identical(programTitle, _absent)) 'title': programTitle,
+        ...program,
       },
     'site': <String, Object?>{'relive': relive},
   };
@@ -176,6 +180,75 @@ void main() {
 
         expect(result.url, isNotNull, reason: 'program.title: $title');
         expect(result.programTitle, isNull, reason: 'program.title: $title');
+      }
+    });
+
+    test('reads the broadcaster and the start, whether or not the page has a '
+        'URL', () {
+      for (final String url in <String>[
+        'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+        '',
+      ]) {
+        final WatchPageWebSocketUrlResult result = parseWatchPageWebSocketUrl(
+          _watchPage(
+            _props(
+              webSocketUrl: url,
+              program: <String, Object?>{
+                'supplier': <String, Object?>{'name': '架空の放送者 & <1>'},
+                'beginTime': 1700000030,
+                'vposBaseTime': 1700000000,
+              },
+            ),
+          ),
+        );
+
+        final String reason = 'webSocketUrl: "$url"';
+        expect(result.broadcasterName, '架空の放送者 & <1>', reason: reason);
+        expect(
+          result.beginAt,
+          DateTime.utc(2023, 11, 14, 22, 13, 50),
+          reason: reason,
+        );
+        expect(
+          result.vposBaseAt,
+          DateTime.utc(2023, 11, 14, 22, 13, 20),
+          reason: reason,
+        );
+      }
+    });
+
+    test('keeps the URL when the broadcaster and the start are unusable', () {
+      for (final Map<String, Object?> program in <Map<String, Object?>>[
+        <String, Object?>{'title': 'x'},
+        <String, Object?>{
+          'supplier': null,
+          'beginTime': null,
+          'vposBaseTime': '',
+        },
+        <String, Object?>{
+          'supplier': <String, Object?>{'name': '  '},
+          'beginTime': 1.5,
+          'vposBaseTime': <String, Object?>{},
+        },
+        <String, Object?>{
+          'supplier': <String, Object?>{'name': 42},
+          'beginTime': 'soon',
+          'vposBaseTime': false,
+        },
+      ]) {
+        final WatchPageWebSocketUrlResult result = parseWatchPageWebSocketUrl(
+          _watchPage(
+            _props(
+              webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+              program: program,
+            ),
+          ),
+        );
+
+        expect(result.url, isNotNull, reason: '$program');
+        expect(result.broadcasterName, isNull, reason: '$program');
+        expect(result.beginAt, isNull, reason: '$program');
+        expect(result.vposBaseAt, isNull, reason: '$program');
       }
     });
 
