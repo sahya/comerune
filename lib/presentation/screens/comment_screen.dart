@@ -2629,12 +2629,14 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   void _onSpeechEventInner(SpeechEvent event) {
-    // Not the whole payload: it holds the text that is read aloud.
-    _debugLogLazy(
-      () =>
-          '[CommentScreen] speechEvent: ${event.type}, '
-          'commentId=${event.payload['commentId']}',
-    );
+    // The text that is read aloud is left out: comment text is never logged.
+    _debugLogLazy(() {
+      final Map<String, Object?> loggedPayload = <String, Object?>{
+        ...event.payload,
+      }..remove('text');
+      return '[CommentScreen] speechEvent: ${event.type}, '
+          'payload=$loggedPayload';
+    });
     // Issue #739: if we are in the broadcast-end grace window, an empty
     // queue means there is nothing left to read — finish immediately
     // instead of waiting out the full 30s.
