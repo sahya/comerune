@@ -1588,8 +1588,7 @@ class _SelectScreenState extends State<SelectScreen>
           // they know the toggle did not stick. Reuses the existing
           // `ScaffoldMessenger.of(context)` flow for styling/lifecycle
           // consistency with other snackbars in this file (no GlobalKey
-          // is wired). The string is inlined for now; it will move to
-          // `AppStrings` once a `SelectScreenStrings` group is added.
+          // is wired).
           // TODO(#476): centralise this string under AppStrings.
           final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
             context,
