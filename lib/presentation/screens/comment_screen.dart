@@ -4851,7 +4851,7 @@ class _CommentScreenState extends State<CommentScreen>
       ConnectionErrorCode.unknownDisconnectReason =>
         AppStrings.connection.retryGuidance,
       _ when errorCode?.isRetryable ?? true =>
-        AppStrings.connection.retryGuidance,
+        AppStrings.connection.connectionFailureGuidance,
       _ => AppStrings.connection.nonRetryableNotice,
     };
 
@@ -4869,21 +4869,18 @@ class _CommentScreenState extends State<CommentScreen>
 
   String _failedMessage(ConnectionErrorCode? errorCode) {
     switch (errorCode) {
-      case ConnectionErrorCode.sessionWsConnectFailed:
-        return 'セッション接続に失敗しました';
-      case ConnectionErrorCode.sessionWsTimeout:
-        return 'セッション接続がタイムアウトしました';
-      case ConnectionErrorCode.endpointResolveFailed:
-        return 'コメントサーバーの取得に失敗しました';
       case ConnectionErrorCode.ndgrStreamFailed:
       case ConnectionErrorCode.legacyWsFailed:
-        return 'コメント受信に失敗しました';
+        return AppStrings.connection.receiveFailed;
       case ConnectionErrorCode.lvParseFailed:
         return '放送IDが見つかりません';
+      case ConnectionErrorCode.sessionWsConnectFailed:
+      case ConnectionErrorCode.sessionWsTimeout:
+      case ConnectionErrorCode.endpointResolveFailed:
       case ConnectionErrorCode.speechVoicevoxFailed:
       case ConnectionErrorCode.userStopped:
       case null:
-        return '接続に失敗しました';
+        return AppStrings.connection.connectFailed;
       case ConnectionErrorCode.broadcastEnded:
         return '放送が終了しました';
       case ConnectionErrorCode.programNotFound:

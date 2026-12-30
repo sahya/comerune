@@ -25,7 +25,8 @@ void main() {
       );
       expect(
         AppStrings.settings.accountLoginRequired,
-        'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。',
+        'コメントの投稿、自分の放送の操作、フォロー中の放送の一覧、'
+        '終了した番組のコメントには、ログインが必要です。',
       );
       expect(AppStrings.settings.accountLoginButton, 'ニコニコにログイン');
       expect(AppStrings.settings.accountLogoutButton, 'ログアウト');
@@ -120,6 +121,15 @@ void main() {
       // バイト完全一致を維持し、既存 Snackbar のリグレッションを防ぐ。
       expect(AppStrings.connection.retryGuidance, '再接続ボタンで再試行できます。');
       expect(AppStrings.connection.nonRetryableNotice, '再接続しても解消しません。');
+    });
+
+    test('通信の失敗の案内は、終了番組の案内と同じ言葉で始まる', () {
+      const String check = '通信状況を確認してから、';
+      expect(
+        AppStrings.connection.connectionFailureGuidance,
+        '$check再接続ボタンを押してください。',
+      );
+      expect(AppStrings.timeshift.unavailableFailedBody, startsWith(check));
     });
 
     test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
