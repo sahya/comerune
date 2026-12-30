@@ -860,9 +860,11 @@ class _SelectScreenState extends State<SelectScreen>
             cachedBroadcasterName ??
             widget.broadcasterNameNotifier?.value ??
             _followBroadcasterName;
+        // A reconnect clears the notifier until programinfo answers, but
+        // `_currentBroadcasterId` still has the ID.
         final String? broadcasterIconUrl =
             _followBroadcasterIconUrl ??
-            _buildIconUrlFromUserId(supplierUserId);
+            _buildIconUrlFromUserId(supplierUserId ?? _currentBroadcasterId);
         final DateTime? beginAt = _resolveCommentBeginAt();
 
         return CommentScreen(
