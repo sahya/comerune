@@ -74,7 +74,7 @@ final List<_ReadMessageTypeSpec> _readMessageTypeSpecs = <_ReadMessageTypeSpec>[
     key: const Key('read-emotion-switch'),
     shortName: 'エモーション',
     title: 'エモーションを読み上げる',
-    subtitle: '続けて届いたときは、一部だけを読み上げます',
+    subtitle: '数が多いと、通常のコメントの読み上げが遅れたり抜けたりすることがあります',
     get: (AppSettings s) => s.readEmotion,
     set: (AppSettings s, bool value) => s.copyWith(readEmotion: value),
   ),
