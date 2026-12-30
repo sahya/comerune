@@ -1739,6 +1739,8 @@ class _SelectScreenState extends State<SelectScreen>
     }
   }
 
+  /// Completes when the settings screen closes. The refresh that follows may
+  /// wait for the network, so it goes on by itself.
   Future<void> _openSettings(
     BuildContext context,
     UserSessionStore? userSessionStore,
@@ -1767,7 +1769,10 @@ class _SelectScreenState extends State<SelectScreen>
         ),
       ),
     );
+    unawaited(_refreshAfterSettings());
+  }
 
+  Future<void> _refreshAfterSettings() async {
     await _reloadSettingsFromStore();
     await _refreshLoginState();
     await _refreshAll();

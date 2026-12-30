@@ -3291,16 +3291,41 @@ class _CommentScreenState extends State<CommentScreen>
     }
   }
 
+  /// Opens the settings, and picks up a login that changed there: posting,
+  /// ending and extending the broadcast are only for the login of now.
+  Future<void> _openSettingsAndReloadLogin(
+    Future<void> Function() onOpen,
+  ) async {
+    await onOpen();
+    if (!mounted || widget.userSessionLoader == null) {
+      return;
+    }
+    final String userSession = await _loadStoredUserSession();
+    // With the same login, asking again whether the user is the broadcaster
+    // could only fail, and that would stop the automatic extension.
+    if (!mounted || userSession == _commentPostUserSession) {
+      return;
+    }
+    // The host may still name the program of the previous login.
+    await _resolveCommentPostContext(trustOwnOnAirProgram: false);
+  }
+
   /// Resolves the user_session and broadcaster status used by the
   /// comment-post FAB. Called once in [initState] and again whenever
-  /// [CommentScreen.programInfo.lv] changes in [didUpdateWidget] or the
-  /// program turns out to be the user's own ([CommentScreen.ownOnAirProgramId]).
+  /// [CommentScreen.programInfo.lv] changes in [didUpdateWidget], the
+  /// program turns out to be the user's own ([CommentScreen.ownOnAirProgramId]),
+  /// or the login changed in the settings.
+  ///
+  /// Without [trustOwnOnAirProgram], the server is asked even if the host says
+  /// that the program is the user's own.
   ///
   /// Uses [_commentPostContextGeneration] to discard stale results when a
   /// newer call has already started — without this guard, a slow first
   /// resolve completing after a faster second resolve would clobber the
   /// freshest broadcaster flag and leave the UI in an inconsistent state.
-  Future<void> _resolveCommentPostContext() async {
+  Future<void> _resolveCommentPostContext({
+    bool trustOwnOnAirProgram = true,
+  }) async {
     final Future<String> Function()? loader = widget.userSessionLoader;
     final CommentPostController? controller = widget.commentPostController;
     if (loader == null || controller == null) {
@@ -3336,7 +3361,8 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final BroadcasterCheckOutcome outcome = _isOwnProgramOnAir
+    final BroadcasterCheckOutcome outcome =
+        trustOwnOnAirProgram && _isOwnProgramOnAir
         ? BroadcasterCheckOutcome.broadcaster
         : await controller.ensureBroadcasterStatus(
             lv: widget.programInfo.lv,
@@ -3371,7 +3397,7 @@ class _CommentScreenState extends State<CommentScreen>
       );
     }
     final String lv = widget.programInfo.lv;
-    final String userSession = await _loadUserSessionForPost();
+    final String userSession = await _loadStoredUserSession();
     // The user left the program while the login was being read.
     if (!mounted || widget.programInfo.lv != lv) {
       return const CommentSendResult.validation(
@@ -3397,9 +3423,9 @@ class _CommentScreenState extends State<CommentScreen>
     return result;
   }
 
-  /// Reads the login again for each comment: the user may have logged out in
-  /// the settings since [_resolveCommentPostContext] read it.
-  Future<String> _loadUserSessionForPost() async {
+  /// Reads the stored login again: the user may have logged out in the
+  /// settings since [_resolveCommentPostContext] read it.
+  Future<String> _loadStoredUserSession() async {
     final Future<String> Function()? loader = widget.userSessionLoader;
     if (loader == null) {
       return _commentPostUserSession;
@@ -5293,7 +5319,7 @@ class _CommentScreenState extends State<CommentScreen>
       case _AppBarMenuAction.settings:
         final Future<void> Function()? onOpen = widget.callbacks.onOpenSettings;
         if (onOpen != null) {
-          unawaited(onOpen());
+          unawaited(_openSettingsAndReloadLogin(onOpen));
         }
     }
   }
