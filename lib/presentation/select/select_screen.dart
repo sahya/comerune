@@ -1521,22 +1521,29 @@ class _SelectScreenState extends State<SelectScreen>
     _preMuteVolume = result.voicevoxPreMute;
     _preMuteAndroidTtsVolume = result.androidTtsPreMute;
     _settingsNotifier.value = result.updated;
-    // Issue #697 cycle-2-new-1 + round-2 review: aggregate the three
+    updateStoredSettingsUnawaited(
+      settingsStore,
+      (AppSettings current) => current.copyWith(
+        voicevoxVolume: result.updated.voicevoxVolume,
+        androidTtsVolume: result.updated.androidTtsVolume,
+      ),
+    );
+    // Issue #697 cycle-2-new-1 + round-2 review: aggregate the two
     // SharedPreferences writes into a single error-handling path so a
     // failure of any one is logged centrally via appErrorLog instead of
-    // being silently dropped on three separate `unawaited` futures.
+    // being silently dropped on separate `unawaited` futures.
+    // [updateStoredSettingsUnawaited] logs its own failure.
     //
     // Note on Future.wait semantics: `Future.wait` defaults to
     // `eagerError: false`, which means writes that have already started
     // before another fails are still allowed to complete in the
     // background. We do NOT promise atomic persistence — any of the
-    // three writes may have committed by the time `catchError` runs.
+    // writes may have committed by the time `catchError` runs.
     // The in-memory mute state on this screen is still self-consistent;
     // a partial-write failure is recovered on the next user toggle (which
     // always rewrites all three keys with the freshest values).
     unawaited(
       Future.wait<void>(<Future<void>>[
-        settingsStore.save(result.updated),
         settingsStore.savePreMuteVolume(result.voicevoxPreMute),
         settingsStore.savePreMuteAndroidTtsVolume(result.androidTtsPreMute),
       ]).catchError((Object e, StackTrace st) {
@@ -1645,49 +1652,48 @@ class _SelectScreenState extends State<SelectScreen>
     // remains so unconnected toggles (no broadcasterId, no store) still
     // produce a working filter against the legacy AppSettings fields.
     final AppSettings current = _settingsNotifier.value;
-    final AppSettings updated = current.isNgUser(userId)
-        ? current.removeNgUserId(userId)
-        : current.addNgUserId(userId);
-    _settingsNotifier.value = updated;
+    final bool isNg = current.isNgUser(userId);
+    AppSettings change(AppSettings s) =>
+        isNg ? s.removeNgUserId(userId) : s.addNgUserId(userId);
+    _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      saveSettingsUnawaited(settingsStore, updated);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 
   /// Issue #774: コメント画面のソート切替を SharedPreferences に永続化する。
   /// CommentScreen 側で UI 状態が確定した後に呼ばれるため、ここでは
   /// `_settingsNotifier` を更新して再ビルド時に同じ値が再注入されるよう
-  /// 揃え、`SettingsStore.save` で次回起動でも復元できるようにする。
+  /// 揃え、`updateStoredSettingsUnawaited` で次回起動でも復元できるようにする。
   void _onSortOrderChanged(CommentSortOrder next) {
     final AppSettings current = _settingsNotifier.value;
     if (current.commentSortOrder == next) {
       return;
     }
-    final AppSettings updated = current.copyWith(commentSortOrder: next);
-    _settingsNotifier.value = updated;
+    AppSettings change(AppSettings s) => s.copyWith(commentSortOrder: next);
+    _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      saveSettingsUnawaited(settingsStore, updated);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 
   /// Issue #875: 配信者が AppBar オーバーフローメニュー内の「自動延長」
   /// Switch を切り替えたときに呼ばれる。`_settingsNotifier` を更新して
-  /// 再ビルド時に同じ値が再注入されるようにし、`SettingsStore.save` で
+  /// 再ビルド時に同じ値が再注入されるようにし、`updateStoredSettingsUnawaited` で
   /// 次回起動でも復元できるようにする（`_onSortOrderChanged` と同じ流儀）。
   void _onAutoExtendBroadcastChanged(bool enabled) {
     final AppSettings current = _settingsNotifier.value;
     if (current.autoExtendBroadcastEnabled == enabled) {
       return;
     }
-    final AppSettings updated = current.copyWith(
-      autoExtendBroadcastEnabled: enabled,
-    );
-    _settingsNotifier.value = updated;
+    AppSettings change(AppSettings s) =>
+        s.copyWith(autoExtendBroadcastEnabled: enabled);
+    _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      saveSettingsUnawaited(settingsStore, updated);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 
