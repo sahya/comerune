@@ -3370,9 +3370,17 @@ class _CommentScreenState extends State<CommentScreen>
         CommentValidationError.missingProgram,
       );
     }
+    final String lv = widget.programInfo.lv;
+    final String userSession = await _loadUserSessionForPost();
+    // The user left the program while the login was being read.
+    if (!mounted || widget.programInfo.lv != lv) {
+      return const CommentSendResult.validation(
+        CommentValidationError.missingProgram,
+      );
+    }
     final CommentSendResult result = await controller.postComment(
-      lv: widget.programInfo.lv,
-      userSession: _commentPostUserSession,
+      lv: lv,
+      userSession: userSession,
       text: text,
       asOperator: asOperator,
       beginAt: widget.programInfo.beginAt,
@@ -3387,6 +3395,23 @@ class _CommentScreenState extends State<CommentScreen>
     _reconnectAfterReturn();
     _settleHeldFailedNotice();
     return result;
+  }
+
+  /// Reads the login again for each comment: the user may have logged out in
+  /// the settings since [_resolveCommentPostContext] read it.
+  Future<String> _loadUserSessionForPost() async {
+    final Future<String> Function()? loader = widget.userSessionLoader;
+    if (loader == null) {
+      return _commentPostUserSession;
+    }
+    try {
+      return (await loader()).trim();
+    } on Object catch (error) {
+      _debugLogLazy(
+        () => '[CommentScreen] session read failed: ${error.runtimeType}',
+      );
+      return '';
+    }
   }
 
   void _showCommentPostFeedback(

@@ -1038,6 +1038,7 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   String userSession = '',
   ProgramInfoWatchPageLookup? watchPageLookup,
   void Function(Uri? viewApiUri)? onTimeshiftDetected,
+  void Function(String title)? onProgramTitleResolved,
 }) => _SessionWsClientAdapter(
   lvProvider: lvProvider,
   userSessionProvider: () async => userSession,
@@ -1047,6 +1048,7 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   onProgramNotFound: onProgramNotFound,
   watchPageLookup: watchPageLookup,
   onTimeshiftDetected: onTimeshiftDetected,
+  onProgramTitleResolved: onProgramTitleResolved,
 );
 
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
@@ -1162,6 +1164,7 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
 
     // Reported instead of the fallback's own failure (Issue #1035).
     reconnect.SessionWsConnectFailureKind? permanentFailureKind;
+    String? programInfoTitle;
     try {
       final ProgramInfo programInfo = await _programInfoResolver.resolve(
         lv: lv,
@@ -1249,8 +1252,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       rethrow;
     } on ProgramInfoResolveException catch (error) {
       throwIfSuperseded();
-      if (error.title != null) {
-        _onProgramTitleResolved?.call(error.title!);
+      programInfoTitle = error.title;
+      if (programInfoTitle != null) {
+        _onProgramTitleResolved?.call(programInfoTitle);
       }
       // Issue #1069: tell the user why nothing arrives. No program has this
       // ID, so the WebSocket fallback below is not tried (Issue #1035).
@@ -1303,6 +1307,11 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         userSession: userSession,
       );
       throwIfSuperseded();
+      // Without a login, programinfo gives no title, but the page has one.
+      final String? pageTitle = page.programTitle;
+      if (programInfoTitle == null && pageTitle != null) {
+        _onProgramTitleResolved?.call(pageTitle);
+      }
       if (page.programEnded) {
         // As for an ended program that programinfo does know.
         _onTimeshiftDetected?.call(null);

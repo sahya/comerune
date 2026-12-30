@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,6 +107,7 @@ void main() {
             sessionReads.add(Completer<String>());
             return sessionReads.last.future;
           },
+          httpClientFactory: () => throw const SocketException('offline'),
           channelFactory: (_, _) {
             opened.add(respondingSessionWsChannel());
             return opened.last;
@@ -118,12 +120,14 @@ void main() {
       final Future<CommentPostResult> stale = post();
       await adapter.disconnect();
       final Future<CommentPostResult> current = post();
-      sessionReads[1].complete('');
+      sessionReads[1].complete('session-value');
       expect((await current).success, isTrue);
 
-      sessionReads[0].complete('');
+      sessionReads[0].complete('session-value');
       expect((await stale).success, isFalse);
-      expect((await post()).success, isTrue);
+      final Future<CommentPostResult> next = post();
+      sessionReads[2].complete('session-value');
+      expect((await next).success, isTrue);
 
       expect(opened, hasLength(1));
       expect(opened.single.closeCount, 0);
@@ -146,12 +150,17 @@ void main() {
 
       late List<(Uri, Map<String, String>)> opened;
       late List<Uri?> timeshifts;
+      late List<String> titles;
+      late String storedSession;
+      late List<FakeSessionWsChannel> postChannels;
       late int pageReads;
       late String lv;
 
       setUp(() {
         opened = <(Uri, Map<String, String>)>[];
         timeshifts = <Uri?>[];
+        titles = <String>[];
+        postChannels = <FakeSessionWsChannel>[];
         pageReads = 0;
         lv = 'lv123456789';
       });
@@ -162,11 +171,17 @@ void main() {
         SessionWsChannel Function(Uri uri)? open,
         String userSession = '',
       }) {
+        storedSession = userSession;
         final SessionWsClient adapter = createSessionWsClientAdapterForTest(
           lvProvider: () => lv,
           programInfoResolver: programInfo,
           commentPostConnector: CommentPostWsConnector(
-            userSessionProvider: () async => userSession,
+            userSessionProvider: () async => storedSession,
+            httpClientFactory: () => throw const SocketException('offline'),
+            channelFactory: (_, _) {
+              postChannels.add(respondingSessionWsChannel());
+              return postChannels.last;
+            },
           ),
           sessionChannelFactory: (Uri uri, Map<String, String> headers) {
             opened.add((uri, headers));
@@ -178,6 +193,7 @@ void main() {
                 return page();
               },
           onTimeshiftDetected: timeshifts.add,
+          onProgramTitleResolved: titles.add,
           userSession: userSession,
         );
         addTearDown(adapter.disconnect);
@@ -226,6 +242,83 @@ void main() {
             await adapter.disconnect();
           }
         }
+      });
+
+      test('takes the program title from the page only when programinfo has '
+          'none', () async {
+        for (final (String? fromApi, String? fromPage, List<String> expected)
+            in <(String?, String?, List<String>)>[
+              (null, 'Page Title', <String>['Page Title']),
+              (null, null, <String>[]),
+              ('API Title', 'Page Title', <String>['API Title']),
+            ]) {
+          titles.clear();
+          await build(
+            _FailingProgramInfoResolver(
+              ProgramInfoResolveException('401', title: fromApi),
+            ),
+            () => WatchPageWebSocketUrlResult.resolved(
+              pageUrl,
+              programTitle: fromPage,
+            ),
+          ).connectAndResolveEndpoints();
+
+          expect(titles, expected, reason: 'API: $fromApi, page: $fromPage');
+        }
+      });
+
+      test('posts over the connection opened with the login, and sends nothing '
+          'after a logout', () async {
+        final FakeSessionWsChannel channel = respondingSessionWsChannel()
+          ..pushIncoming('{"viewUri":"https://example.com/api/view/v4/abc"}');
+        final SessionWsClient adapter = build(
+          _FailingProgramInfoResolver(TimeoutException('slow')),
+          () => WatchPageWebSocketUrlResult.resolved(pageUrl),
+          open: (_) => channel,
+          userSession: 'session-value',
+        );
+        await adapter.connectAndResolveEndpoints();
+        Future<CommentPostResult> post() =>
+            adapter.postComment(text: 'hello', vpos: 0, isAnonymous: false);
+        int sentPosts() => channel.sentMessages
+            .where((dynamic m) => '$m'.contains('"postComment"'))
+            .length;
+
+        expect((await post()).success, isTrue);
+        expect(sentPosts(), 1);
+
+        storedSession = '';
+        expect((await post()).errorCode, CommentPostErrorCode.unauthorized);
+        expect(sentPosts(), 1);
+        expect(postChannels, isEmpty);
+      });
+
+      test('a post after logging in replaces the guest connection for '
+          'watching, without reporting it as lost', () async {
+        final FakeSessionWsChannel guest = channelWithEndpoint();
+        final SessionWsClient adapter = build(
+          _FailingProgramInfoResolver(
+            ProgramInfoResolveException('401', statusCode: 401),
+          ),
+          () => WatchPageWebSocketUrlResult.resolved(pageUrl),
+          open: (_) => guest,
+        );
+        final List<SessionWsEventType> events = <SessionWsEventType>[];
+        adapter.events.listen((SessionWsEvent event) => events.add(event.type));
+        await adapter.connectAndResolveEndpoints();
+
+        storedSession = 'session-value';
+        final CommentPostResult result = await adapter.postComment(
+          text: 'hello',
+          vpos: 0,
+          isAnonymous: false,
+        );
+        await pumpEventQueue();
+
+        expect(result.success, isTrue);
+        expect(postChannels, hasLength(1));
+        expect(guest.closeCount, 1);
+        expect(events, isEmpty);
       });
 
       test('uses the page that the program info lookup has read', () async {
@@ -410,6 +503,7 @@ void main() {
               WatchPageWebSocketUrlResult.resolved(
                 pageUrl,
                 programEnded: programEnded,
+                programTitle: 'Page Title',
               ),
             );
 
@@ -419,6 +513,7 @@ void main() {
             );
             expect(opened, isEmpty);
             expect(timeshifts, isEmpty);
+            expect(titles, isEmpty);
             lv = 'lv123456789';
           }
         }
@@ -527,7 +622,8 @@ void main() {
             ProgramInfoResolveException('401', statusCode: 401),
           ),
           commentPostConnector: CommentPostWsConnector(
-            userSessionProvider: () async => '',
+            userSessionProvider: () async => 'session-value',
+            httpClientFactory: () => throw const SocketException('offline'),
             channelFactory: (_, _) {
               postChannels.add(respondingSessionWsChannel());
               return postChannels.last;

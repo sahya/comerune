@@ -22,14 +22,18 @@ String _watchPage(Map<String, Object?> props) {
 Map<String, Object?> _props({
   Object? webSocketUrl = _absent,
   Object? programStatus = _absent,
+  Object? programTitle = _absent,
 }) {
   final Map<String, Object?> relive = <String, Object?>{};
   if (!identical(webSocketUrl, _absent)) {
     relive['webSocketUrl'] = webSocketUrl;
   }
   return <String, Object?>{
-    if (!identical(programStatus, _absent))
-      'program': <String, Object?>{'status': programStatus},
+    if (!identical(programStatus, _absent) || !identical(programTitle, _absent))
+      'program': <String, Object?>{
+        if (!identical(programStatus, _absent)) 'status': programStatus,
+        if (!identical(programTitle, _absent)) 'title': programTitle,
+      },
     'site': <String, Object?>{'relive': relive},
   };
 }
@@ -142,6 +146,36 @@ void main() {
           isFalse,
           reason: 'program.status: $status',
         );
+      }
+    });
+
+    test('reads the program title, whether or not the page has a URL', () {
+      const String title = '架空の番組 <1> & "2" &quot;';
+      for (final String url in <String>[
+        'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+        '',
+      ]) {
+        final WatchPageWebSocketUrlResult result = parseWatchPageWebSocketUrl(
+          _watchPage(_props(webSocketUrl: url, programTitle: title)),
+        );
+
+        expect(result.programTitle, title, reason: 'webSocketUrl: "$url"');
+      }
+    });
+
+    test('keeps the URL when the page has no usable program title', () {
+      for (final Object? title in <Object?>['', '  ', null, 42, _absent]) {
+        final WatchPageWebSocketUrlResult result = parseWatchPageWebSocketUrl(
+          _watchPage(
+            _props(
+              webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/x',
+              programTitle: title,
+            ),
+          ),
+        );
+
+        expect(result.url, isNotNull, reason: 'program.title: $title');
+        expect(result.programTitle, isNull, reason: 'program.title: $title');
       }
     });
 
