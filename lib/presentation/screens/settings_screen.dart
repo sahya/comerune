@@ -14,6 +14,7 @@ import '../../application/app_update/version_update_checker.dart';
 import '../../application/auth/oauth_auth_controller.dart';
 import '../../application/auth/oauth_auth_scope.dart';
 import '../../application/auth/sign_out.dart';
+import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
 import '../../comment_speech/comment_speech.dart';
@@ -237,11 +238,12 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   @override
-  void updateAndSave(AppSettings next) {
-    super.updateAndSave(next);
+  void updateAndSave(SettingsChange change) {
+    super.updateAndSave(change);
+    final AppThemeMode themeMode = settings!.themeMode;
     if (widget.themeModeNotifier != null &&
-        widget.themeModeNotifier!.value != next.themeMode) {
-      widget.themeModeNotifier!.value = next.themeMode;
+        widget.themeModeNotifier!.value != themeMode) {
+      widget.themeModeNotifier!.value = themeMode;
     }
   }
 
@@ -514,7 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             if (value == null) {
               return;
             }
-            updateAndSave(settings.copyWith(themeMode: value));
+            updateAndSave((AppSettings s) => s.copyWith(themeMode: value));
           },
         ),
         const SizedBox(height: 8),
@@ -900,7 +902,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           contentPadding: EdgeInsets.zero,
           value: settings.debugMode,
           onChanged: (bool value) {
-            updateAndSave(settings.copyWith(debugMode: value));
+            updateAndSave((AppSettings s) => s.copyWith(debugMode: value));
           },
         ),
       ],

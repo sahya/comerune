@@ -2603,46 +2603,42 @@ class _CommentScreenState extends State<CommentScreen>
     }
 
     try {
-      final AppSettings settings = await store.load();
-
-      TeachCommandResult result;
       final TeachCommand? teach = TeachCommandParser.parseTeach(
         message.content,
       );
-      if (teach != null) {
-        result = TeachCommandHandler.executeTeach(
-          command: teach,
-          currentRules: settings.dictionaryRules,
-          containsNgWord: settings.containsNgWord,
-        );
-      } else {
-        final UnteachCommand? unteach = TeachCommandParser.parseUnteach(
-          message.content,
-        );
-        if (unteach == null) {
-          return;
-        }
-        result = TeachCommandHandler.executeUnteach(
-          command: unteach,
-          currentRules: settings.dictionaryRules,
-        );
+      final UnteachCommand? unteach = teach == null
+          ? TeachCommandParser.parseUnteach(message.content)
+          : null;
+      if (teach == null && unteach == null) {
+        return;
       }
 
+      late TeachCommandResult result;
+      final AppSettings updated;
+      try {
+        updated = await updateStoredSettings(store, (AppSettings settings) {
+          result = teach != null
+              ? TeachCommandHandler.executeTeach(
+                  command: teach,
+                  currentRules: settings.dictionaryRules,
+                  containsNgWord: settings.containsNgWord,
+                )
+              : TeachCommandHandler.executeUnteach(
+                  command: unteach!,
+                  currentRules: settings.dictionaryRules,
+                );
+          return result.success && result.updatedRules != null
+              ? settings.copyWith(dictionaryRules: result.updatedRules)
+              : settings;
+        });
+      } on Object {
+        // updateStoredSettings already routed the error through appErrorLog
+        // (settingsSaveHelperLoggerName); the outer catch would otherwise
+        // double-log the same failure under the CommentScreen logger name.
+        // Fail silently and skip the success SnackBar / callback.
+        return;
+      }
       if (result.success && result.updatedRules != null) {
-        final AppSettings updated = settings.copyWith(
-          dictionaryRules: result.updatedRules,
-        );
-        try {
-          await saveSettings(store, updated);
-        } on Object {
-          // saveSettings already routed the error through appErrorLog
-          // (settingsSaveHelperLoggerName); the outer catch would
-          // otherwise double-log the same failure under the
-          // CommentScreen logger name. Match the previous behaviour of
-          // failing silently for save errors and skip the success
-          // SnackBar / callback.
-          return;
-        }
         widget.callbacks.onDictionaryRulesChanged?.call(updated);
       }
 

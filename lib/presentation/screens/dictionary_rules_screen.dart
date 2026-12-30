@@ -41,27 +41,57 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
     });
   }
 
-  Future<void> _saveRules(List<ReplaceRule> rules) async {
-    final AppSettings current = await widget.settingsStore.load();
-    final AppSettings updated = current.copyWith(dictionaryRules: rules);
-    await saveSettings(widget.settingsStore, updated);
+  /// Applies [change] to the stored rules, not to the ones on the screen: a
+  /// comment command may have changed them since the screen was opened
+  /// (Issue #1155).
+  Future<void> _changeRules(
+    void Function(List<ReplaceRule> rules) change,
+  ) async {
+    final AppSettings saved = await updateStoredSettings(widget.settingsStore, (
+      AppSettings current,
+    ) {
+      final List<ReplaceRule> rules = List<ReplaceRule>.from(
+        current.dictionaryRules,
+      );
+      change(rules);
+      return current.copyWith(dictionaryRules: rules);
+    });
     if (!mounted) {
       return;
     }
     setState(() {
-      _rules = rules;
+      _rules = saved.dictionaryRules;
     });
   }
 
+  /// Finds in [rules] the rule that the screen shows as [rule] at [index].
+  /// Returns -1 when it was removed in the meantime.
+  static int _findRule(List<ReplaceRule> rules, ReplaceRule rule, int index) {
+    // Two rules can be equal, so the same position comes first.
+    if (index < rules.length && rules[index] == rule) {
+      return index;
+    }
+    final int sameRule = rules.indexOf(rule);
+    if (sameRule >= 0) {
+      return sameRule;
+    }
+    // Its reading may have changed.
+    return rules.indexWhere((ReplaceRule r) => r.pattern == rule.pattern);
+  }
+
   Future<void> _toggleRule(int index) async {
-    final List<ReplaceRule> updated = List<ReplaceRule>.from(_rules);
-    final ReplaceRule rule = updated[index];
-    updated[index] = ReplaceRule(
-      pattern: rule.pattern,
-      replacement: rule.replacement,
-      enabled: !rule.enabled,
-    );
-    await _saveRules(updated);
+    final ReplaceRule rule = _rules[index];
+    await _changeRules((List<ReplaceRule> rules) {
+      final int i = _findRule(rules, rule, index);
+      if (i < 0) {
+        return;
+      }
+      rules[i] = ReplaceRule(
+        pattern: rules[i].pattern,
+        replacement: rules[i].replacement,
+        enabled: !rule.enabled,
+      );
+    });
   }
 
   Future<void> _deleteRule(int index) async {
@@ -78,9 +108,12 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
-    final List<ReplaceRule> updated = List<ReplaceRule>.from(_rules)
-      ..removeAt(index);
-    await _saveRules(updated);
+    await _changeRules((List<ReplaceRule> rules) {
+      final int i = _findRule(rules, rule, index);
+      if (i >= 0) {
+        rules.removeAt(i);
+      }
+    });
 
     if (!mounted) {
       return;
@@ -102,15 +135,14 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
-    final List<ReplaceRule> updated = List<ReplaceRule>.from(_rules)
-      ..add(result);
-    await _saveRules(updated);
+    await _changeRules((List<ReplaceRule> rules) => rules.add(result));
   }
 
   Future<void> _editRule(int index) async {
+    final ReplaceRule rule = _rules[index];
     final ReplaceRule? result = await Navigator.of(context).push(
       MaterialPageRoute<ReplaceRule>(
-        builder: (_) => DictionaryRuleForm(rule: _rules[index]),
+        builder: (_) => DictionaryRuleForm(rule: rule),
       ),
     );
 
@@ -118,9 +150,15 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
-    final List<ReplaceRule> updated = List<ReplaceRule>.from(_rules);
-    updated[index] = result;
-    await _saveRules(updated);
+    await _changeRules((List<ReplaceRule> rules) {
+      final int i = _findRule(rules, rule, index);
+      if (i >= 0) {
+        rules[i] = result;
+      } else {
+        // Removed in the meantime. What the user entered must not be lost.
+        rules.add(result);
+      }
+    });
   }
 
   @override
