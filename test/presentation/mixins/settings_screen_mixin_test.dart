@@ -8,6 +8,7 @@ import 'package:comerune/presentation/mixins/settings_screen_mixin.dart';
 import 'package:comerune/presentation/screens/comment_display_settings_screen.dart';
 
 import '../../helpers/in_memory_shared_preferences.dart';
+import '../../helpers/recording_settings_store.dart';
 import '../../helpers/throwing_settings_store.dart';
 
 void main() {
@@ -281,6 +282,33 @@ void main() {
 
         expect(popResult, isTrue);
       });
+    });
+
+    testWidgets('a failed save is logged and does not escape the screen', (
+      WidgetTester tester,
+    ) async {
+      final DelegatingSettingsStore store = DelegatingSettingsStore(
+        inner: SharedPreferencesSettingsStore(
+          prefs: InMemorySharedPreferences(),
+        ),
+        saveError: StateError('boom'),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: CommentDisplaySettingsScreen(settingsStore: store)),
+      );
+      await tester.pumpAndSettle();
+      final Finder tile = find.byKey(const Key('show-user-name-switch'));
+      final bool before = tester.widget<SwitchListTile>(tile).value;
+
+      final List<String> printed = <String>[];
+      await withCapturedDebugPrint(printed, () async {
+        tester.widget<SwitchListTile>(tile).onChanged!(!before);
+        await tester.pumpAndSettle();
+      });
+
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<SwitchListTile>(tile).value, !before);
+      expect(printed.join('\n'), contains('updateStoredSettings: save FAILED'));
     });
 
     group('settings changed elsewhere while the screen is open', () {
