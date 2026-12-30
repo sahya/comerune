@@ -109,6 +109,42 @@ void main() {
       expect(fakePlatform.submittedComments.first.text, '新しいコメント');
     });
 
+    testWidgets('never writes what is read aloud to the debug log', (
+      WidgetTester tester,
+    ) async {
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        await tester.pumpWidget(
+          _buildScreen(
+            speechPlatform: fakePlatform,
+            speechSettings: const SpeechSettings(enabled: true),
+            messages: <AppMessage>[_chatMessage(id: 'msg-1', content: '最初')],
+            readGiftComment: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final _SpeechTestHostState host = tester.state(
+          find.byType(_SpeechTestHost),
+        );
+        host.addMessage(_chatMessage(id: 'msg-2', content: '秘密の本文'));
+        await tester.pumpAndSettle();
+        host.addMessage(
+          AppMessage(
+            id: 'gift-1',
+            timestamp: DateTime.now().add(const Duration(hours: 1, seconds: 1)),
+            content: '秘密のギフト',
+            type: AppMessageType.gift,
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
+
+      expect(fakePlatform.submittedComments, hasLength(2));
+      expect(logs, contains(contains('submitComment: 5 chars')));
+      expect(logs, contains(contains('submitBody')));
+      expect(logs, everyElement(isNot(contains('秘密'))));
+    });
+
     // Issue #474: per-type read-aloud toggles for operator / system / emotion.
     const List<AppMessageType> toggledTypes = <AppMessageType>[
       AppMessageType.operator,
@@ -2773,7 +2809,7 @@ void main() {
         // Regression guard: after a successful retry, the ERROR icon from
         // the previous failure must NOT linger. Once `start()` completes the
         // screen transitions engineState ERROR → READY and isStarted=true,
-        // which in `_SpeechStatusIcon` should render the `volume_up` icon
+        // which in `SpeechStatusIcon` should render the `volume_up` icon
         // (not `error_outline`). Without this assertion a future change
         // that forgets to clear `_speechEngineState` on successful init
         // would leave the user with a stale ERROR icon even though speech
@@ -3711,7 +3747,7 @@ void main() {
         // Debug aid for failure investigations: print the actual icon under
         // the AppBar status key. Helps the next reader see immediately why
         // the assertion failed without re-deriving it from the priority
-        // logic in `_SpeechStatusIcon`.
+        // logic in `SpeechStatusIcon`.
         final Iterable<Icon> icons = tester
             .widgetList<Icon>(
               find.descendant(
@@ -6493,7 +6529,7 @@ void main() {
         );
 
         final String joined = printed.join('\n');
-        expect(joined, isNot(contains('saveSettings: SettingsStore.save')));
+        expect(joined, isNot(contains('updateStoredSettings: ')));
         expect(
           joined,
           isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),
@@ -6567,7 +6603,7 @@ void main() {
 
         final String joined = printed.join('\n');
         // Helper-level log must be present (single source of truth).
-        expect(joined, contains('saveSettings: SettingsStore.save FAILED'));
+        expect(joined, contains('updateStoredSettings: save FAILED'));
         // Outer CommentScreen log must NOT be present — that is the
         // pre-#840 double-log that this PR removes.
         expect(
@@ -6579,7 +6615,7 @@ void main() {
         final int helperHits = printed
             .where(
               (String line) =>
-                  line.contains('saveSettings: SettingsStore.save FAILED'),
+                  line.contains('updateStoredSettings: save FAILED'),
             )
             .length;
         expect(helperHits, 1);
@@ -6605,61 +6641,57 @@ void main() {
       },
     );
 
-    testWidgets(
-      'load failure still falls through to the outer CommentScreen catch '
-      '(regression guard for the unchanged load error path)',
-      (WidgetTester tester) async {
-        // Option C must NOT remove the outer try/catch — load() failures
-        // still need to be logged via _errorLog. This regression guard
-        // ensures the outer logger keeps working for non-save failures.
-        final RecordingSettingsStore settingsStore = RecordingSettingsStore(
-          loadError: StateError('load failure'),
+    testWidgets('load failure is logged once via SettingsSaveHelper', (
+      WidgetTester tester,
+    ) async {
+      final RecordingSettingsStore settingsStore = RecordingSettingsStore(
+        loadError: StateError('load failure'),
+      );
+
+      final List<AppSettings> changedRulesPayloads = <AppSettings>[];
+
+      final List<AppMessage> messages = <AppMessage>[
+        _chatMessage(id: 'msg-1', content: '最初'),
+      ];
+
+      final List<String> printed = <String>[];
+      await withCapturedDebugPrint(printed, () async {
+        await tester.pumpWidget(
+          _buildScreen(
+            speechPlatform: fakePlatform,
+            speechSettings: const SpeechSettings(enabled: true),
+            messages: messages,
+            slashPrefixSkipEnabled: false,
+            settingsStore: settingsStore,
+            broadcasterUserId: 'broadcaster-1',
+            onDictionaryRulesChanged: changedRulesPayloads.add,
+          ),
         );
+        await tester.pumpAndSettle();
 
-        final List<AppSettings> changedRulesPayloads = <AppSettings>[];
+        final _SpeechTestHostState host = tester.state(
+          find.byType(_SpeechTestHost),
+        );
+        host.addMessage(
+          _chatMessage(
+            id: 'msg-2',
+            content: '/teach パターン よみがな',
+            userId: 'broadcaster-1',
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
 
-        final List<AppMessage> messages = <AppMessage>[
-          _chatMessage(id: 'msg-1', content: '最初'),
-        ];
+      expect(settingsStore.loadCallCount, 1);
+      expect(changedRulesPayloads, isEmpty);
 
-        final List<String> printed = <String>[];
-        await withCapturedDebugPrint(printed, () async {
-          await tester.pumpWidget(
-            _buildScreen(
-              speechPlatform: fakePlatform,
-              speechSettings: const SpeechSettings(enabled: true),
-              messages: messages,
-              slashPrefixSkipEnabled: false,
-              settingsStore: settingsStore,
-              broadcasterUserId: 'broadcaster-1',
-              onDictionaryRulesChanged: changedRulesPayloads.add,
-            ),
-          );
-          await tester.pumpAndSettle();
-
-          final _SpeechTestHostState host = tester.state(
-            find.byType(_SpeechTestHost),
-          );
-          host.addMessage(
-            _chatMessage(
-              id: 'msg-2',
-              content: '/teach パターン よみがな',
-              userId: 'broadcaster-1',
-            ),
-          );
-          await tester.pumpAndSettle();
-        });
-
-        expect(settingsStore.loadCallCount, 1);
-        expect(changedRulesPayloads, isEmpty);
-
-        final String joined = printed.join('\n');
-        // Outer CommentScreen logger still surfaces non-save failures.
-        expect(joined, contains('[CommentScreen] _handleTeachCommand FAILED'));
-        // Helper-level log must NOT appear because save was never reached.
-        expect(joined, isNot(contains('saveSettings: SettingsStore.save')));
-      },
-    );
+      final String joined = printed.join('\n');
+      expect(joined, contains('updateStoredSettings: load FAILED'));
+      expect(
+        joined,
+        isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),
+      );
+    });
   });
 }
 

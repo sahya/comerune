@@ -7,8 +7,9 @@ import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/ng_display_subcategory.dart';
 import 'package:comerune/domain/models/ng_policy.dart';
 import 'package:comerune/domain/models/ng_preset_category.dart';
-import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/comment_row.dart';
+import 'package:comerune/presentation/widgets/pinned_comments_section.dart';
 
 /// Issue #616: visual "read-skipped" affordance for comments that are
 /// displayed but still skipped by the TTS engine (preset match with
@@ -80,13 +81,13 @@ void main() {
         .length;
   }
 
-  group('_CommentRow read-skipped badge', () {
+  group('CommentRow read-skipped badge', () {
     testWidgets('shows volume_off icon and Opacity body when preset matches', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '暴力シーンだね'),
             themeColors: themeColors,
             fontSize: 14,
@@ -106,7 +107,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '個人攻撃のコメント'),
             themeColors: themeColors,
             fontSize: 14,
@@ -124,7 +125,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '普通のコメント'),
             themeColors: themeColors,
             fontSize: 14,
@@ -148,7 +149,7 @@ void main() {
       const double baselineFontSize = 14.0;
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '暴力シーンだね'),
             themeColors: themeColors,
             fontSize: baselineFontSize,
@@ -173,7 +174,7 @@ void main() {
       try {
         await tester.pumpWidget(
           wrap(
-            CommentRowHarness(
+            CommentRow(
               message: buildMessage(content: '暴力シーンだね'),
               themeColors: themeColors,
               fontSize: 14,
@@ -199,7 +200,7 @@ void main() {
       (WidgetTester tester) async {
         await tester.pumpWidget(
           wrap(
-            CommentRowHarness(
+            CommentRow(
               message: buildMessage(content: '暴力シーンだね'),
               themeColors: themeColors,
               fontSize: 14,
@@ -214,7 +215,7 @@ void main() {
         // Zebra stripe is applied via the row Container's color; look for a
         // Container with a non-null color ancestor of the row.
         final Finder coloredContainer = find.descendant(
-          of: find.byType(CommentRowHarness),
+          of: find.byType(CommentRow),
           matching: find.byWidgetPredicate(
             (Widget w) => w is Container && w.color != null,
           ),
@@ -228,7 +229,7 @@ void main() {
       (WidgetTester tester) async {
         await tester.pumpWidget(
           wrap(
-            CommentRowHarness(
+            CommentRow(
               message: buildMessage(
                 id: 'gift-1',
                 type: AppMessageType.gift,
@@ -281,7 +282,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(
               id: 'op-1',
               type: AppMessageType.operator,
@@ -317,13 +318,13 @@ void main() {
     });
   });
 
-  group('_PinnedCommentRow read-skipped badge', () {
+  group('PinnedCommentRow read-skipped badge', () {
     testWidgets('shows volume_off badge for preset match', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
         wrap(
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: '暴力シーンだね'),
             themeColors: themeColors,
             fontSize: 14,
@@ -342,7 +343,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         wrap(
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: '個人攻撃のコメント'),
             themeColors: themeColors,
             fontSize: 14,
@@ -361,7 +362,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         wrap(
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: '普通のコメント'),
             themeColors: themeColors,
             fontSize: 14,
@@ -383,7 +384,7 @@ void main() {
       const double baselineFontSize = 14.0;
       await tester.pumpWidget(
         wrap(
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: '暴力シーンだね'),
             themeColors: themeColors,
             fontSize: baselineFontSize,
@@ -409,7 +410,7 @@ void main() {
         try {
           await tester.pumpWidget(
             wrap(
-              PinnedCommentRowHarness(
+              PinnedCommentRow(
                 message: buildMessage(content: '暴力シーンだね'),
                 themeColors: themeColors,
                 fontSize: 14,
@@ -436,7 +437,7 @@ void main() {
     );
   });
 
-  group('_CommentRow read-skipped edge cases', () {
+  group('CommentRow read-skipped edge cases', () {
     testWidgets('star-prefix-hidden row suppresses badge and opacity', (
       WidgetTester tester,
     ) async {
@@ -447,7 +448,7 @@ void main() {
       // rationale). Regression guard for that rule.
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '☆暴力シーンだね'),
             themeColors: themeColors,
             fontSize: 14,
@@ -469,7 +470,7 @@ void main() {
       const double expectedSize = baselineFontSize * 0.95 * scalerFactor;
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: '暴力シーンだね'),
             themeColors: themeColors,
             fontSize: baselineFontSize,
@@ -499,7 +500,7 @@ void main() {
 
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: message,
             themeColors: themeColors,
             fontSize: 14,
@@ -513,7 +514,7 @@ void main() {
       // the badge — otherwise a stale cache would pin the old verdict.
       await tester.pumpWidget(
         wrap(
-          CommentRowHarness(
+          CommentRow(
             message: message,
             themeColors: themeColors,
             fontSize: 14,

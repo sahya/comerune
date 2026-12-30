@@ -14,15 +14,14 @@ import '../../domain/models/ng_display_subcategory.dart';
 class CommentLogTag {
   const CommentLogTag._();
 
-  /// Reason string for comments that are dropped from the displayed list
-  /// because the user has the corresponding display toggle OFF.
+  /// Reason string for comments that match a preset NG category. The log has
+  /// it whether or not the display toggle of the category shows the comment.
   static const String reasonFiltered = 'filtered';
 
   /// Reason string for comments that ARE displayed but had their TTS
-  /// playback blocked by the preset NG word policy. Reserved for use after
-  /// the display toggles are wired through (#615); #614 does not yet emit
-  /// this reason, but the format is fixed here so the wire format does not
-  /// drift between issues.
+  /// playback blocked by the preset NG word policy. Reserved:
+  /// nothing writes it yet, but the format is fixed here so that it does not
+  /// drift.
   static const String reasonSpeechBlocked = 'speech_blocked';
 
   /// Returns the `[filtered:<subcategory>]` tag for [subcategory].

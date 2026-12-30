@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_logging.dart';
+import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../application/speech/speech_availability_notifier.dart';
 import '../../comment_speech/comment_speech.dart';
@@ -156,7 +157,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
   bool? _androidTtsAvailable;
 
   /// The save that started last. It never fails: errors are only logged.
-  Future<void>? _lastSave;
+  Future<AppSettings?>? _lastSave;
 
   /// Model IDs allowed in the speaker dropdown.
   /// Uses the shared constant from voicevox_model_info.dart.
@@ -431,13 +432,14 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     );
 
     // Optimistically update the UI and persist the new speaker.
-    final AppSettings next = current.copyWith(voicevoxSpeaker: newSpeaker);
+    AppSettings change(AppSettings s) =>
+        s.copyWith(voicevoxSpeaker: newSpeaker);
     markChanged();
     setState(() {
-      settings = next;
+      settings = change(settings!);
       _isLoadingModel = true;
     });
-    unawaited(saveSettings(next));
+    unawaited(saveChange(change));
 
     final bool success = await _loadModelForSpeaker(
       newSpeaker,
@@ -476,17 +478,16 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
             '[TtsSettings] speaker change applied: '
             'fromSpeaker=$previousSpeaker toSpeaker=$newSpeaker',
       );
-      _pushSettingsToEngine(next);
+      unawaited(_pushSavedSettingsToEngine());
     } else {
       // Revert to the previous speaker and notify the user.
-      final AppSettings reverted = next.copyWith(
-        voicevoxSpeaker: previousSpeaker,
-      );
+      AppSettings revert(AppSettings s) =>
+          s.copyWith(voicevoxSpeaker: previousSpeaker);
       setState(() {
-        settings = reverted;
+        settings = revert(settings!);
         _isLoadingModel = false;
       });
-      unawaited(saveSettings(reverted));
+      unawaited(saveChange(revert));
       _debugLogLazy(
         () =>
             '[TtsSettings] speaker change reverted: '
@@ -528,7 +529,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     _saveQueueLimit();
     _saveMaxDelaySeconds();
     // Going back must not hang when writing is slow.
-    await _lastSave?.timeout(const Duration(seconds: 1), onTimeout: () {});
+    await _lastSave?.timeout(const Duration(seconds: 1), onTimeout: () => null);
     if (!mounted) {
       return;
     }
@@ -540,19 +541,26 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
   }
 
   @override
-  Future<void> saveSettings(AppSettings next) =>
-      _lastSave = super.saveSettings(next);
+  Future<AppSettings?> saveChange(SettingsChange change) =>
+      _lastSave = super.saveChange(change);
 
   @override
-  void updateAndSave(AppSettings next) {
+  void updateAndSave(SettingsChange change) {
+    super.updateAndSave(change);
+    final AppSettings next = settings!;
     _debugLogLazy(
       () =>
           '[TtsSettings] save: autoRead=${next.autoReadEnabled}, '
           'engine=${next.speechEngine}, speaker=${next.voicevoxSpeaker}, '
           'speed=${next.voicevoxSpeed}',
     );
-    super.updateAndSave(next);
-    _pushSettingsToEngine(next);
+    unawaited(_pushSavedSettingsToEngine());
+  }
+
+  /// Pushes the saved settings rather than those of this screen: rules may
+  /// have been added to the dictionary since it was opened (Issue #1155).
+  Future<void> _pushSavedSettingsToEngine() async {
+    _pushSettingsToEngine(await _lastSave ?? settings!);
   }
 
   /// Push the current settings to the native speech engine so that changes
@@ -604,15 +612,14 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     }
   }
 
-  void _applyVoicevoxPreset(
-    AppSettings current, {
+  void _applyVoicevoxPreset({
     required double speed,
     required double pitch,
     required double intonation,
     required double volume,
   }) {
     updateAndSave(
-      current.copyWith(
+      (AppSettings s) => s.copyWith(
         voicevoxSpeed: speed,
         voicevoxPitch: pitch,
         voicevoxIntonation: intonation,
@@ -659,7 +666,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
       return;
     }
 
-    updateAndSave(current.copyWith(queueLimit: parsed));
+    updateAndSave((AppSettings s) => s.copyWith(queueLimit: parsed));
   }
 
   void _saveMaxDelaySeconds() {
@@ -696,7 +703,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
       return;
     }
 
-    updateAndSave(current.copyWith(maxDelaySeconds: parsed));
+    updateAndSave((AppSettings s) => s.copyWith(maxDelaySeconds: parsed));
   }
 
   String _buildCreditText(int speakerId) {
@@ -755,7 +762,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
             subtitle: Text(spec.subtitle),
             contentPadding: EdgeInsets.zero,
             value: spec.get(settings),
-            onChanged: (bool value) => updateAndSave(spec.set(settings, value)),
+            onChanged: (bool value) =>
+                updateAndSave((AppSettings s) => spec.set(s, value)),
           ),
       ],
     );
@@ -786,7 +794,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           selected: <SynthesisMode>{settings.voicevoxSynthesisMode},
           onSelectionChanged: (Set<SynthesisMode> selected) {
             updateAndSave(
-              settings.copyWith(voicevoxSynthesisMode: selected.first),
+              (AppSettings s) =>
+                  s.copyWith(voicevoxSynthesisMode: selected.first),
             );
           },
         ),
@@ -810,7 +819,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           ],
           onChanged: (VoicevoxPlayerType? value) {
             if (value != null) {
-              updateAndSave(settings.copyWith(voicevoxPlayerType: value));
+              updateAndSave(
+                (AppSettings s) => s.copyWith(voicevoxPlayerType: value),
+              );
             }
           },
         ),
@@ -939,7 +950,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
         final int firstSpeaker = items.first.value!;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            updateAndSave(settings.copyWith(voicevoxSpeaker: firstSpeaker));
+            updateAndSave(
+              (AppSettings s) => s.copyWith(voicevoxSpeaker: firstSpeaker),
+            );
           }
         });
       }
@@ -996,7 +1009,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     if (!fallbackCurrentInList) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          updateAndSave(settings.copyWith(voicevoxSpeaker: fallbackSpeakerId));
+          updateAndSave(
+            (AppSettings s) => s.copyWith(voicevoxSpeaker: fallbackSpeakerId),
+          );
         }
       });
     }
@@ -1020,7 +1035,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
       ],
       onChanged: (int? value) {
         if (value == null) return;
-        updateAndSave(settings.copyWith(voicevoxSpeaker: value));
+        updateAndSave((AppSettings s) => s.copyWith(voicevoxSpeaker: value));
       },
     );
   }
@@ -1138,7 +1153,6 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     switch (styleValue) {
       case _NemoStylePreset.energetic:
         _applyVoicevoxPreset(
-          settings,
           speed: _energeticPresetSpeed,
           pitch: _energeticPresetPitch,
           intonation: _energeticPresetIntonation,
@@ -1147,7 +1161,6 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
         return;
       case _NemoStylePreset.calm:
         _applyVoicevoxPreset(
-          settings,
           speed: _calmPresetSpeed,
           pitch: _calmPresetPitch,
           intonation: _calmPresetIntonation,
@@ -1156,7 +1169,6 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
         return;
       case _NemoStylePreset.standard:
         _applyVoicevoxPreset(
-          settings,
           speed: _standardPresetSpeed,
           pitch: _standardPresetPitch,
           intonation: _standardPresetIntonation,
@@ -1300,7 +1312,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           divisions: 15,
           value: settings.androidTtsSpeed,
           onChanged: (double value) {
-            updateAndSave(settings.copyWith(androidTtsSpeed: value));
+            updateAndSave(
+              (AppSettings s) => s.copyWith(androidTtsSpeed: value),
+            );
           },
         ),
         SettingsDoubleSliderField(
@@ -1311,7 +1325,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           divisions: 15,
           value: settings.androidTtsPitch,
           onChanged: (double value) {
-            updateAndSave(settings.copyWith(androidTtsPitch: value));
+            updateAndSave(
+              (AppSettings s) => s.copyWith(androidTtsPitch: value),
+            );
           },
         ),
         SettingsDoubleSliderField(
@@ -1322,7 +1338,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           divisions: 30,
           value: settings.androidTtsVolume,
           onChanged: (double value) {
-            updateAndSave(settings.copyWith(androidTtsVolume: value));
+            updateAndSave(
+              (AppSettings s) => s.copyWith(androidTtsVolume: value),
+            );
             // Issue #697 review: clear the Android-TTS pre-mute slot when
             // the user manually moves the slider above 0, mirroring the
             // VOICEVOX slider behaviour. Without this the next app launch
@@ -1386,7 +1404,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.autoReadEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(autoReadEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(autoReadEnabled: value),
                           );
                         },
                       ),
@@ -1397,7 +1416,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         contentPadding: EdgeInsets.zero,
                         value: settings.readUserName,
                         onChanged: (bool value) {
-                          updateAndSave(settings.copyWith(readUserName: value));
+                          updateAndSave(
+                            (AppSettings s) => s.copyWith(readUserName: value),
+                          );
                         },
                       ),
                       _buildReadMessageTypesTile(settings),
@@ -1411,7 +1432,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.playRemainingAfterEnded,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(playRemainingAfterEnded: value),
+                            (AppSettings s) =>
+                                s.copyWith(playRemainingAfterEnded: value),
                           );
                         },
                       ),
@@ -1427,7 +1449,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.duckOtherAudio,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(duckOtherAudio: value),
+                            (AppSettings s) =>
+                                s.copyWith(duckOtherAudio: value),
                           );
                         },
                       ),
@@ -1452,7 +1475,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         selected: <SpeechEngine>{settings.speechEngine},
                         onSelectionChanged: (Set<SpeechEngine> selected) {
                           updateAndSave(
-                            settings.copyWith(speechEngine: selected.first),
+                            (AppSettings s) =>
+                                s.copyWith(speechEngine: selected.first),
                           );
                           if (selected.first == SpeechEngine.androidTts) {
                             unawaited(_checkAndroidTtsAvailability());
@@ -1534,7 +1558,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                             value: settings.voicevoxSpeed,
                             onChanged: (double value) {
                               updateAndSave(
-                                settings.copyWith(voicevoxSpeed: value),
+                                (AppSettings s) =>
+                                    s.copyWith(voicevoxSpeed: value),
                               );
                             },
                           ),
@@ -1547,7 +1572,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                             value: settings.voicevoxPitch,
                             onChanged: (double value) {
                               updateAndSave(
-                                settings.copyWith(voicevoxPitch: value),
+                                (AppSettings s) =>
+                                    s.copyWith(voicevoxPitch: value),
                               );
                             },
                           ),
@@ -1560,7 +1586,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                             value: settings.voicevoxIntonation,
                             onChanged: (double value) {
                               updateAndSave(
-                                settings.copyWith(voicevoxIntonation: value),
+                                (AppSettings s) =>
+                                    s.copyWith(voicevoxIntonation: value),
                               );
                             },
                           ),
@@ -1574,7 +1601,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                           value: settings.voicevoxVolume,
                           onChanged: (double value) {
                             updateAndSave(
-                              settings.copyWith(voicevoxVolume: value),
+                              (AppSettings s) =>
+                                  s.copyWith(voicevoxVolume: value),
                             );
                             // Clear pre-mute volume when user manually
                             // changes volume, so mute icon stays in sync.
@@ -1652,7 +1680,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.slashPrefixSkipEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(slashPrefixSkipEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(slashPrefixSkipEnabled: value),
                           );
                         },
                       ),
@@ -1666,7 +1695,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.starPrefixHidingEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(starPrefixHidingEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(starPrefixHidingEnabled: value),
                           );
                         },
                       ),
@@ -1676,7 +1706,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         contentPadding: EdgeInsets.zero,
                         value: settings.omitUrl,
                         onChanged: (bool value) {
-                          updateAndSave(settings.copyWith(omitUrl: value));
+                          updateAndSave(
+                            (AppSettings s) => s.copyWith(omitUrl: value),
+                          );
                         },
                       ),
                       SwitchListTile(
@@ -1686,7 +1718,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                         value: settings.suppressDuplicate,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(suppressDuplicate: value),
+                            (AppSettings s) =>
+                                s.copyWith(suppressDuplicate: value),
                           );
                         },
                       ),

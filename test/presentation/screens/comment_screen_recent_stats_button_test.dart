@@ -51,7 +51,7 @@ RecentBroadcastStats _stats({required String lv, String? title}) {
 }
 
 Future<void> _ensureStatusBarExpanded(WidgetTester tester) async {
-  // _StatusBar auto-collapses 1500ms after initState; the issue #767
+  // StatusBar auto-collapses 1500ms after initState; the issue #767
   // entry only renders while expanded. The first frame renders expanded,
   // so we just need to settle without waiting out the timer.
   await tester.pump();

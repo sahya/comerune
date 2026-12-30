@@ -18,20 +18,13 @@ import 'legacy_ng_parser.dart';
 /// - Each known broadcaster (passed via `knownBroadcasterIds`) is also
 ///   seeded with the same content so existing relationships immediately
 ///   inherit the user's pre-migration NG settings.
-/// - Legacy SharedPreferences keys are NOT deleted; the legacy NG-list
-///   screens will keep editing them until PR2 retargets them. A flag at
-///   [migrationFlagKey] makes the migration idempotent.
+/// - Legacy SharedPreferences keys are NOT deleted: they still apply while
+///   the broadcaster is unknown. A flag at [migrationFlagKey] makes the
+///   migration idempotent.
 ///
 /// Failures while reading any individual legacy key are logged via
 /// `dart:developer` and treated as "no legacy data for that key" so a
 /// malformed entry never blocks app startup.
-///
-/// TODO(#727):
-///   - PR2 will retarget the NG user / NG word list screens to write
-///     through [BroadcasterNgStore] instead of `AppSettings.ngUserIds` /
-///     `AppSettings.ngWordRules`.
-///   - PR3 will move Export/Import (`AppSettings.toJson` / `fromJson`) to
-///     include the per-broadcaster slots.
 class BroadcasterNgMigrator {
   const BroadcasterNgMigrator._();
 

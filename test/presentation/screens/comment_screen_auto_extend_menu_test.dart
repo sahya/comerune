@@ -358,7 +358,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Find the explicit Semantics widget inside the row — this is
-        // the one we author in `_OverflowMenuToggleRow`. `firstWhere`
+        // the one we author in `OverflowMenuToggleRow`. `firstWhere`
         // over `widgetList<Semantics>` keeps the test resilient to the
         // additional implicit Semantics nodes Material wraps around its
         // menu items (e.g. for InkWell).

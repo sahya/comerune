@@ -505,14 +505,15 @@ class AppSettings {
   final int maxDelaySeconds;
   final bool omitUrl;
   final bool suppressDuplicate;
-  // TODO(#388): マイグレーション完了後、ngWords フィールドと SettingsStore の
-  // 関連 load/save を削除する。現在は後方互換のために残している。
+
+  /// 旧形式の NG ワード（改行区切り）。[ngWordRules] が空のときだけ使う
+  /// （[ngWordList]）。
   final String ngWords;
 
-  /// Newline-separated user IDs to filter out from display.
-  // TODO(#727 follow-up): now vestigial after PR2 removed the read path
-  // and PR3 keeps them only for legacy export/import compatibility.
-  // Plan a deprecation issue once a few releases ship the new schema.
+  /// 表示しないユーザー ID（改行区切り）。
+  ///
+  /// Issue #727 で放送者ごとの設定に移ったが、放送者が分からないときの表示と
+  /// 切り替え、古いエクスポートの読み込みに今も使う。
   final String ngUserIds;
 
   /// Newline-separated user IDs to monitor in the connection list.
@@ -558,10 +559,10 @@ class AppSettings {
   /// 構造化されたNGワードルール（有効/無効トグル付き）。
   ///
   /// 空リストの場合は旧形式の [ngWords] 文字列にフォールバックする。
-  /// マイグレーション後は常にこちらが使用される。
-  // TODO(#727 follow-up): now vestigial after PR2 removed the read path
-  // and PR3 keeps them only for legacy export/import compatibility.
-  // Plan a deprecation issue once a few releases ship the new schema.
+  ///
+  /// Issue #727 で放送者ごとの設定に移ったが、放送者が分からないときの表示、
+  /// 読み上げと `/teach` の判定（[ngWordList]）、古いエクスポートの読み込みに
+  /// 今も使う。
   final List<NgWordRule> ngWordRules;
 
   /// 横幅が狭い端末向けにコメントを二段表示するかどうか。
@@ -643,9 +644,8 @@ class AppSettings {
   /// [NgDisplaySubcategory] is `violence` are still displayed in the comment
   /// list. Defaults to `false` so that the conservative pre-#614 behavior
   /// (preset categories block both display and speech) is preserved until the
-  /// user opts in. Wiring of this flag into the actual filter pipeline is
-  /// performed in #615; for #614 the value only affects how the auto-saved
-  /// log is tagged.
+  /// user opts in. It only affects the list: these comments are never read
+  /// aloud, and the saved log keeps them with a tag either way.
   final bool showViolentComment;
 
   /// When true, comments matched by preset NG categories whose
@@ -667,7 +667,7 @@ class AppSettings {
   /// Android標準TTS の話速。0.5〜2.0、デフォルト 1.0。
   final double androidTtsSpeed;
 
-  /// Android標準TTS の音高。0.5〜2.0、デフォ���ト 1.0。
+  /// Android標準TTS の音高。0.5〜2.0、デフォルト 1.0。
   final double androidTtsPitch;
 
   /// Android標準TTS の音量。0.0〜3.0、デフォルト 1.0。

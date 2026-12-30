@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
-import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/comment_row.dart';
 
 /// Widget-level coverage for the configurable 2-line meta-row font percent.
 ///
@@ -36,8 +36,8 @@ void main() {
   }
 
   /// Returns the `fontSize` of the very first non-empty `TextSpan` leaf
-  /// rendered by `_CommentRow` in two-line mode — that is the timestamp
-  /// span produced by `_buildMetaSpans`.
+  /// rendered by `CommentRow` in two-line mode — that is the timestamp
+  /// span produced by `buildMetaSpans`.
   ///
   /// The harness is configured with no NG matcher, no leading icon, and
   /// `showUserName: true`, so the first leaf is unambiguously the
@@ -78,7 +78,7 @@ void main() {
   }) async {
     await tester.pumpWidget(
       wrap(
-        CommentRowHarness(
+        CommentRow(
           message: buildChatMessage(),
           themeColors: themeColors,
           fontSize: bodyFontSize,

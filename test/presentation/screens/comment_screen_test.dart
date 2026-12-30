@@ -28,6 +28,8 @@ import 'package:comerune/presentation/strings/app_strings.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
+import 'package:comerune/presentation/widgets/comment_row.dart';
+import 'package:comerune/presentation/widgets/comment_row_parts.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
 // ignore: depend_on_referenced_packages
@@ -6451,6 +6453,44 @@ void main() {
         expect(find.byKey(const Key('stats-panel')), findsNothing);
       });
 
+      testWidgets('shows no elapsed time, unless it was watched live', (
+        WidgetTester tester,
+      ) async {
+        final Finder elapsed = find.byKey(const Key('status-elapsed'));
+        final ConnectionSupervisor supervisor = _buildNeverStreamedSupervisor();
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: supervisor,
+            messages: fetched,
+            beginAt: DateTime.now().subtract(const Duration(hours: 45)),
+          ),
+        );
+
+        // Neither when it is opened nor after a reconnect.
+        for (int i = 0; i < 2; i++) {
+          expect(supervisor.endBroadcast(), isTrue);
+          await tester.pump();
+          expect(elapsed, findsNothing);
+          expect(supervisor.retryConnectionFromTerminal(), isTrue);
+          await tester.pump();
+          expect(elapsed, findsNothing);
+        }
+
+        // Live after all: the time runs, and stays after the end, even when a
+        // reconnect finds that the program is over.
+        expect(supervisor.onSessionWsConnected(), isTrue);
+        expect(supervisor.onNdgrEndpointResolved(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+        expect(supervisor.retryConnectionFromTerminal(), isTrue);
+        expect(supervisor.endBroadcast(), isTrue);
+        await tester.pump();
+        expect(elapsed, findsOneWidget);
+      });
+
       testWidgets('the strip opens the stats, and closing them leaves '
           'nothing at the bottom', (WidgetTester tester) async {
         final SemanticsHandle semantics = tester.ensureSemantics();
@@ -8542,7 +8582,7 @@ void main() {
 
         // Regression: the pinned (single-line) row must keep the theme's
         // operator text color on the body. In an earlier revision
-        // `_PinnedCommentRow.build` fell back to the per-user [userColor],
+        // `PinnedCommentRow.build` fell back to the per-user [userColor],
         // which is null for operator messages (they normalize with
         // userId=null), causing the red "warning" tone to degrade to the
         // default Text color inside the pinned panel. A plain-text
@@ -8698,7 +8738,7 @@ void main() {
         type: AppMessageType.operator,
       );
 
-      final String oneLine = commentLineTextForTesting(
+      final String oneLine = commentLineText(
         message: operatorMessage,
         showUserName: true,
       );
@@ -8715,7 +8755,7 @@ void main() {
         type: AppMessageType.operator,
       );
 
-      final String twoLine = commentLineTextForTesting(
+      final String twoLine = commentLineText(
         message: operatorMessage,
         showUserName: true,
         twoLine: true,
@@ -8724,7 +8764,7 @@ void main() {
     });
 
     // ------------------------------------------------------------------
-    // _buildMetaSpans helper tests (Issue #444).
+    // buildMetaSpans helper tests (Issue #444).
     //
     // Pins the timestamp + user-ID span construction that all three comment
     // layouts (pinned two-line, main single-line URL-aware, main two-line)
@@ -8732,9 +8772,9 @@ void main() {
     // cannot catch: missing user-id span, wrong color, wrong font weight,
     // or wrong italic/grey treatment when the spoiler-hidden state is on.
     // ------------------------------------------------------------------
-    group('_buildMetaSpans', () {
+    group('buildMetaSpans', () {
       test('emits timestamp + separator + displayName when shown', () {
-        final List<InlineSpan> spans = buildMetaSpansForTesting(
+        final List<InlineSpan> spans = buildMetaSpans(
           timestamp: '12:34:56',
           showUserName: true,
           displayName: 'alice (u123)',
@@ -8768,7 +8808,7 @@ void main() {
       });
 
       test('omits displayName span when showUserName is false', () {
-        final List<InlineSpan> spans = buildMetaSpansForTesting(
+        final List<InlineSpan> spans = buildMetaSpans(
           timestamp: '12:34:56',
           showUserName: false,
           displayName: 'alice',
@@ -8783,7 +8823,7 @@ void main() {
       });
 
       test('omits displayName span when displayName is null', () {
-        final List<InlineSpan> spans = buildMetaSpansForTesting(
+        final List<InlineSpan> spans = buildMetaSpans(
           timestamp: '12:34:56',
           showUserName: true,
           displayName: null,
@@ -8798,7 +8838,7 @@ void main() {
       });
 
       test('effectiveUserColor overrides idColor on the displayName span', () {
-        final List<InlineSpan> spans = buildMetaSpansForTesting(
+        final List<InlineSpan> spans = buildMetaSpans(
           timestamp: '00:00:00',
           showUserName: true,
           displayName: 'bob',
@@ -8817,7 +8857,7 @@ void main() {
       test(
         'hidden state forces grey + italic and drops the id font weight',
         () {
-          final List<InlineSpan> spans = buildMetaSpansForTesting(
+          final List<InlineSpan> spans = buildMetaSpans(
             timestamp: '12:34:56',
             showUserName: true,
             displayName: 'alice',
@@ -8845,7 +8885,7 @@ void main() {
       test(
         'pinned-style call (idFontWeight: null) does not bold the displayName',
         () {
-          final List<InlineSpan> spans = buildMetaSpansForTesting(
+          final List<InlineSpan> spans = buildMetaSpans(
             timestamp: '12:34:56',
             showUserName: true,
             displayName: 'alice',
@@ -8867,7 +8907,7 @@ void main() {
       );
 
       test('hidden with timestamp-only (no user name) still greys out', () {
-        final List<InlineSpan> spans = buildMetaSpansForTesting(
+        final List<InlineSpan> spans = buildMetaSpans(
           timestamp: '12:34:56',
           showUserName: false,
           displayName: 'alice',
@@ -10877,7 +10917,7 @@ class _NicknameCommentScreenHostState
 Future<int> _countCommentRowBuilds(Future<void> Function() action) async {
   int count = 0;
   debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
-    if (element.widget.runtimeType.toString() == '_CommentRow') {
+    if (element.widget is CommentRow) {
       count += 1;
     }
   };

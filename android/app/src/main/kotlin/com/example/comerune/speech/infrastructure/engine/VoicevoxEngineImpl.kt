@@ -633,8 +633,9 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
      * volumeScale, speedScale, pitchScale, intonationScale, and
      * pre/postPhonemeLength parameters at the synthesis level.
      *
-     * This prevents audio clipping that occurs with the TTS one-shot API
-     * where these parameters are ignored.
+     * This prevents audio clipping that occurs with the TTS one-shot API,
+     * which ignores these parameters and leaves the volume to be changed in
+     * the finished audio.
      *
      * @throws RuntimeException if AudioQuery creation or synthesis fails
      */
@@ -665,8 +666,8 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
      * Synthesize WAV via the TTS one-shot API.
      *
      * This is faster than the AudioQuery path but does **not** support
-     * speed/pitch/intonation/volume parameters — those are fixed at the
-     * engine's built-in defaults.
+     * speed/pitch/intonation — those are fixed at the engine's built-in
+     * defaults. The volume is applied to the synthesized WAV instead.
      *
      * @throws RuntimeException if TTS synthesis fails
      */

@@ -249,8 +249,8 @@ class CommentPostController {
   /// the defaults (i.e. no widget-level override was specified).
   ///
   /// Guards against concurrent sends: if a send is already in progress, this
-  /// call returns a validation error `empty` (the UI disables the button, so
-  /// this is mostly defensive).
+  /// call returns [CommentValidationError.inFlight] (the UI disables the
+  /// button, so this is mostly defensive).
   /// [isAnonymous] requests a 184 (anonymous) post for normal comments. It
   /// is **ignored for operator comments** since the operator endpoint has
   /// no such flag and operator posts are rendered under the "運営" label

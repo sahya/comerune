@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,12 +10,14 @@ import 'package:comerune/application/onboarding/onboarding_store.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/data/connection/comment_post_ws_connector.dart';
 import 'package:comerune/data/connection/program_info_resolver.dart';
+import 'package:comerune/data/connection/session_ws_client_adapter.dart';
 import 'package:comerune/data/connection/watch_page_web_socket_url_resolver.dart';
 import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
 import 'package:comerune/domain/connection/session_ws_client.dart'
     show SessionWsChannel;
 import 'package:comerune/domain/models/app_settings.dart';
+import 'package:comerune/domain/models/follow_program.dart' show ProgramStatus;
 import 'package:comerune/main.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 
@@ -173,8 +176,9 @@ void main() {
         'sends nothing and keeps the newer client (Issue #1036)', () async {
       final List<FakeSessionWsChannel> opened = <FakeSessionWsChannel>[];
       final List<Completer<String>> sessionReads = <Completer<String>>[];
-      final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+      final SessionWsClient adapter = SessionWsClientAdapter(
         lvProvider: () => 'lv123456789',
+        userSessionProvider: () async => '',
         programInfoResolver: ProgramInfoResolver(),
         commentPostConnector: CommentPostWsConnector(
           // Holds a post right before it hands its client to the adapter.
@@ -253,8 +257,9 @@ void main() {
         String userSession = '',
       }) {
         storedSession = userSession;
-        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+        final SessionWsClient adapter = SessionWsClientAdapter(
           lvProvider: () => lv,
+          userSessionProvider: () async => userSession,
           programInfoResolver: programInfo,
           commentPostConnector: CommentPostWsConnector(
             userSessionProvider: () async => storedSession,
@@ -279,7 +284,6 @@ void main() {
               broadcasters.add((userId, name)),
           onBeginAtResolved: starts.add,
           onVposBaseAtResolved: vposBases.add,
-          userSession: userSession,
         );
         addTearDown(adapter.disconnect);
         return adapter;
@@ -670,8 +674,9 @@ void main() {
         required SessionWsChannel Function() openFallback,
         void Function()? onProgramNotFound,
       }) async {
-        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+        final SessionWsClient adapter = SessionWsClientAdapter(
           lvProvider: () => 'lv123456789',
+          userSessionProvider: () async => '',
           programInfoResolver: _FailingProgramInfoResolver(error),
           commentPostConnector: CommentPostWsConnector(
             userSessionProvider: () async => '',
@@ -757,8 +762,9 @@ void main() {
       setUp(() {
         channel = FakeSessionWsChannel();
         postChannels = <FakeSessionWsChannel>[];
-        adapter = createSessionWsClientAdapterForTest(
+        adapter = SessionWsClientAdapter(
           lvProvider: () => 'lv123456789',
+          userSessionProvider: () async => '',
           // Not logged in: programinfo refuses, and the WebSocket is used.
           programInfoResolver: _FailingProgramInfoResolver(
             ProgramInfoResolveException('401', statusCode: 401),
@@ -835,6 +841,513 @@ void main() {
         await adapter.disconnect();
       });
     });
+
+    group('one attempt, step by step (Issue #1152)', () {
+      final Uri viewUri = Uri.parse('https://example.com/api/view/v4/abc');
+      final Uri pageUrl = Uri.parse(
+        'wss://a.live2.nicovideo.jp/unama/wsapi/v2/watch/1?audience_token=t',
+      );
+      final DateTime beginAt = DateTime.utc(2026, 1, 1, 12, 0, 30);
+      final DateTime vposBaseAt = DateTime.utc(2026, 1, 1, 12);
+      const List<String> pageNotices = <String>[
+        'broadcaster null Page Broadcaster',
+        'beginAt',
+        'vposBaseAt',
+      ];
+
+      const String openPageUrl =
+          'open page URL [user_session=session-value, session-value]';
+
+      /// What the attempt asked for and told the app, in order.
+      late List<String> steps;
+      late String lv;
+      late FakeSessionWsChannel channel;
+      late Future<String> Function() readSession;
+      late Future<WatchPageWebSocketUrlResult> Function() readPage;
+
+      WatchPageWebSocketUrlResult pageOf({bool programEnded = false}) =>
+          WatchPageWebSocketUrlResult.resolved(
+            pageUrl,
+            programEnded: programEnded,
+            programTitle: 'Page Title',
+            broadcasterName: 'Page Broadcaster',
+            beginAt: beginAt,
+            vposBaseAt: vposBaseAt,
+          );
+
+      setUp(() {
+        steps = <String>[];
+        lv = 'lv123456789';
+        channel = FakeSessionWsChannel();
+        readSession = () async => 'session-value';
+        readPage = () async => pageOf();
+      });
+
+      SessionWsClient build(Future<ProgramInfo> Function() programInfo) =>
+          SessionWsClientAdapter(
+            lvProvider: () => lv,
+            userSessionProvider: () {
+              steps.add('session');
+              return readSession();
+            },
+            programInfoResolver: _StubProgramInfoResolver(() {
+              steps.add('programinfo');
+              return programInfo();
+            }),
+            commentPostConnector: CommentPostWsConnector(
+              userSessionProvider: () async => '',
+            ),
+            sessionChannelFactory: (Uri uri, Map<String, String> headers) {
+              final String url = uri == pageUrl ? 'page URL' : 'ID-only URL';
+              final List<String?> login = <String?>[
+                headers['Cookie'],
+                headers['X-Niconico-Session'],
+              ];
+              steps.add('open $url $login');
+              return channel;
+            },
+            watchPageLookup:
+                ({required String lv, required String userSession}) {
+                  steps.add('page');
+                  return readPage();
+                },
+            onProgramTitleResolved: (String title) => steps.add('title $title'),
+            onBeginAtResolved: (_) => steps.add('beginAt'),
+            onVposBaseAtResolved: (_) => steps.add('vposBaseAt'),
+            onBroadcasterNameResolved: (String? userId, String name) =>
+                steps.add('broadcaster $userId $name'),
+            onSupplierUserIdResolved: (String userId) =>
+                steps.add('supplier $userId'),
+            onTimeshiftDetected: (Uri? uri) => steps.add('timeshift $uri'),
+            onProgramNotFound: () => steps.add('not found'),
+            onLoginRequiredForEndedProgram: () => steps.add('login required'),
+          );
+
+      /// Connects, disconnects, and returns the failure, or `null`.
+      Future<SessionWsConnectException?> connect(
+        Future<ProgramInfo> Function() programInfo,
+      ) async {
+        final SessionWsClient adapter = build(programInfo);
+        try {
+          await adapter.connectAndResolveEndpoints();
+          return null;
+        } on SessionWsConnectException catch (failure) {
+          return failure;
+        } finally {
+          await adapter.disconnect();
+        }
+      }
+
+      test('without a program ID, asks for nothing', () async {
+        lv = '';
+        await expectLater(
+          build(() async => ProgramInfo(viewUri: viewUri))
+              .connectAndResolveEndpoints(),
+          throwsStateError,
+        );
+        expect(steps, isEmpty);
+      });
+
+      test('a program on the air: tells what programinfo knows, and uses its '
+          'view URI without the page or the WebSocket', () async {
+        for (final (ProgramInfo info, List<String> notices)
+            in <(ProgramInfo, List<String>)>[
+              (
+                ProgramInfo(
+                  viewUri: viewUri,
+                  title: 'API Title',
+                  supplierUserId: '1',
+                  broadcasterName: 'Broadcaster',
+                  beginAt: beginAt,
+                  vposBaseAt: vposBaseAt,
+                  programStatus: ProgramStatus.onAir,
+                ),
+                <String>[
+                  'title API Title',
+                  'beginAt',
+                  'vposBaseAt',
+                  'broadcaster 1 Broadcaster',
+                  'supplier 1',
+                ],
+              ),
+              (
+                ProgramInfo(viewUri: viewUri, broadcasterName: 'Broadcaster'),
+                <String>['broadcaster null Broadcaster'],
+              ),
+              (ProgramInfo(viewUri: viewUri), <String>[]),
+            ]) {
+          steps.clear();
+          final SessionEndpoints endpoints = await build(() async => info)
+              .connectAndResolveEndpoints();
+
+          expect(endpoints.ndgrViewApiUri, viewUri);
+          expect(endpoints.legacyWsUrl, isNull);
+          expect(steps, <String>['session', 'programinfo', ...notices]);
+        }
+      });
+
+      test('an ended program: starts the timeshift, with or without a view '
+          'URI, and ends', () async {
+        for (final Uri? uri in <Uri?>[viewUri, null]) {
+          steps.clear();
+          final SessionWsConnectException? failure = await connect(
+            () async => ProgramInfo(
+              viewUri: uri,
+              title: 'API Title',
+              supplierUserId: '1',
+              beginAt: beginAt,
+              programStatus: ProgramStatus.ended,
+            ),
+          );
+
+          expect(failure?.kind, SessionWsConnectFailureKind.broadcastEnded);
+          expect(steps, <String>[
+            'session',
+            'programinfo',
+            'title API Title',
+            'beginAt',
+            'supplier 1',
+            'timeshift $uri',
+          ]);
+        }
+      });
+
+      test('a program that does not exist, and an ended one that needs a '
+          'login: tells so, without the page or the WebSocket', () async {
+        for (final (
+              ProgramInfoResolveException error,
+              SessionWsConnectFailureKind kind,
+              String notice,
+            )
+            in <
+              (ProgramInfoResolveException, SessionWsConnectFailureKind, String)
+            >[
+              (
+                ProgramInfoResolveException(
+                  '404',
+                  title: 'API Title',
+                  broadcasterName: 'Broadcaster',
+                  statusCode: 404,
+                  programNotFound: true,
+                ),
+                SessionWsConnectFailureKind.programNotFound,
+                'not found',
+              ),
+              (
+                ProgramInfoResolveException(
+                  '401',
+                  title: 'API Title',
+                  broadcasterName: 'Broadcaster',
+                  statusCode: 401,
+                  loginRequiredForEndedProgram: true,
+                ),
+                SessionWsConnectFailureKind.broadcastEnded,
+                'login required',
+              ),
+            ]) {
+          steps.clear();
+          final SessionWsConnectException? failure = await connect(
+            () async => throw error,
+          );
+
+          expect(failure?.kind, kind);
+          expect(steps, <String>[
+            'session',
+            'programinfo',
+            'title API Title',
+            'broadcaster null Broadcaster',
+            notice,
+          ]);
+        }
+      });
+
+      test('any other programinfo failure: reads the page, tells what it '
+          'knows, and opens its URL', () async {
+        for (final (
+              Future<ProgramInfo> Function() programInfo,
+              List<String> notices,
+            )
+            in <(Future<ProgramInfo> Function(), List<String>)>[
+              (
+                () async => throw ProgramInfoResolveException(
+                  '401',
+                  title: 'API Title',
+                  statusCode: 401,
+                ),
+                <String>['title API Title', 'page'],
+              ),
+              (
+                () async => throw TimeoutException('slow'),
+                <String>['page', 'title Page Title'],
+              ),
+              // Its title is told twice: as an answer, and as a failure.
+              (
+                () async => _ProgramInfoWithoutViewUri(),
+                <String>['title API Title', 'title API Title', 'page'],
+              ),
+            ]) {
+          steps.clear();
+          channel = FakeSessionWsChannel()
+            ..pushIncoming('{"viewUri":"$viewUri"}');
+
+          expect(await connect(programInfo), isNull);
+          expect(steps, <String>[
+            'session',
+            'programinfo',
+            ...notices,
+            ...pageNotices,
+            openPageUrl,
+          ]);
+        }
+      });
+
+      test('a page of an ended program: starts the timeshift after telling who '
+          'broadcast it', () async {
+        readPage = () async => pageOf(programEnded: true);
+        final SessionWsConnectException? failure = await connect(
+          () async => throw TimeoutException('slow'),
+        );
+
+        expect(failure?.kind, SessionWsConnectFailureKind.broadcastEnded);
+        expect(steps, <String>[
+          'session',
+          'programinfo',
+          'page',
+          'title Page Title',
+          'broadcaster null Page Broadcaster',
+          'timeshift null',
+        ]);
+      });
+
+      test('a stop, or another program, during the wait for the login or '
+          'programinfo ends the attempt there', () async {
+        final Map<String, void Function(Completer<ProgramInfo>)> answers =
+            <String, void Function(Completer<ProgramInfo>)>{
+              'on the air': (Completer<ProgramInfo> c) =>
+                  c.complete(ProgramInfo(viewUri: viewUri, title: 'API Title')),
+              'ended': (Completer<ProgramInfo> c) => c.complete(
+                const ProgramInfo(
+                  title: 'API Title',
+                  programStatus: ProgramStatus.ended,
+                ),
+              ),
+              'not found': (Completer<ProgramInfo> c) => c.completeError(
+                ProgramInfoResolveException(
+                  '404',
+                  title: 'API Title',
+                  programNotFound: true,
+                ),
+              ),
+              'timeout': (Completer<ProgramInfo> c) =>
+                  c.completeError(TimeoutException('slow')),
+            };
+        for (final bool stops in <bool>[true, false]) {
+          Future<void> replace(SessionWsClient adapter) async {
+            if (stops) {
+              await adapter.disconnect();
+            } else {
+              lv = 'lv987654321';
+            }
+          }
+
+          final Matcher superseded = throwsA(
+            isA<SessionWsConnectException>()
+                .having(
+                  (e) => e.kind,
+                  'kind',
+                  SessionWsConnectFailureKind.connectFailed,
+                )
+                .having(
+                  (e) => e.cause,
+                  'cause',
+                  'Connection attempt was superseded',
+                ),
+          );
+
+          steps.clear();
+          lv = 'lv123456789';
+          final Completer<String> session = Completer<String>();
+          readSession = () => session.future;
+          final SessionWsClient adapter = build(
+            () async => ProgramInfo(viewUri: viewUri),
+          );
+          final Future<void> result = expectLater(
+            adapter.connectAndResolveEndpoints(),
+            superseded,
+          );
+          await pumpEventQueue();
+          await replace(adapter);
+          session.complete('session-value');
+          await result;
+          expect(steps, <String>['session'], reason: 'stops: $stops');
+
+          readSession = () async => 'session-value';
+          for (final String answer in answers.keys) {
+            steps.clear();
+            lv = 'lv123456789';
+            final Completer<ProgramInfo> programInfo = Completer<ProgramInfo>();
+            final SessionWsClient adapter = build(() => programInfo.future);
+            final Future<void> result = expectLater(
+              adapter.connectAndResolveEndpoints(),
+              superseded,
+              reason: answer,
+            );
+            await pumpEventQueue();
+            await replace(adapter);
+            answers[answer]!(programInfo);
+            await result;
+            expect(steps, <String>[
+              'session',
+              'programinfo',
+            ], reason: '$answer, stops: $stops');
+          }
+        }
+      });
+
+      test('the WebSocket fails: tells the kind and the cause, and keeps what '
+          'programinfo said when the page has no URL', () async {
+        final Map<
+          String,
+          (void Function(), SessionWsConnectFailureKind, Object)
+        >
+        failures =
+            <String, (void Function(), SessionWsConnectFailureKind, Object)>{
+              'closed': (
+                () => unawaited(channel.close()),
+                SessionWsConnectFailureKind.connectFailed,
+                'Session WS connection failed',
+              ),
+              'invalid endpoint': (
+                () => channel.pushIncoming(
+                  '{"viewUri":"https://example.com:bad/api/view/v4/abc"}',
+                ),
+                SessionWsConnectFailureKind.endpointParseFailed,
+                'Invalid NDGR endpoint URI: '
+                    'https://example.com:bad/api/view/v4/abc',
+              ),
+            };
+        for (final MapEntry<
+              String,
+              (void Function(), SessionWsConnectFailureKind, Object)
+            >
+            entry
+            in failures.entries) {
+          final (
+            void Function() fail,
+            SessionWsConnectFailureKind kind,
+            Object cause,
+          ) = entry.value;
+          for (final (
+                WatchPageWebSocketUrlResult page,
+                SessionWsConnectFailureKind expected,
+                String lastStep,
+              )
+              in <
+                (
+                  WatchPageWebSocketUrlResult,
+                  SessionWsConnectFailureKind,
+                  String,
+                )
+              >[
+                (pageOf(), kind, openPageUrl),
+                (
+                  const WatchPageWebSocketUrlResult.unavailable(),
+                  SessionWsConnectFailureKind.loginRequired,
+                  'open ID-only URL [null, null]',
+                ),
+              ]) {
+            channel = FakeSessionWsChannel();
+            readPage = () async => page;
+            fail();
+            final SessionWsConnectException? failure = await connect(
+              () async =>
+                  throw ProgramInfoResolveException('401', statusCode: 401),
+            );
+            final String reason = '${entry.key}, page ${page.status.name}';
+            expect(failure?.kind, expected, reason: reason);
+            expect(failure?.cause, cause, reason: reason);
+            expect(steps.last, lastStep, reason: reason);
+          }
+        }
+      });
+
+      test('the WebSocket names only the legacy server, or nothing', () {
+        final Uri legacyUrl = Uri.parse('wss://example.com/legacy');
+        for (final (
+              String? message,
+              Uri? expectedUrl,
+              SessionWsConnectFailureKind? expectedKind,
+            )
+            in <(String?, Uri?, SessionWsConnectFailureKind?)>[
+              ('{"uri":"$legacyUrl"}', legacyUrl, null),
+              (
+                '{"uri":"wss://example.com:bad/legacy"}',
+                null,
+                SessionWsConnectFailureKind.endpointParseFailed,
+              ),
+              (null, null, SessionWsConnectFailureKind.endpointResolveTimeout),
+            ]) {
+          fakeAsync((FakeAsync async) {
+            channel = FakeSessionWsChannel();
+            if (message != null) {
+              channel.pushIncoming(message);
+            }
+            final SessionWsClient adapter = build(
+              () async => throw TimeoutException('slow'),
+            );
+            SessionEndpoints? endpoints;
+            Object? failure;
+            adapter.connectAndResolveEndpoints().then<void>(
+              (SessionEndpoints value) => endpoints = value,
+              onError: (Object error) {
+                failure = error;
+              },
+            );
+            async.elapse(const Duration(minutes: 1));
+
+            expect(endpoints?.legacyWsUrl, expectedUrl, reason: message);
+            expect(endpoints?.ndgrViewApiUri, isNull, reason: message);
+            expect(
+              (failure as SessionWsConnectException?)?.kind,
+              expectedKind,
+              reason: message,
+            );
+            adapter.disconnect();
+            async.flushMicrotasks();
+          });
+        }
+      });
+
+      test('a stop while the WebSocket waits for the endpoint ends the attempt '
+          'and closes the WebSocket', () async {
+        final SessionWsClient adapter = build(
+          () async => throw TimeoutException('slow'),
+        );
+        final Future<void> result = expectLater(
+          adapter.connectAndResolveEndpoints(),
+          throwsA(
+            isA<SessionWsConnectException>()
+                .having(
+                  (e) => e.kind,
+                  'kind',
+                  SessionWsConnectFailureKind.connectFailed,
+                )
+                .having(
+                  (e) => e.cause,
+                  'cause',
+                  'Session WS disconnected before endpoint resolution',
+                ),
+          ),
+        );
+        await pumpEventQueue();
+        expect(steps.last, openPageUrl);
+        expect(channel.closeCount, 0);
+
+        await adapter.disconnect();
+        await result;
+        expect(channel.closeCount, 1);
+      });
+    });
   });
 }
 
@@ -857,6 +1370,40 @@ class _FailingProgramInfoResolver extends Fake implements ProgramInfoResolver {
     }
     throw _error;
   }
+}
+
+class _StubProgramInfoResolver extends Fake implements ProgramInfoResolver {
+  _StubProgramInfoResolver(this._answer);
+
+  final Future<ProgramInfo> Function() _answer;
+
+  @override
+  Future<ProgramInfo> resolve({
+    required String lv,
+    String userSession = '',
+    ProgramInfoWatchPageLookup? watchPageLookup,
+  }) => _answer();
+}
+
+/// A program on the air without a view URI, which [ProgramInfo] itself
+/// refuses in debug builds.
+class _ProgramInfoWithoutViewUri extends Fake implements ProgramInfo {
+  @override
+  Uri? get viewUri => null;
+  @override
+  String? get title => 'API Title';
+  @override
+  String? get supplierUserId => null;
+  @override
+  String? get broadcasterName => null;
+  @override
+  DateTime? get beginAt => null;
+  @override
+  DateTime? get vposBaseAt => null;
+  @override
+  ProgramStatus? get programStatus => ProgramStatus.onAir;
+  @override
+  bool get isTimeshift => false;
 }
 
 /// A comment client for connections that never get as far as opening it.

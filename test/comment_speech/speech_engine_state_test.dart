@@ -77,7 +77,7 @@ void main() {
       test('switch on SpeechEngineState covers all cases', () {
         // Compile-time check: adding a new enum value will surface as
         // a missing-case error at every site that switches on this type
-        // (e.g. `speechIconViewFor` in `comment_screen.dart`).
+        // (e.g. `speechIconViewFor` in `speech_status_widgets.dart`).
         String describe(SpeechEngineState s) => switch (s) {
           SpeechEngineState.unknown => 'unknown',
           SpeechEngineState.ready => 'ready',
