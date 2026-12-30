@@ -7210,6 +7210,46 @@ void main() {
       },
     );
 
+    testWidgets('reconnecting to a program that ended keeps the elapsed time '
+        'at the end until live comments arrive', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      final Finder elapsed = find.byKey(const Key('status-elapsed'));
+      Future<void> pumpWithBeginAt(DateTime beginAt) => tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: const <AppMessage>[],
+          beginAt: beginAt,
+        ),
+      );
+      await pumpWithBeginAt(DateTime.now());
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+
+      // With a start after the end, the label is hidden for as long as it
+      // counts to the end, and shown when it counts to the current time.
+      final DateTime afterEnd = DateTime.now().add(
+        const Duration(milliseconds: 1),
+      );
+      while (!DateTime.now().isAfter(afterEnd)) {}
+      await pumpWithBeginAt(afterEnd);
+      expect(elapsed, findsNothing);
+
+      // Still ended.
+      expect(supervisor.startConnection(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsNothing);
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsNothing);
+
+      // Live again.
+      expect(supervisor.startConnection(), isTrue);
+      expect(supervisor.onSessionWsConnected(), isTrue);
+      expect(supervisor.onNdgrEndpointResolved(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsOneWidget);
+    });
+
     group('NG protection notification', () {
       testWidgets(
         'does not show snackbar or badge when setting is OFF (default)',
