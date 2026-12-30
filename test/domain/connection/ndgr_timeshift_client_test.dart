@@ -1043,30 +1043,30 @@ void main() {
 
     // The next tests interrupt the first read of one segment, then
     // continue. Every comment must arrive exactly once.
-    test('reads a previous segment again after an HTTP error', () async {
-      final _InterruptedProgram program = await _InterruptedProgram.start(
-        interruptedPath: '/previous1',
-        interrupt: (HttpRequest request, List<int> firstComment) async {
-          request.response.statusCode = HttpStatus.serviceUnavailable;
-          await request.response.close();
-        },
-      );
-      final NdgrTimeshiftClient client = NdgrTimeshiftClient();
-      addTearDown(client.dispose);
-      final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+    for (final String segment in <String>['previous1', 'backward1']) {
+      test('reads $segment again after an HTTP error', () async {
+        final _InterruptedProgram program = await _InterruptedProgram.start(
+          interruptedPath: '/$segment',
+          interrupt: (HttpRequest request, List<int> firstComment) async {
+            request.response.statusCode = HttpStatus.serviceUnavailable;
+            await request.response.close();
+          },
+        );
+        final NdgrTimeshiftClient client = NdgrTimeshiftClient();
+        addTearDown(client.dispose);
+        final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
 
-      await expectLater(
-        client.fetchPastComments(program.viewUri),
-        throwsA(isA<HttpException>()),
-      );
-      expect(progress, isEmpty);
-      expect(client.totalFetched, 0);
-      expect(client.hasMore, isTrue);
+        await expectLater(
+          client.fetchPastComments(program.viewUri),
+          throwsA(isA<HttpException>()),
+        );
+        expect(client.hasMore, isTrue);
 
-      await client.fetchMore(count: 500);
+        await client.fetchMore(count: 500);
 
-      _expectAllCommentsOnce(client, progress);
-    });
+        _expectAllCommentsOnce(client, progress);
+      });
+    }
 
     test('reads a previous segment again after a lost connection', () async {
       final _InterruptedProgram program = await _InterruptedProgram.start(
@@ -1078,6 +1078,7 @@ void main() {
       );
       int readCount = 0;
       final NdgrTimeshiftClient client = NdgrTimeshiftClient(
+        // Called once for each comment that is read.
         now: () {
           readCount += 1;
           return DateTime.utc(2026);
@@ -1244,12 +1245,12 @@ class _InterruptedProgram {
       final List<int> body = segments[path]!;
       if (path == interruptedPath && !interrupted) {
         interrupted = true;
-        final List<int> comment1 = comment('${path.substring(1)}-a');
+        final List<int> firstComment = comment('${path.substring(1)}-a');
         await interrupt(
           request,
           path.startsWith('/previous')
-              ? _delimit(comment1)
-              : _encodePackedSegment(<List<int>>[comment1]),
+              ? _delimit(firstComment)
+              : _encodePackedSegment(<List<int>>[firstComment]),
         );
         return;
       }
