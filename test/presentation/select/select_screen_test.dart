@@ -23,9 +23,12 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
+import 'package:comerune/presentation/widgets/comment_input_bar.dart';
+import 'package:comerune/presentation/screens/settings_screen.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
+import 'package:comerune/presentation/strings/app_strings.dart';
 
 import '../../helpers/fake_auto_extend_alerts.dart';
 import '../../helpers/fake_broadcaster_embed_resolver.dart';
@@ -1170,19 +1173,63 @@ void main() {
       find.byKey(const Key('login-status-banner-required')),
       findsOneWidget,
     );
-    expect(find.text('ログインすると、投稿やフォロー一覧を使えます'), findsOneWidget);
+    expect(find.text('ログインすると、コメントが投稿できます'), findsOneWidget);
     // Login is optional, so the banner must not look like a warning.
     expect(find.byIcon(Icons.info_outline), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     // One button that says once what it is and what a tap opens.
     expect(
-      tester.getSemantics(find.text('ログインすると、投稿やフォロー一覧を使えます')),
+      tester.getSemantics(find.text('ログインすると、コメントが投稿できます')),
       isSemantics(
-        label: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
+        label: 'ログインすると、コメントが投稿できます。タップして設定を開く',
         isButton: true,
         hasTapAction: true,
       ),
     );
+
+    await tester.tap(find.byKey(const Key('login-status-banner-required')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('login-button')), findsOneWidget);
+  });
+
+  testWidgets('login banner fits one line and wraps when text is enlarged', (
+    WidgetTester tester,
+  ) async {
+    final Finder message = find.text(
+      AppStrings.selectScreen.loginBannerMessage,
+    );
+    Future<void> pumpAt(Size size, double textScale) async {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: SelectScreen(
+            connectionSupervisor: ConnectionSupervisor(),
+            settingsStore: SharedPreferencesSettingsStore(
+              prefs: InMemorySharedPreferences(),
+            ),
+            userSessionStore: InMemoryUserSessionStore(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // Taller than one line of 14 px text only when the message wraps.
+    await pumpAt(const Size(360, 800), 1);
+    expect(tester.getSize(message).height, lessThan(28));
+
+    // A narrow screen with 28 px text: more than one line, and nothing is cut
+    // off (an overflow fails the test).
+    await pumpAt(const Size(320, 800), 2);
+    expect(tester.getSize(message).height, greaterThan(56));
   });
 
   testWidgets('shows logged-in banner when session exists', (
@@ -1475,6 +1522,43 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
+
+    testWidgets('empty list explains itself until the user logs in', (
+      WidgetTester tester,
+    ) async {
+      final InMemoryUserSessionStore userSessionStore =
+          InMemoryUserSessionStore();
+      await tester.binding.setSurfaceSize(const Size(320, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: ConnectionSupervisor(),
+            settingsStore: SharedPreferencesSettingsStore(
+              prefs: InMemorySharedPreferences(),
+            ),
+            userSessionStore: userSessionStore,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder loggedOutMessage = find.text('フォロー中の放送はログイン後に表示');
+      expect(loggedOutMessage, findsOneWidget);
+      expect(find.text('放送中の番組はありません'), findsNothing);
+      // One line of 14 px text even on a narrow screen.
+      expect(tester.getSize(loggedOutMessage).height, lessThan(28));
+      await tester.binding.setSurfaceSize(null);
+
+      await tester.tap(find.byKey(const Key('select_screen_settings_button')));
+      await tester.pumpAndSettle();
+      await userSessionStore.save('test_session');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(loggedOutMessage, findsNothing);
+      expect(find.text('放送中の番組はありません'), findsOneWidget);
+    });
 
     testWidgets('shows program title and provider info in tile', (
       WidgetTester tester,
@@ -3606,6 +3690,7 @@ void main() {
       /// what the list reads and what the comment screen reads.
       Future<(_FakeMyProgramRepository, _FakeMyProgramRepository)> open(
         WidgetTester tester, {
+        InMemoryUserSessionStore? sessionStore,
         AutoExtendBackground? autoExtendBackground,
         VoidCallback? onReadProgramInfo,
       }) async {
@@ -3613,7 +3698,7 @@ void main() {
           prefs: InMemorySharedPreferences(),
         );
         final InMemoryUserSessionStore userSessionStore =
-            InMemoryUserSessionStore();
+            sessionStore ?? InMemoryUserSessionStore();
         await userSessionStore.save('test_session');
         await settingsStore.save(
           AppSettings.defaults.copyWith(autoExtendBroadcastEnabled: true),
@@ -3769,6 +3854,80 @@ void main() {
         // Watching for a long time asks nothing more than the list does.
         await tester.pump(const Duration(minutes: 30));
         expect(screen.fetchCallCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('follows the login that changes in the settings', (
+        WidgetTester tester,
+      ) async {
+        final InMemoryUserSessionStore sessionStore =
+            InMemoryUserSessionStore();
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester, sessionStore: sessionStore);
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump();
+        final Finder postButton = find.byType(CommentPostFab);
+
+        // The list is slow to answer, which must not delay the screen.
+        Completer<void> listAnswer = Completer<void>();
+        list
+          ..programSession = 'test_session'
+          ..answerAfter = listAnswer.future;
+        Future<void> changeLoginInSettings(
+          Future<void> Function() change,
+        ) async {
+          await openMenu(tester);
+          await tester.tap(find.byKey(const Key('settings-button')));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(SettingsScreen), findsOneWidget);
+          await change();
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(SettingsScreen), findsNothing);
+        }
+
+        Future<void> expectEndButton(Matcher matcher) async {
+          await openMenu(tester);
+          expect(endButton, matcher);
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        // The same login: the server is not asked again.
+        await changeLoginInSettings(() async {});
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsOneWidget);
+        expect(screen.fetchCallCount, 1);
+
+        // Another login does not get what the previous one could do.
+        await changeLoginInSettings(() => sessionStore.save('other_session'));
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsNothing);
+        expect(screen.fetchCallCount, 2);
+
+        // Nor does an answer for the previous one that comes only now.
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 1));
+        await expectEndButton(findsNothing);
+        listAnswer = Completer<void>();
+        list.answerAfter = listAnswer.future;
+
+        await changeLoginInSettings(sessionStore.clear);
+        expect(postButton, findsNothing);
+        await expectEndButton(findsNothing);
+
+        // The screen cannot tell whose program it is, but the list can.
+        screen.shouldThrow = true;
+        await changeLoginInSettings(() => sessionStore.save('test_session'));
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsNothing);
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 4));
+        await expectEndButton(findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -3996,13 +4155,23 @@ class _FakeMyProgramRepository extends MyProgramRepository {
   /// When true, [fetchOwnProgram] throws an exception instead of returning.
   bool shouldThrow = false;
 
+  /// When non-null, only this login has [program].
+  String? programSession;
+
+  /// When non-null, [fetchOwnProgram] waits for it before it answers.
+  Future<void>? answerAfter;
+
   @override
   Future<FollowProgram?> fetchOwnProgram({required String userSession}) async {
     fetchCallCount++;
+    await answerAfter;
     if (shouldThrow) {
       throw Exception('Simulated API error');
     }
     if (nullResponseCount != null && fetchCallCount <= nullResponseCount!) {
+      return null;
+    }
+    if (programSession != null && userSession != programSession) {
       return null;
     }
     return program;

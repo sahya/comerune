@@ -5747,6 +5747,170 @@ void main() {
       });
     });
 
+    testWidgets('has no way to post a comment without a login', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: _buildStreamingSupervisor(),
+          messages: const <AppMessage>[],
+          commentPostController: CommentPostController(
+            liveCommentRepository: LiveCommentRepository(),
+            myProgramRepository: MyProgramRepository(),
+          ),
+          userSessionLoader: () async => '',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommentPostFab), findsNothing);
+      expect(find.byKey(const Key('comment-input-bar')), findsNothing);
+    });
+
+    for (final bool isBroadcaster in <bool>[false, true]) {
+      testWidgets('posts nothing after a logout while the screen was open, and '
+          'keeps the text (broadcaster: $isBroadcaster)', (
+        WidgetTester tester,
+      ) async {
+        Future<String> Function() readSession = () async => 'test';
+        final List<String> posts = <String>[];
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            messages: const <AppMessage>[],
+            commentPostController: CommentPostController(
+              liveCommentRepository: _RecordingLiveCommentRepository(posts),
+              myProgramRepository: MyProgramRepository(),
+              wsCommentSender:
+                  ({
+                    required String text,
+                    required int vpos,
+                    required bool isAnonymous,
+                  }) async {
+                    posts.add(text);
+                    return const CommentPostResult(success: true);
+                  },
+            ),
+            userSessionLoader: () => readSession(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+                as CommentScreenTestAccess)
+            .setBroadcasterForTesting(
+              isBroadcaster: isBroadcaster,
+              userSession: 'test',
+            );
+        await tester.pump();
+
+        Future<void> send(String text) async {
+          await tester.tap(find.byType(CommentPostFab));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('comment-post-textfield')),
+            text,
+          );
+          await tester.pump();
+          await tester.testTextInput.receiveAction(TextInputAction.send);
+          await tester.pumpAndSettle();
+        }
+
+        await send('before');
+        expect(posts, <String>['before']);
+
+        readSession = () async => '';
+        await send('after');
+        expect(posts, <String>['before']);
+        expect(find.text('ログインが必要です'), findsOneWidget);
+        expect(find.text('after'), findsOneWidget);
+
+        readSession = () async => throw StateError('storage');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        expect(posts, <String>['before']);
+        expect(find.text('after'), findsOneWidget);
+      });
+    }
+
+    testWidgets(
+      'takes away the way to post when the login cannot be read after '
+      'the settings',
+      (WidgetTester tester) async {
+        Future<String> Function() readSession = () async => 'test';
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            messages: const <AppMessage>[],
+            commentPostController: CommentPostController(
+              liveCommentRepository: LiveCommentRepository(),
+              myProgramRepository: MyProgramRepository(),
+            ),
+            userSessionLoader: () => readSession(),
+            onOpenSettings: () async {
+              readSession = () async => throw StateError('storage');
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(CommentPostFab), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings-button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CommentPostFab), findsNothing);
+      },
+    );
+
+    testWidgets('posts nothing when another program was opened while the login '
+        'was read', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      Future<String> session = Future<String>.value('test');
+      final List<String> posts = <String>[];
+      final CommentPostController controller = CommentPostController(
+        liveCommentRepository: _RecordingLiveCommentRepository(posts),
+        myProgramRepository: MyProgramRepository(),
+        wsCommentSender:
+            ({
+              required String text,
+              required int vpos,
+              required bool isAnonymous,
+            }) async {
+              posts.add(text);
+              return const CommentPostResult(success: true);
+            },
+      );
+      Future<void> open(String lv) => tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: const <AppMessage>[],
+          lv: lv,
+          commentPostController: controller,
+          userSessionLoader: () => session,
+        ),
+      );
+      await open('lv345678901');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CommentPostFab));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('comment-post-textfield')),
+        'hello',
+      );
+      await tester.pump();
+
+      final Completer<String> read = Completer<String>();
+      session = read.future;
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump();
+      await open('lv987654321');
+      read.complete('test');
+      await tester.pumpAndSettle();
+
+      expect(posts, isEmpty);
+    });
+
     group('floating buttons', () {
       final Finder postButton = find.byType(CommentPostFab);
       final Finder reconnectButton = find.byKey(const Key('reconnect-button'));
@@ -10669,6 +10833,7 @@ Widget _buildScreen({
   void Function(CommentSortOrder)? onSortOrderChanged,
   TimeshiftFetchController? timeshiftFetchController,
   CommentPostController? commentPostController,
+  Future<String> Function()? userSessionLoader,
 }) {
   final UserNameResolution? userNameResolution = resolveUserName == null
       ? null
@@ -10735,6 +10900,7 @@ Widget _buildScreen({
       ),
       timeshiftFetchController: timeshiftFetchController,
       commentPostController: commentPostController,
+      userSessionLoader: userSessionLoader,
     ),
   );
 }
@@ -10860,5 +11026,24 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
     launchedUrls.add(url);
     lastLaunchMode = options.mode;
     return shouldSucceed;
+  }
+}
+
+/// Records operator comments instead of sending them.
+class _RecordingLiveCommentRepository extends Fake
+    implements LiveCommentRepository {
+  _RecordingLiveCommentRepository(this._posts);
+
+  final List<String> _posts;
+
+  @override
+  Future<CommentPostResult> postOperatorComment({
+    required String programId,
+    required String userSession,
+    required String text,
+    bool isPermCommand = false,
+  }) async {
+    _posts.add(text);
+    return const CommentPostResult(success: true);
   }
 }

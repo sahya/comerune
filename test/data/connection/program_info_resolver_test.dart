@@ -1375,15 +1375,20 @@ void main() {
           'says it ended', () async {
         final _ResolverWithLookups built = build(
           status: 404,
-          page: () async =>
-              WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: true),
+          page: () async => WatchPageWebSocketUrlResult.resolved(
+            wsUrl,
+            programEnded: true,
+            programTitle: 'Page Title',
+            broadcasterName: 'Page Broadcaster',
+          ),
         );
 
         final ProgramInfo info = await built.resolve();
 
         expect(info.isTimeshift, isTrue);
         expect(info.viewUri, isNull);
-        expect(info.title, isNull);
+        expect(info.title, 'Page Title');
+        expect(info.broadcasterName, 'Page Broadcaster');
         expect(built.lookups, <String>['lv123/session']);
         built.resolver.dispose();
       });
@@ -1458,10 +1463,18 @@ void main() {
 
       final Map<String, Future<WatchPageWebSocketUrlResult> Function()>
       endedPages = <String, Future<WatchPageWebSocketUrlResult> Function()>{
-        'can be watched': () async =>
-            WatchPageWebSocketUrlResult.resolved(wsUrl, programEnded: true),
+        'can be watched': () async => WatchPageWebSocketUrlResult.resolved(
+          wsUrl,
+          programEnded: true,
+          programTitle: 'Page Title',
+          broadcasterName: 'Page Broadcaster',
+        ),
         'cannot be watched': () async =>
-            const WatchPageWebSocketUrlResult.notWatchable(programEnded: true),
+            const WatchPageWebSocketUrlResult.notWatchable(
+              programEnded: true,
+              programTitle: 'Page Title',
+              broadcasterName: 'Page Broadcaster',
+            ),
       };
       for (final MapEntry<
             String,
@@ -1484,11 +1497,22 @@ void main() {
           await expectLater(
             built.resolve(),
             throwsA(
-              isA<ProgramInfoResolveException>().having(
-                (ProgramInfoResolveException e) => e.toString(),
-                'toString',
-                isNot(contains('secret-body')),
-              ),
+              isA<ProgramInfoResolveException>()
+                  .having(
+                    (ProgramInfoResolveException e) => e.toString(),
+                    'toString',
+                    isNot(contains('secret-body')),
+                  )
+                  .having(
+                    (ProgramInfoResolveException e) => e.title,
+                    'title',
+                    'Page Title',
+                  )
+                  .having(
+                    (ProgramInfoResolveException e) => e.broadcasterName,
+                    'broadcasterName',
+                    'Page Broadcaster',
+                  ),
             ),
           );
           expect(built.lookups.first, 'lv123/session');

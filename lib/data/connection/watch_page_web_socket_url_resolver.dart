@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 
 import '../../app_logging.dart';
+import '../follow/program_parser.dart' as program_parser;
+import '../utils/begin_at_parser.dart';
 
 /// Outcome of reading the watch WebSocket URL from a niconico live watch
 /// page.
@@ -33,21 +35,38 @@ class WatchPageWebSocketUrlResult {
   const WatchPageWebSocketUrlResult.resolved(
     Uri this.url, {
     this.programEnded = false,
+    this.programTitle,
+    this.broadcasterName,
+    this.beginAt,
+    this.vposBaseAt,
   }) : status = WatchPageWebSocketUrlStatus.resolved;
 
-  const WatchPageWebSocketUrlResult.notWatchable({this.programEnded = false})
-    : status = WatchPageWebSocketUrlStatus.notWatchable,
-      url = null;
+  const WatchPageWebSocketUrlResult.notWatchable({
+    this.programEnded = false,
+    this.programTitle,
+    this.broadcasterName,
+    this.beginAt,
+    this.vposBaseAt,
+  }) : status = WatchPageWebSocketUrlStatus.notWatchable,
+       url = null;
 
   const WatchPageWebSocketUrlResult.unavailable()
     : status = WatchPageWebSocketUrlStatus.unavailable,
       url = null,
-      programEnded = false;
+      programEnded = false,
+      programTitle = null,
+      broadcasterName = null,
+      beginAt = null,
+      vposBaseAt = null;
 
   const WatchPageWebSocketUrlResult.notFound()
     : status = WatchPageWebSocketUrlStatus.notFound,
       url = null,
-      programEnded = false;
+      programEnded = false,
+      programTitle = null,
+      broadcasterName = null,
+      beginAt = null,
+      vposBaseAt = null;
 
   final WatchPageWebSocketUrlStatus status;
 
@@ -60,6 +79,22 @@ class WatchPageWebSocketUrlResult {
   /// read ([WatchPageWebSocketUrlStatus.resolved] or
   /// [WatchPageWebSocketUrlStatus.notWatchable]); `false` otherwise.
   final bool programEnded;
+
+  /// The program title (`program.title`), which the page has also without a
+  /// login. `null` when the page has none or could not be read.
+  final String? programTitle;
+
+  /// Who broadcasts (`program.supplier.name`), as [programTitle] also without
+  /// a login.
+  final String? broadcasterName;
+
+  /// When the program starts or started (`program.beginTime`), as
+  /// [programTitle] also without a login.
+  final DateTime? beginAt;
+
+  /// The reference for the `vpos` of comments (`program.vposBaseTime`,
+  /// Issue #465), as [programTitle] also without a login.
+  final DateTime? vposBaseAt;
 }
 
 final RegExp _embeddedDataPattern = RegExp(
@@ -67,8 +102,9 @@ final RegExp _embeddedDataPattern = RegExp(
   caseSensitive: false,
 );
 
-/// Extracts `site.relive.webSocketUrl` from the HTML of a watch page, and
-/// whether its `program.status` says the program has ended.
+/// Extracts `site.relive.webSocketUrl` from the HTML of a watch page, what its
+/// `program` tells about the title, the broadcaster and the start, and whether
+/// its `program.status` says the program has ended.
 ///
 /// A missing `frontend_id` query parameter is filled with `9`, which the
 /// watch WebSocket expects from web clients. Only `wss://` URLs on a
@@ -90,7 +126,17 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
   if (decoded is! Map<String, dynamic>) {
     return const WatchPageWebSocketUrlResult.unavailable();
   }
-  final bool programEnded = _isEndedProgram(decoded['program']);
+  final Object? rawProgram = decoded['program'];
+  final Map<String, dynamic> program = rawProgram is Map<String, dynamic>
+      ? rawProgram
+      : const <String, dynamic>{};
+  final bool programEnded = _isEndedProgram(program);
+  final String? programTitle = _textOrNull(program['title']);
+  final String? broadcasterName = _textOrNull(
+    program_parser.extractProviderName(program),
+  );
+  final DateTime? beginAt = parseDateTimeFlexible(program['beginTime']);
+  final DateTime? vposBaseAt = parseDateTimeFlexible(program['vposBaseTime']);
   final Object? site = decoded['site'];
   if (site is! Map<String, dynamic>) {
     return const WatchPageWebSocketUrlResult.unavailable();
@@ -105,7 +151,13 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
     return const WatchPageWebSocketUrlResult.unavailable();
   }
   if (rawUrl == null || (rawUrl as String).isEmpty) {
-    return WatchPageWebSocketUrlResult.notWatchable(programEnded: programEnded);
+    return WatchPageWebSocketUrlResult.notWatchable(
+      programEnded: programEnded,
+      programTitle: programTitle,
+      broadcasterName: broadcasterName,
+      beginAt: beginAt,
+      vposBaseAt: vposBaseAt,
+    );
   }
 
   final Uri? parsed = Uri.tryParse(rawUrl);
@@ -121,15 +173,23 @@ WatchPageWebSocketUrlResult parseWatchPageWebSocketUrl(String html) {
   return WatchPageWebSocketUrlResult.resolved(
     parsed.replace(queryParameters: queryParams),
     programEnded: programEnded,
+    programTitle: programTitle,
+    broadcasterName: broadcasterName,
+    beginAt: beginAt,
+    vposBaseAt: vposBaseAt,
   );
 }
 
 /// Whether the embedded `program` object says the program has ended.
 /// Anything but the exact `ENDED` status counts as not ended, so an
 /// unexpected page keeps the caller's previous behaviour.
-bool _isEndedProgram(Object? program) {
-  return program is Map<String, dynamic> && program['status'] == 'ENDED';
+bool _isEndedProgram(Map<String, dynamic> program) {
+  return program['status'] == 'ENDED';
 }
+
+/// [value] when it is a string that is not blank.
+String? _textOrNull(Object? value) =>
+    value is String && value.trim().isNotEmpty ? value : null;
 
 bool _isNicovideoHost(String host) {
   final String lower = host.toLowerCase();
