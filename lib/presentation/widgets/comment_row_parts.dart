@@ -378,8 +378,8 @@ const double readSkippedBodyOpacity = 0.7;
 const String _readSkippedBadgeSemanticLabel = '読み上げ対象外';
 
 /// Builds the "read-skipped" badge icon as an inline span. Sized to mirror
-/// [_buildLeadingTypeIconSpan] (matches the gift/nicoad type icon) so the
-/// two icons line up visually when they coexist.
+/// `_buildLeadingTypeIconSpan` in `comment_row.dart` (matches the gift/nicoad
+/// type icon) so the two icons line up visually when they coexist.
 ///
 /// The badge's own [Semantics] is excluded because the parent row already
 /// carries a single [Semantics] node that names the state in full.

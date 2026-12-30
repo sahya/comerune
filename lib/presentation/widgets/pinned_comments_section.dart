@@ -330,7 +330,7 @@ class PinnedCommentRow extends StatelessWidget {
   /// Builds a two-line layout for a pinned comment.
   ///
   /// Shares the same font ratio constants as
-  /// [_CommentRowState._buildTwoLineComment] but uses a simpler layout
+  /// `_buildTwoLineComment` in `comment_row.dart` but uses a simpler layout
   /// because pinned rows don't support star-prefix hiding or hidden state.
   Widget _buildTwoLinePinned(
     BuildContext context,
@@ -360,7 +360,7 @@ class PinnedCommentRow extends StatelessWidget {
     // Badge uses the body [fontSize] (not the smaller [metaFontSize]) so
     // the read-skipped affordance stays equally readable in 2-line pinned
     // layout; see the matching rationale in
-    // [_CommentRowState._buildTwoLineComment].
+    // `_buildTwoLineComment` in `comment_row.dart`.
     if (matchedSubcategory != null) {
       metaSpans.add(
         buildReadSkippedBadgeSpan(
