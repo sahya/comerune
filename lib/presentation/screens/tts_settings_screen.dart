@@ -155,6 +155,10 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
   bool _isLoadingModel = false;
   bool? _androidTtsAvailable;
 
+  /// The save that started last. It never fails: errors are only logged.
+  Future<void>? _lastSave;
+  bool _isClosing = false;
+
   /// Model IDs allowed in the speaker dropdown.
   /// Uses the shared constant from voicevox_model_info.dart.
   static const Set<String> _allowedModelIds = supportedVoicevoxModelIds;
@@ -515,6 +519,34 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     }
     _saveMaxDelaySeconds();
   }
+
+  /// Saves a number that is still being edited, then closes the screen.
+  ///
+  /// The field would lose the focus, and save, only after the screen closed.
+  /// The previous screen reads the settings right then, so it would miss the
+  /// change, and could write the old number back later.
+  Future<void> _saveEditsAndClose() async {
+    if (_isClosing) {
+      return;
+    }
+    _isClosing = true;
+    _saveQueueLimit();
+    _saveMaxDelaySeconds();
+    // Going back must not hang when writing is slow.
+    await _lastSave?.timeout(const Duration(seconds: 1), onTimeout: () {});
+    if (!mounted) {
+      return;
+    }
+    _isClosing = false;
+    // Another screen may have been opened on top in the meantime.
+    if (ModalRoute.of(context)?.isCurrent ?? true) {
+      Navigator.of(context).pop(hasChanges);
+    }
+  }
+
+  @override
+  Future<void> saveSettings(AppSettings next) =>
+      _lastSave = super.saveSettings(next);
 
   @override
   void updateAndSave(AppSettings next) {
@@ -1339,7 +1371,7 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
       canPop: false,
       onPopInvokedWithResult: (bool didPop, bool? result) {
         if (!didPop) {
-          Navigator.of(context).pop(hasChanges);
+          unawaited(_saveEditsAndClose());
         }
       },
       child: Scaffold(
