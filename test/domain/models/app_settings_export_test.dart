@@ -94,6 +94,29 @@ void main() {
       expect(restored.androidTtsVolume, 0.6);
     });
 
+    test('volume import keeps 0.0-3.0 and brings other values into range', () {
+      for (final (num imported, double expected) in const <(num, double)>[
+        (0, 0.0),
+        (1.0, 1.0),
+        (2.0, 2.0),
+        (3.0, 3.0),
+        (10, 3.0),
+        (-1.0, 0.0),
+      ]) {
+        final AppSettings result = AppSettings.fromJson(<String, dynamic>{
+          'voicevoxVolume': imported,
+          'androidTtsVolume': imported,
+        });
+
+        expect(result.voicevoxVolume, expected, reason: 'imported: $imported');
+        expect(
+          result.androidTtsVolume,
+          expected,
+          reason: 'imported: $imported',
+        );
+      }
+    });
+
     test('import with missing androidTts fields uses defaults', () {
       final AppSettings result = AppSettings.fromJson(<String, dynamic>{
         'speechEngine': 'androidTts',

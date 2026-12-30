@@ -251,11 +251,20 @@ class NdgrTimeshiftClient {
     while (!_isStopped &&
         fetched < effectiveCount &&
         _remainingPreviousUris.isNotEmpty) {
-      final String uri = _remainingPreviousUris.removeAt(0);
-      final List<AppMessage> batch = await _fetchSegmentMessages(
-        Uri.parse(uri),
-        seenIds: _seenIds,
+      final List<AppMessage> messages = await _fetchSegmentMessages(
+        Uri.parse(_remainingPreviousUris.first),
       );
+      // Only a segment that was read to the end counts as fetched. After a
+      // failure or a stop halfway, the next fetch reads it again; otherwise
+      // its comments would stay missing.
+      if (_isStopped) {
+        break;
+      }
+      _remainingPreviousUris.removeAt(0);
+      final List<AppMessage> batch = <AppMessage>[
+        for (final AppMessage message in messages)
+          if (_seenIds.add(message.id)) message,
+      ];
       if (batch.isNotEmpty) {
         fetched += batch.length;
         _totalFetched += batch.length;
@@ -277,6 +286,11 @@ class NdgrTimeshiftClient {
         phase: 'backward',
       );
       final Uint8List bytes = await _readAllBytes(response);
+      // stop() can cut the body off without an error, so the bytes may be
+      // incomplete. The next fetch reads this segment again.
+      if (_isStopped) {
+        break;
+      }
 
       final NdgrPackedSegment packed = _protobufDecoder.decodePackedSegment(
         bytes,
@@ -405,10 +419,7 @@ class NdgrTimeshiftClient {
     );
   }
 
-  Future<List<AppMessage>> _fetchSegmentMessages(
-    Uri uri, {
-    required Set<String> seenIds,
-  }) async {
+  Future<List<AppMessage>> _fetchSegmentMessages(Uri uri) async {
     final HttpClientResponse response = await _fetch(uri, phase: 'segment');
     final NdgrLengthDelimitedDecoder decoder = NdgrLengthDelimitedDecoder();
     final List<AppMessage> messages = <AppMessage>[];
@@ -427,7 +438,7 @@ class NdgrTimeshiftClient {
             chunkedMessage,
             receivedAt: _now().toUtc(),
           );
-          if (message != null && seenIds.add(message.id)) {
+          if (message != null) {
             messages.add(message);
           }
         } on Object catch (error, stackTrace) {

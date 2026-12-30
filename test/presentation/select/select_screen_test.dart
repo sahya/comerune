@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/broadcast/auto_extend_background.dart';
 import 'package:comerune/application/broadcast/broadcast_extension_guard.dart';
@@ -9,6 +10,7 @@ import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/application/statistics/statistics_store.dart';
 import 'package:comerune/application/timeline/timeline_store.dart';
 import 'package:comerune/application/timeshift_fetch/timeshift_fetch_starter.dart';
+import 'package:comerune/comment_speech/comment_speech.dart';
 import 'package:comerune/data/broadcast/broadcast_control_repository.dart';
 import 'package:comerune/data/comment/live_comment_repository.dart';
 import 'package:comerune/data/connection/program_info_resolver.dart';
@@ -25,6 +27,7 @@ import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
 import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 import 'package:comerune/presentation/screens/settings_screen.dart';
+import 'package:comerune/presentation/screens/tts_settings_screen.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
@@ -1561,6 +1564,206 @@ void main() {
       expect(commentScreen.programInfo.broadcasterUserId, isNull);
     },
   );
+
+  group('settings opened from the speech error notice', () {
+    const MethodChannel methods = MethodChannel(
+      'com.example.comerune.speech/methods',
+    );
+    const EventChannel events = EventChannel(
+      'com.example.comerune.speech/events',
+    );
+    late List<MethodCall> calls;
+    late ConnectionSupervisor supervisor;
+    late SettingsStore settingsStore;
+    late _FakeMyProgramRepository myProgramRepository;
+
+    final Finder runningIcon = find.descendant(
+      of: find.byKey(const Key('speech-status-icon')),
+      matching: find.byIcon(Icons.volume_up),
+    );
+
+    List<MethodCall> callsOf(String method) =>
+        calls.where((MethodCall call) => call.method == method).toList();
+
+    Object? engineOf(MethodCall call) =>
+        (call.arguments as Map<Object?, Object?>)['engineType'];
+
+    CommentScreen screen(WidgetTester tester) =>
+        tester.widget<CommentScreen>(find.byType(CommentScreen));
+
+    /// Receives live comments with VOICEVOX, whose engine then fails, and
+    /// opens the settings from the notice.
+    Future<void> openFromNotice(WidgetTester tester) async {
+      calls = <MethodCall>[];
+      final TestDefaultBinaryMessenger messenger =
+          tester.binding.defaultBinaryMessenger;
+      late MockStreamHandlerEventSink sink;
+      messenger.setMockMethodCallHandler(methods, (MethodCall call) async {
+        calls.add(call);
+        return switch (call.method) {
+          'getStatus' => <String, Object?>{
+            'enabled': true,
+            'started': true,
+            'engineState': 'READY',
+            'playerState': 'IDLE',
+            'queueSize': 0,
+            'currentSpeakerId': 0,
+          },
+          'getAvailableModels' => <Object?>[],
+          'checkAndroidTtsAvailability' => <String, Object?>{'available': true},
+          _ => null,
+        };
+      });
+      messenger.setMockStreamHandler(
+        events,
+        MockStreamHandler.inline(
+          onListen: (Object? _, MockStreamHandlerEventSink s) {
+            sink = s;
+          },
+        ),
+      );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(methods, null);
+        messenger.setMockStreamHandler(events, null);
+      });
+
+      supervisor = ConnectionSupervisor();
+      settingsStore = SharedPreferencesSettingsStore(
+        prefs: InMemorySharedPreferences(),
+      );
+      await settingsStore.save(
+        AppSettings.defaults.copyWith(
+          autoReadEnabled: true,
+          speechEngine: SpeechEngine.voicevox,
+          autoExtendBroadcastEnabled: true,
+        ),
+      );
+      myProgramRepository = _FakeMyProgramRepository(null);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: supervisor,
+            settingsStore: settingsStore,
+            myProgramRepository: myProgramRepository,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.enterText(inputField(), 'lv345678901');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+      expect(supervisor.onSessionWsConnected(), isTrue);
+      expect(supervisor.onNdgrEndpointResolved(), isTrue);
+      await tester.pumpAndSettle();
+      expect(callsOf('start'), hasLength(1));
+
+      sink.success(<String, Object?>{
+        'type': SpeechEventType.engineStateChanged,
+        'payload': <String, Object?>{'state': 'ERROR'},
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('設定を開く'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TtsSettingsScreen), findsOneWidget);
+    }
+
+    Future<void> goBack(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(TtsSettingsScreen), findsNothing);
+    }
+
+    testWidgets('restarts speech once with the engine chosen there', (
+      WidgetTester tester,
+    ) async {
+      await openFromNotice(tester);
+      final int programReads = myProgramRepository.fetchCallCount;
+      await tester.tap(find.text('Android標準'));
+      await tester.pumpAndSettle();
+      calls.clear();
+      await goBack(tester);
+
+      expect(
+        screen(tester).speechConfig.speechSettings.engineType,
+        SpeechEngineType.androidTts,
+      );
+      expect(callsOf('stop'), hasLength(1));
+      expect(callsOf('start'), hasLength(1));
+      expect(callsOf('updateSettings').map(engineOf), <String>[
+        SpeechEngineType.androidTts,
+      ]);
+      expect(runningIcon, findsOneWidget);
+
+      // Nothing but the settings is read again.
+      expect(supervisor.status, ConnectionStatus.streamingNdgr);
+      expect(screen(tester).autoExtendBroadcastEnabled, isTrue);
+      expect(myProgramRepository.fetchCallCount, programReads);
+    });
+
+    testWidgets('a later change on the comment screen keeps what was chosen '
+        'there', (WidgetTester tester) async {
+      await openFromNotice(tester);
+      await tester.tap(find.text('Android標準'));
+      await tester.pumpAndSettle();
+      await goBack(tester);
+
+      await tester.tap(find.byKey(const Key('sort-toggle-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        (await settingsStore.load()).speechEngine,
+        SpeechEngine.androidTts,
+      );
+    });
+
+    testWidgets('speech turned off there stops, and starts again when it is '
+        'turned on', (WidgetTester tester) async {
+      await openFromNotice(tester);
+      final Finder autoRead = find.byKey(const Key('auto-read-switch'));
+      await tester.tap(autoRead);
+      await tester.pumpAndSettle();
+      calls.clear();
+      await goBack(tester);
+
+      expect(callsOf('stop'), hasLength(1));
+      expect(callsOf('start'), isEmpty);
+      expect(find.byKey(const Key('speech-status-icon')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tts-settings-tile')));
+      await tester.pumpAndSettle();
+      await tester.tap(autoRead);
+      await tester.pumpAndSettle();
+      await goBack(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      expect(callsOf('start'), hasLength(1));
+      expect(runningIcon, findsOneWidget);
+
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('leaving it without a change keeps the retry of the speech '
+        'icon', (WidgetTester tester) async {
+      await openFromNotice(tester);
+      calls.clear();
+      await goBack(tester);
+
+      expect(callsOf('updateSettings'), isEmpty);
+      await tester.tap(find.byKey(const Key('speech-status-icon-retry')));
+      await tester.pumpAndSettle();
+      expect(callsOf('start'), hasLength(1));
+      expect(runningIcon, findsOneWidget);
+    });
+  });
 
   group('follow program list', () {
     Future<void> pumpWithFollowPrograms(
@@ -3826,6 +4029,9 @@ void main() {
       }
 
       final Finder endButton = find.byKey(const Key('end-broadcast-button'));
+      final Finder autoExtendToggle = find.byKey(
+        const Key('auto-extend-broadcast-toggle'),
+      );
 
       testWidgets('offers the broadcaster actions once it is on air', (
         WidgetTester tester,
@@ -3835,6 +4041,7 @@ void main() {
         await openMenu(tester);
         expect(find.byKey(const Key('comment-search-button')), findsOneWidget);
         expect(endButton, findsNothing);
+        expect(autoExtendToggle, findsNothing);
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump(const Duration(seconds: 1));
 
@@ -3907,6 +4114,7 @@ void main() {
             await open(tester);
         for (final FollowProgram program in <FollowProgram>[
           started.copyWith(status: ProgramStatus.test),
+          started.copyWith(status: ProgramStatus.ended),
           FollowProgram(
             programId: 'lv200',
             title: '別の自分の放送',
@@ -3919,6 +4127,7 @@ void main() {
           await tester.pump(const Duration(seconds: 65));
           await openMenu(tester);
           expect(endButton, findsNothing, reason: program.programId);
+          expect(autoExtendToggle, findsNothing, reason: program.programId);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }
@@ -3926,6 +4135,53 @@ void main() {
         // Watching for a long time asks nothing more than the list does.
         await tester.pump(const Duration(minutes: 30));
         expect(screen.fetchCallCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('keeps the planned extension when the read-aloud settings '
+          'change', (WidgetTester tester) async {
+        int reads = 0;
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester, onReadProgramInfo: () => reads += 1);
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        final Finder plan = find.textContaining('ごろに 30 分延長します');
+        await openMenu(tester);
+        expect(plan, findsOneWidget);
+        final String? planned = tester.widget<Text>(plan).data;
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pump(const Duration(seconds: 1));
+        final (int, int, int) before = (
+          reads,
+          list.fetchCallCount,
+          screen.fetchCallCount,
+        );
+
+        final SettingsStore store = tester
+            .widget<SelectScreen>(
+              find.byType(SelectScreen, skipOffstage: false),
+            )
+            .settingsStore!;
+        await store.save((await store.load()).copyWith(voicevoxSpeed: 1.5));
+        final CommentScreen comments = tester.widget(
+          find.byType(CommentScreen),
+        );
+        await comments.callbacks.onSpeechSettingsClosed!();
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<CommentScreen>(find.byType(CommentScreen))
+              .speechConfig
+              .speechSettings
+              .speedScale,
+          1.5,
+        );
+        expect((reads, list.fetchCallCount, screen.fetchCallCount), before);
+        await openMenu(tester);
+        expect(tester.widget<Text>(plan).data, planned);
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -3965,6 +4221,7 @@ void main() {
         Future<void> expectEndButton(Matcher matcher) async {
           await openMenu(tester);
           expect(endButton, matcher);
+          expect(autoExtendToggle, matcher);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }

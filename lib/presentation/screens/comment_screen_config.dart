@@ -110,6 +110,7 @@ class CommentCallbacks {
     required this.onReconnectSameLv,
     required this.onDifferentLvConnected,
     this.onOpenSettings,
+    this.onSpeechSettingsClosed,
     this.onToggleNgUser,
     this.onDictionaryRulesChanged,
     this.onSpeechMuteToggled,
@@ -130,6 +131,12 @@ class CommentCallbacks {
   final Future<void> Function(String previousLv, String nextLv)
   onDifferentLvConnected;
   final Future<void> Function()? onOpenSettings;
+
+  /// Called after the read-aloud settings that this screen opens itself (from
+  /// the speech error notice) have closed. The host must read the settings
+  /// again: it still has the old ones, and would write them back on its next
+  /// save.
+  final Future<void> Function()? onSpeechSettingsClosed;
 
   /// Called to toggle NG status for a user.
   final void Function(String userId)? onToggleNgUser;
@@ -163,9 +170,7 @@ class CommentCallbacks {
   /// after the toggle. The composition root is responsible for
   /// persisting this via [SettingsStore.save].
   ///
-  /// PR1 範囲では Switch 状態の永続化のみ。Timer 動作は Issue #876
-  /// で配線される（このコールバックを subscribe する controller を
-  /// 経由する形になる予定）。
+  /// 自動延長そのものは [CommentScreen] が動かすので、ここでは保存だけでよい。
   final void Function(bool enabled)? onAutoExtendBroadcastChanged;
 
   /// Issue #876: invoked when the broadcast's scheduled end time is

@@ -41,6 +41,12 @@ enum class EngineType {
 }
 
 /**
+ * Loudest speech volume the user can choose, as a multiplier (1.0 = as
+ * synthesized). Keep in sync with `speechVolumeMax` on the Flutter side.
+ */
+const val MAX_SPEECH_VOLUME = 3f
+
+/**
  * User-configurable speech settings.
  *
  * In [SynthesisMode.AUDIO_QUERY] mode, the audio parameters (speed, pitch,

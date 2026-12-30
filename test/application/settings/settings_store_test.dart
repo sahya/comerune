@@ -810,7 +810,7 @@ void main() {
       expect(loaded.androidTtsPitch, 2.0);
     });
 
-    test('androidTts boundary: volume at min (0.0) and max (1.0)', () async {
+    test('androidTts boundary: volume at min (0.0) and max (3.0)', () async {
       final SharedPreferencesSettingsStore store =
           SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
 
@@ -822,11 +822,27 @@ void main() {
       expect(loaded.androidTtsVolume, 0.0);
 
       final AppSettings atMax = AppSettings.defaults.copyWith(
-        androidTtsVolume: 1.0,
+        androidTtsVolume: 3.0,
       );
       await store.save(atMax);
       loaded = await store.load();
-      expect(loaded.androidTtsVolume, 1.0);
+      expect(loaded.androidTtsVolume, 3.0);
+    });
+
+    test('stored volumes outside 0.0-3.0 are brought into range', () async {
+      final SharedPreferencesSettingsStore store =
+          SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+
+      await store.save(
+        AppSettings.defaults.copyWith(
+          voicevoxVolume: 5.0,
+          androidTtsVolume: -1.0,
+        ),
+      );
+      final AppSettings loaded = await store.load();
+
+      expect(loaded.voicevoxVolume, 3.0);
+      expect(loaded.androidTtsVolume, 0.0);
     });
 
     test(

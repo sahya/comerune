@@ -1294,8 +1294,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
           key: const Key('android-tts-volume-slider'),
           label: '音量',
           min: 0.0,
-          max: 1.0,
-          divisions: 10,
+          max: speechVolumeMax,
+          divisions: 30,
           value: settings.androidTtsVolume,
           onChanged: (double value) {
             updateAndSave(settings.copyWith(androidTtsVolume: value));
@@ -1310,6 +1310,11 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
             }
           },
         ),
+        if (settings.androidTtsVolume > 1.0)
+          const _VolumeBoostNote(
+            key: Key('android-tts-volume-boost-note'),
+            text: '1.0より大きくすると、音が割れることがあります。端末によっては大きくなりません。',
+          ),
         // Issue #714 (UX-3): show the indicator only inside the section
         // that matches the currently active engine. PR #707 made the
         // AppBar mute zero BOTH pre-mute slots simultaneously, so the
@@ -1540,8 +1545,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                           key: const Key('voicevox-volume-slider'),
                           label: '音量',
                           min: 0.0,
-                          max: 2.0,
-                          divisions: 20,
+                          max: speechVolumeMax,
+                          divisions: 30,
                           value: settings.voicevoxVolume,
                           onChanged: (double value) {
                             updateAndSave(
@@ -1556,6 +1561,11 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                             }
                           },
                         ),
+                        if (settings.voicevoxVolume > 1.0)
+                          const _VolumeBoostNote(
+                            key: Key('voicevox-volume-boost-note'),
+                            text: '1.0より大きくすると、音が割れることがあります。',
+                          ),
                         // Issue #714 (UX-3): mirror the Android TTS
                         // section — only render the indicator when the
                         // VOICEVOX engine is active AND its own pre-mute
@@ -1685,6 +1695,24 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                   ),
                 ],
               ),
+      ),
+    );
+  }
+}
+
+/// Note below a volume slider that is set above 1.0, so that distorted sound
+/// is not mistaken for a malfunction.
+class _VolumeBoostNote extends StatelessWidget {
+  const _VolumeBoostNote({super.key, required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: Theme.of(context).colorScheme.outline,
       ),
     );
   }
