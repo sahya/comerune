@@ -1040,7 +1040,275 @@ void main() {
       await client.fetchMore(count: 500);
       expect(allMessages.length, 2);
     });
+
+    // The next tests interrupt the first read of one segment, then
+    // continue. Every comment must arrive exactly once.
+    test('reads a previous segment again after an HTTP error', () async {
+      final _InterruptedProgram program = await _InterruptedProgram.start(
+        interruptedPath: '/previous1',
+        interrupt: (HttpRequest request, List<int> firstComment) async {
+          request.response.statusCode = HttpStatus.serviceUnavailable;
+          await request.response.close();
+        },
+      );
+      final NdgrTimeshiftClient client = NdgrTimeshiftClient();
+      addTearDown(client.dispose);
+      final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+
+      await expectLater(
+        client.fetchPastComments(program.viewUri),
+        throwsA(isA<HttpException>()),
+      );
+      expect(progress, isEmpty);
+      expect(client.totalFetched, 0);
+      expect(client.hasMore, isTrue);
+
+      await client.fetchMore(count: 500);
+
+      _expectAllCommentsOnce(client, progress);
+    });
+
+    test('reads a previous segment again after a lost connection', () async {
+      final _InterruptedProgram program = await _InterruptedProgram.start(
+        interruptedPath: '/previous1',
+        interrupt: (HttpRequest request, List<int> firstComment) async {
+          final Socket socket = await _sendAndKeepOpen(request, firstComment);
+          await socket.close();
+        },
+      );
+      int readCount = 0;
+      final NdgrTimeshiftClient client = NdgrTimeshiftClient(
+        now: () {
+          readCount += 1;
+          return DateTime.utc(2026);
+        },
+      );
+      addTearDown(client.dispose);
+      final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+
+      await expectLater(
+        client.fetchPastComments(program.viewUri),
+        throwsA(isA<HttpException>()),
+      );
+      expect(readCount, 1, reason: 'one comment was read before the failure');
+      expect(progress, isEmpty);
+      expect(client.totalFetched, 0);
+      expect(client.hasMore, isTrue);
+
+      await client.fetchMore(count: 500);
+
+      _expectAllCommentsOnce(client, progress);
+    });
+
+    test('reads a previous segment again after a stop halfway', () async {
+      final _InterruptedProgram program = await _InterruptedProgram.start(
+        interruptedPath: '/previous1',
+        interrupt: _sendAndKeepOpen,
+      );
+      int readCount = 0;
+      final Completer<void> firstRead = Completer<void>();
+      final NdgrTimeshiftClient client = NdgrTimeshiftClient(
+        // Called once for each comment that is read.
+        now: () {
+          readCount += 1;
+          if (!firstRead.isCompleted) {
+            firstRead.complete();
+          }
+          return DateTime.utc(2026);
+        },
+      );
+      addTearDown(client.dispose);
+      final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+
+      final Future<void> fetch = client.fetchPastComments(program.viewUri);
+      await firstRead.future;
+      await client.stop();
+      await fetch.timeout(const Duration(seconds: 2));
+      expect(readCount, 1, reason: 'stopped after one comment');
+      expect(client.hasMore, isTrue);
+
+      await client.fetchMore(count: 500);
+
+      _expectAllCommentsOnce(client, progress);
+    });
+
+    // Without a length, a response cut off by stop() ends like a complete
+    // one, so only the client knows that the rest is missing.
+    for (final bool isChunked in <bool>[true, false]) {
+      test('reads a backward segment again after a stop halfway '
+          '(chunked: $isChunked)', () async {
+        final Completer<void> partSent = Completer<void>();
+        final _InterruptedProgram program = await _InterruptedProgram.start(
+          interruptedPath: '/backward1',
+          interrupt: (HttpRequest request, List<int> firstComment) async {
+            await _sendAndKeepOpen(request, firstComment, isChunked: isChunked);
+            partSent.complete();
+          },
+        );
+        final NdgrTimeshiftClient client = NdgrTimeshiftClient();
+        addTearDown(client.dispose);
+        final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+
+        final Future<void> fetch = client.fetchPastComments(program.viewUri);
+        await partSent.future;
+        await client.stop();
+        await fetch.timeout(const Duration(seconds: 2));
+        expect(client.hasMore, isTrue);
+
+        await client.fetchMore(count: 500);
+
+        _expectAllCommentsOnce(client, progress);
+      });
+    }
   });
+}
+
+/// A finished program with two previous and two backward segments. The
+/// first request for `interruptedPath` is answered by `interrupt`, which gets
+/// the part of the segment that ends after its first comment. Every other
+/// request gets the whole segment.
+class _InterruptedProgram {
+  const _InterruptedProgram._(this.viewUri);
+
+  final Uri viewUri;
+
+  static const Set<String> commentTexts = <String>{
+    'previous1-a',
+    'previous1-b',
+    'previous2-a',
+    'previous2-b',
+    'backward1-a',
+    'backward1-b',
+    'backward2-a',
+  };
+
+  static Future<_InterruptedProgram> start({
+    required String interruptedPath,
+    required Future<void> Function(HttpRequest request, List<int> firstComment)
+    interrupt,
+  }) async {
+    final HttpServer server = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() async {
+      await server.close(force: true);
+    });
+
+    final Uri base = Uri(
+      scheme: 'http',
+      host: server.address.host,
+      port: server.port,
+    );
+    List<int> comment(String text) =>
+        _encodeChunkedMessage(id: text, content: text);
+    final Map<String, List<int>> segments = <String, List<int>>{
+      for (final String name in <String>['previous1', 'previous2'])
+        '/$name': <int>[
+          ..._delimit(comment('$name-a')),
+          ..._delimit(comment('$name-b')),
+        ],
+      '/backward1': _encodePackedSegment(<List<int>>[
+        comment('backward1-a'),
+        comment('backward1-b'),
+      ], nextUri: base.replace(path: '/backward2').toString()),
+      '/backward2': _encodePackedSegment(<List<int>>[comment('backward2-a')]),
+    };
+    final List<int> entries = <int>[
+      ..._delimit(
+        _encodeChunkedEntryBackward(
+          backwardSegmentUri: base.replace(path: '/backward1').toString(),
+        ),
+      ),
+      for (final String path in <String>['/previous1', '/previous2'])
+        ..._delimit(
+          _encodeChunkedEntryPrevious(
+            previousUri: base.replace(path: path).toString(),
+          ),
+        ),
+    ];
+
+    bool interrupted = false;
+    server.listen((HttpRequest request) async {
+      final String path = request.uri.path;
+      if (path == '/view') {
+        request.response.add(
+          request.uri.queryParameters['at'] == 'now'
+              ? _delimit(_encodeChunkedEntryNext(at: 1700000000))
+              : entries,
+        );
+        await request.response.close();
+        return;
+      }
+
+      final List<int> body = segments[path]!;
+      if (path == interruptedPath && !interrupted) {
+        interrupted = true;
+        final List<int> comment1 = comment('${path.substring(1)}-a');
+        await interrupt(
+          request,
+          path.startsWith('/previous')
+              ? _delimit(comment1)
+              : _encodePackedSegment(<List<int>>[comment1]),
+        );
+        return;
+      }
+      request.response.add(body);
+      await request.response.close();
+    });
+
+    return _InterruptedProgram._(base.replace(path: '/view'));
+  }
+}
+
+/// Sends [bytes] as the start of a longer body, and returns the connection,
+/// which stays open.
+Future<Socket> _sendAndKeepOpen(
+  HttpRequest request,
+  List<int> bytes, {
+  bool isChunked = true,
+}) async {
+  if (!isChunked) {
+    request.response.headers.chunkedTransferEncoding = false;
+    request.response.persistentConnection = false;
+  }
+  final Socket socket = await request.response.detachSocket();
+  addTearDown(socket.destroy);
+  if (isChunked) {
+    socket.write('${bytes.length.toRadixString(16)}\r\n');
+  }
+  socket.add(bytes);
+  if (isChunked) {
+    socket.write('\r\n');
+  }
+  await socket.flush();
+  return socket;
+}
+
+List<NdgrTimeshiftEvent> _recordProgress(NdgrTimeshiftClient client) {
+  final List<NdgrTimeshiftEvent> progress = <NdgrTimeshiftEvent>[];
+  final StreamSubscription<NdgrTimeshiftEvent> subscription = client.events
+      .listen((NdgrTimeshiftEvent event) {
+        if (event.type == NdgrTimeshiftEventType.progress) {
+          progress.add(event);
+        }
+      });
+  addTearDown(subscription.cancel);
+  return progress;
+}
+
+void _expectAllCommentsOnce(
+  NdgrTimeshiftClient client,
+  List<NdgrTimeshiftEvent> progress,
+) {
+  final List<String?> texts = <String?>[
+    for (final NdgrTimeshiftEvent event in progress)
+      for (final AppMessage message in event.messages!) message.content,
+  ];
+  expect(texts, unorderedEquals(_InterruptedProgram.commentTexts));
+  expect(progress.last.fetchedCount, texts.length);
+  expect(client.totalFetched, texts.length);
+  expect(client.hasMore, isFalse);
 }
 
 // --- Protobuf encoding helpers ---
