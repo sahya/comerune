@@ -502,7 +502,7 @@ final class ConnectionStrings {
 
   /// 通信のせいとは限らないが、再接続ボタンで回復し得るときの誘導文
   /// （末尾に連結して使用する）。
-  String get retryGuidance => '再接続ボタンで再試行できます。';
+  String get retryGuidance => '再接続ボタンで再開できます。';
 
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
   String get nonRetryableNotice => '再接続しても解消しません。';
@@ -525,10 +525,14 @@ final class ConnectionStrings {
 
   /// サーバーが、アプリの知らない理由で接続を切ったとき（Issue #1037）。
   /// 自動では再接続しないが、手動ではできるので、[retryGuidance] を添える。
-  String get unknownDisconnectReason => 'サーバーから切断されました（理由不明）';
+  /// 合わせて 4 秒で読み終えられる長さにするため、理由が分からないことは
+  /// 書かない。利用者が次にすることは変わらない。
+  String get unknownDisconnectReason => 'サーバーから切断されました';
 
-  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。
-  String get unknownDisconnectReasonSpeech => 'サーバーから切断されました。再接続ボタンで再開できます。';
+  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。同じ出来事だと
+  /// 分かるように、画面と同じ言葉にする。
+  String get unknownDisconnectReasonSpeech =>
+      '$unknownDisconnectReason。$retryGuidance';
 
   /// 番組が見つからないときのダイアログのタイトル。
   ///

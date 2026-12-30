@@ -1517,7 +1517,7 @@ void main() {
           // The notice covers the reconnect button that it asks to press.
           (
             ConnectionErrorCode.unknownDisconnectReason,
-            'サーバーから切断されました（理由不明） 再接続ボタンで再試行できます。',
+            'サーバーから切断されました 再接続ボタンで再開できます。',
             4,
           ),
           for (final ConnectionErrorCode code in <ConnectionErrorCode>[
@@ -1843,7 +1843,7 @@ void main() {
           whileAway: () =>
               supervisor.fail(ConnectionErrorCode.unknownDisconnectReason),
         );
-        expect(find.textContaining('再接続ボタンで再試行できます。'), findsOneWidget);
+        expect(find.textContaining('再接続ボタンで再開できます。'), findsOneWidget);
         await leaveAndReturn(tester);
         expect(reconnectCalls, 0);
         expect(supervisor.status, ConnectionStatus.failed);

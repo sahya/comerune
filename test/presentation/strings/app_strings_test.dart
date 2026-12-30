@@ -119,7 +119,7 @@ void main() {
     test('再試行誘導文と非再試行案内文が既定ロケールで固定される', () {
       // Issue #639 cause 3: UI が isRetryable に応じて切り替える案内文。
       // バイト完全一致を維持し、既存 Snackbar のリグレッションを防ぐ。
-      expect(AppStrings.connection.retryGuidance, '再接続ボタンで再試行できます。');
+      expect(AppStrings.connection.retryGuidance, '再接続ボタンで再開できます。');
       expect(AppStrings.connection.nonRetryableNotice, '再接続しても解消しません。');
     });
 
@@ -132,14 +132,27 @@ void main() {
       expect(AppStrings.timeshift.unavailableFailedBody, startsWith(check));
     });
 
-    test('通信の失敗の案内は、4 秒で読み終えられる長さにする', () {
-      // 1 秒に 7 文字（1 分に 420 文字）を目安にする。
+    test('理由の分からない切断は、画面と読み上げで同じ言葉を使う', () {
       expect(
-        '${AppStrings.connection.connectFailed} '
-                '${AppStrings.connection.connectionFailureGuidance}'
-            .length,
-        lessThanOrEqualTo(4 * 7),
+        AppStrings.connection.unknownDisconnectReasonSpeech,
+        'サーバーから切断されました。再接続ボタンで再開できます。',
       );
+    });
+
+    test('4 秒だけ出す案内は、その間に読み終えられる長さにする', () {
+      // 1 秒に 7 文字（1 分に 420 文字）を目安にする。
+      for (final (String reason, String guidance) in <(String, String)>[
+        (
+          AppStrings.connection.connectFailed,
+          AppStrings.connection.connectionFailureGuidance,
+        ),
+        (
+          AppStrings.connection.unknownDisconnectReason,
+          AppStrings.connection.retryGuidance,
+        ),
+      ]) {
+        expect('$reason $guidance'.length, lessThanOrEqualTo(4 * 7));
+      }
     });
 
     test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
