@@ -3754,6 +3754,9 @@ void main() {
       }
 
       final Finder endButton = find.byKey(const Key('end-broadcast-button'));
+      final Finder autoExtendToggle = find.byKey(
+        const Key('auto-extend-broadcast-toggle'),
+      );
 
       testWidgets('offers the broadcaster actions once it is on air', (
         WidgetTester tester,
@@ -3763,6 +3766,7 @@ void main() {
         await openMenu(tester);
         expect(find.byKey(const Key('comment-search-button')), findsOneWidget);
         expect(endButton, findsNothing);
+        expect(autoExtendToggle, findsNothing);
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump(const Duration(seconds: 1));
 
@@ -3835,6 +3839,7 @@ void main() {
             await open(tester);
         for (final FollowProgram program in <FollowProgram>[
           started.copyWith(status: ProgramStatus.test),
+          started.copyWith(status: ProgramStatus.ended),
           FollowProgram(
             programId: 'lv200',
             title: '別の自分の放送',
@@ -3847,6 +3852,7 @@ void main() {
           await tester.pump(const Duration(seconds: 65));
           await openMenu(tester);
           expect(endButton, findsNothing, reason: program.programId);
+          expect(autoExtendToggle, findsNothing, reason: program.programId);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }
@@ -3893,6 +3899,7 @@ void main() {
         Future<void> expectEndButton(Matcher matcher) async {
           await openMenu(tester);
           expect(endButton, matcher);
+          expect(autoExtendToggle, matcher);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }

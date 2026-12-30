@@ -703,9 +703,7 @@ class AppSettings {
   /// 延長するかどうか。
   ///
   /// 既定 `false`（オプトイン）。配信者向け AppBar オーバーフロー
-  /// メニュー内の Switch から切り替える。Timer 動作の実装は
-  /// 続編 Issue #876 で行うため、PR1 範囲ではこのフラグは「Switch の
-  /// 表示状態」を保持するだけで behavior には反映されない。
+  /// メニュー内の Switch から切り替える。次の放送にも引き継がれる。
   final bool autoExtendBroadcastEnabled;
 
   /// Returns a list of lower-cased NG word pattern strings for filtering.

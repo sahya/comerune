@@ -340,14 +340,8 @@ void main() {
       await _unmount(tester);
     });
 
-    testWidgets('a build that hides the switch does not extend, even when the '
-        'imported setting is ON (Issue #888)', (WidgetTester tester) async {
-      expect(
-        AppSettings.fromJson(const <String, dynamic>{
-          'autoExtendBroadcastEnabled': true,
-        }).autoExtendBroadcastEnabled,
-        isTrue,
-      );
+    testWidgets('a setting that is ON from before is told, and can be switched '
+        'OFF (Issue #888)', (WidgetTester tester) async {
       final _RecordingBroadcastControlRepository repo =
           _RecordingBroadcastControlRepository();
       final List<AppMessage> messages = <AppMessage>[];
@@ -356,20 +350,29 @@ void main() {
         _buildStreamingSupervisor(),
         repo,
         onAutoExtendSystemMessage: messages.add,
-        isAutoExtendAvailable: false,
       );
-      await tester.pump(_untilDue);
-      await tester.pump();
-
-      expect(repo.extendCalls, isEmpty);
-      expect(messages, isEmpty);
-      expect(find.byKey(const Key('auto-extend-problem-notice')), findsNothing);
+      await tester.pump(Duration.zero);
+      expect(messages.single.content, startsWith('自動延長は ON です。'));
 
       await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('放送を延長'), findsOneWidget);
-      expect(find.text('自動延長'), findsNothing);
+      final Finder toggle = find.byKey(
+        const Key('auto-extend-broadcast-toggle'),
+      );
+      final Finder toggleSwitch = find.descendant(
+        of: toggle,
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(toggleSwitch).value, isTrue);
+
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(tester.widget<Switch>(toggleSwitch).value, isFalse);
+      await tester.pump(_untilDue);
+      await tester.pump();
+      expect(repo.extendCalls, isEmpty);
+      expect(messages, hasLength(1));
 
       await _unmount(tester);
     });
@@ -442,7 +445,6 @@ void main() {
         ConnectionSupervisor supervisor,
         BroadcastControlRepository repository, {
         bool areAlertsEnabled = true,
-        bool isAutoExtendAvailable = true,
         List<AppMessage>? messages,
       }) async {
         isServiceRunning = ValueNotifier<bool>(true);
@@ -457,7 +459,6 @@ void main() {
           supervisor,
           repository,
           onAutoExtendSystemMessage: messages?.add,
-          isAutoExtendAvailable: isAutoExtendAvailable,
           autoExtendBackground: background,
         );
         await tester.pump(Duration.zero);
@@ -633,27 +634,6 @@ void main() {
         expect(find.text('この画面の表示中だけ動きます'), findsOneWidget);
         await close(tester);
       });
-
-      testWidgets('does nothing in a build that hides the switch', (
-        WidgetTester tester,
-      ) async {
-        final _RecordingBroadcastControlRepository repo =
-            _RecordingBroadcastControlRepository();
-        await openInBackground(
-          tester,
-          _buildStreamingSupervisor(),
-          repo,
-          isAutoExtendAvailable: false,
-        );
-        await tester.pump(_untilDue);
-        isServiceRunning.value = false;
-        _showApp(tester);
-
-        expect(repo.extendCalls, isEmpty);
-        expect(alerts.shown, isEmpty);
-        expect(alerts.cancelCount, 0);
-        await close(tester);
-      });
     });
 
     testWidgets(
@@ -774,7 +754,6 @@ Widget _buildScreen({
   void Function(AppMessage message)? onAutoExtendSystemMessage,
   DateTime? endAt,
   bool autoExtendBroadcastEnabled = false,
-  bool isAutoExtendAvailable = true,
   AutoExtendBackground? autoExtendBackground,
 }) {
   return MaterialApp(
@@ -793,7 +772,6 @@ Widget _buildScreen({
       broadcastControlRepository: broadcastControlRepository,
       broadcastExtensionGuard: broadcastExtensionGuard,
       autoExtendBroadcastEnabled: autoExtendBroadcastEnabled,
-      isAutoExtendAvailable: isAutoExtendAvailable,
       autoExtendBackground: autoExtendBackground,
     ),
   );
@@ -823,7 +801,6 @@ Future<void> _pumpBroadcasterScreen(
   ConnectionSupervisor supervisor,
   BroadcastControlRepository repository, {
   void Function(AppMessage message)? onAutoExtendSystemMessage,
-  bool isAutoExtendAvailable = true,
   AutoExtendBackground? autoExtendBackground,
 }) async {
   final DateTime endAt = DateTime.now().add(const Duration(minutes: 6));
@@ -835,7 +812,6 @@ Future<void> _pumpBroadcasterScreen(
       endAt: endAt,
       autoExtendBroadcastEnabled: true,
       onAutoExtendSystemMessage: onAutoExtendSystemMessage,
-      isAutoExtendAvailable: isAutoExtendAvailable,
       autoExtendBackground: autoExtendBackground,
     ),
   );
