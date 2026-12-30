@@ -426,44 +426,47 @@ void main() {
       repository.dispose();
     });
 
-    test('extracts icon from tool endpoint using provider ID fallback', () async {
-      final _FakeHttpClient httpClient = _FakeHttpClient();
-      httpClient.queuedResponses.addAll(<_FakeResponseConfig>[
-        _FakeResponseConfig(statusCode: 404, body: ''),
-        _FakeResponseConfig(
-          statusCode: 200,
-          body: jsonEncode(<String, Object?>{
-            'data': <Object?>[
-              <String, Object?>{
-                'nicoliveProgramId': 'lv777000222',
-                'title': 'Tool Fallback Icon',
-                'status': 'onAir',
-                'supplier': <String, Object?>{
-                  'name': 'Tool Supplier',
-                  'programProviderId': 99999999,
+    test(
+      'extracts icon from tool endpoint using provider ID fallback',
+      () async {
+        final _FakeHttpClient httpClient = _FakeHttpClient();
+        httpClient.queuedResponses.addAll(<_FakeResponseConfig>[
+          _FakeResponseConfig(statusCode: 404, body: ''),
+          _FakeResponseConfig(
+            statusCode: 200,
+            body: jsonEncode(<String, Object?>{
+              'data': <Object?>[
+                <String, Object?>{
+                  'nicoliveProgramId': 'lv777000222',
+                  'title': 'Tool Fallback Icon',
+                  'status': 'onAir',
+                  'supplier': <String, Object?>{
+                    'name': 'Tool Supplier',
+                    'programProviderId': 99999999,
+                  },
                 },
-              },
-            ],
-          }),
-        ),
-      ]);
+              ],
+            }),
+          ),
+        ]);
 
-      final MyProgramRepository repository = MyProgramRepository(
-        httpClient: httpClient,
-      );
+        final MyProgramRepository repository = MyProgramRepository(
+          httpClient: httpClient,
+        );
 
-      final result = await repository.fetchOwnProgram(
-        userSession: 'test_session',
-      );
+        final result = await repository.fetchOwnProgram(
+          userSession: 'test_session',
+        );
 
-      expect(result, isNotNull);
-      expect(
-        result!.providerIconUrl,
-        'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/9999/99999999.jpg',
-      );
+        expect(result, isNotNull);
+        expect(
+          result!.providerIconUrl,
+          'https://secure-dcdn.cdn.nimg.jp/nicoaccount/usericon/9999/99999999.jpg',
+        );
 
-      repository.dispose();
-    });
+        repository.dispose();
+      },
+    );
 
     test('returns null when response has no data field', () async {
       final _FakeHttpClient httpClient = _FakeHttpClient();

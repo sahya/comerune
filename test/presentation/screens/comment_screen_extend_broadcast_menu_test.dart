@@ -40,9 +40,9 @@ void main() {
       await tester.pumpWidget(_buildScreen(supervisor: supervisor));
       await tester.pumpAndSettle();
 
-      final CommentScreenTestAccess access =
-          tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-              as CommentScreenTestAccess;
+      final CommentScreenTestAccess access = tester.state<State<CommentScreen>>(
+        find.byType(CommentScreen),
+      ) as CommentScreenTestAccess;
       access.setBroadcasterForTesting(isBroadcaster: true);
       await tester.pumpAndSettle();
 
@@ -150,12 +150,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-              as CommentScreenTestAccess)
-          .setBroadcasterForTesting(
-            isBroadcaster: true,
-            userSession: 'session-abc',
-          );
+      (tester.state<State<CommentScreen>>(
+        find.byType(CommentScreen),
+      ) as CommentScreenTestAccess).setBroadcasterForTesting(
+        isBroadcaster: true,
+        userSession: 'session-abc',
+      );
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -195,12 +195,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-xyz',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -323,11 +323,10 @@ void main() {
             ),
           ),
           guard: BroadcastExtensionGuard(
-            readProgramInfo:
-                ({
-                  required String programId,
-                  required String userSession,
-                }) async => throw StateError('unreadable'),
+            readProgramInfo: ({
+              required String programId,
+              required String userSession,
+            }) async => throw StateError('unreadable'),
           )..noteEndAt('lv345678901', endAt),
         );
         if (minutes != kExtendBroadcastDefaultMinutes) {
@@ -383,9 +382,10 @@ void main() {
     ) async {
       final DateTime endAt = DateTime.utc(2026, 1, 1, 13);
       final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
-        readProgramInfo:
-            ({required String programId, required String userSession}) async =>
-                throw StateError('unreadable'),
+        readProgramInfo: ({
+          required String programId,
+          required String userSession,
+        }) async => throw StateError('unreadable'),
       )..noteEndAt('lv345678901', endAt);
       final _RecordingBroadcastControlRepository repo =
           _RecordingBroadcastControlRepository();
@@ -524,9 +524,9 @@ Future<void> _openExtendDialog(
     ),
   );
   await tester.pumpAndSettle();
-  (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-          as CommentScreenTestAccess)
-      .setBroadcasterForTesting(isBroadcaster: true);
+  (tester.state<State<CommentScreen>>(
+    find.byType(CommentScreen),
+  ) as CommentScreenTestAccess).setBroadcasterForTesting(isBroadcaster: true);
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
   await tester.pumpAndSettle();

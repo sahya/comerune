@@ -209,9 +209,8 @@ class UserDetailSheet extends StatelessWidget {
             Text(
               AppStrings.userDetailSheet.userNicknameLine(nickname!),
               key: const Key('user-detail-nickname'),
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
             ),
           if (resolvedUserName != null)
             Text(

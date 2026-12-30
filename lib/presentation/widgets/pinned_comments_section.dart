@@ -267,9 +267,8 @@ class PinnedCommentRow extends StatelessWidget {
         beginAt: beginAt,
         showCommentNo: showCommentNo,
       );
-      final TextStyle matchStyle = searchMatchStyle(
-        context,
-      ).copyWith(fontSize: fontSize);
+      final TextStyle matchStyle = searchMatchStyle(context)
+          .copyWith(fontSize: fontSize);
       return Text.rich(
         TextSpan(
           children: <InlineSpan>[
@@ -399,9 +398,8 @@ class PinnedCommentRow extends StatelessWidget {
     // the dimming would fight a high-contrast highlight swatch.
     Widget bodyText;
     if (hasQuery && matchedSubcategory == null) {
-      final TextStyle matchStyle = searchMatchStyle(
-        context,
-      ).copyWith(fontSize: fontSize);
+      final TextStyle matchStyle = searchMatchStyle(context)
+          .copyWith(fontSize: fontSize);
       bodyText = Text.rich(
         TextSpan(
           children: buildHighlightedContent(

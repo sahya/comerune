@@ -56,9 +56,8 @@ void main() {
         'voicevoxSpeaker': 42,
         'commentFontSize': 20,
       };
-      final String jsonString = const JsonEncoder.withIndent(
-        '  ',
-      ).convert(json);
+      final String jsonString = const JsonEncoder.withIndent('  ')
+          .convert(json);
 
       final AppSettings imported = await store.importFromJson(jsonString);
 
@@ -177,44 +176,38 @@ void main() {
       },
     );
 
-    test(
-      'importing a legacy export without the new toggle keys leaves them at false',
-      () async {
-        // Simulates a settings.json produced by a pre-#614 build, which does
-        // not contain any of the four new keys. The new fields must default
-        // to false so that the conservative pre-#614 behavior (preset
-        // categories block both display and speech) is preserved.
-        final Map<String, dynamic> legacyJson = <String, dynamic>{
-          '_version': 1,
-          'themeMode': 'dark',
-          'voicevoxSpeaker': 99,
-        };
-        final String legacyJsonString = const JsonEncoder.withIndent(
-          '  ',
-        ).convert(legacyJson);
+    test('importing a legacy export without the new toggle keys leaves them at false', () async {
+      // Simulates a settings.json produced by a pre-#614 build, which does
+      // not contain any of the four new keys. The new fields must default
+      // to false so that the conservative pre-#614 behavior (preset
+      // categories block both display and speech) is preserved.
+      final Map<String, dynamic> legacyJson = <String, dynamic>{
+        '_version': 1,
+        'themeMode': 'dark',
+        'voicevoxSpeaker': 99,
+      };
+      final String legacyJsonString = const JsonEncoder.withIndent('  ')
+          .convert(legacyJson);
 
-        final AppSettings imported = await store.importFromJson(
-          legacyJsonString,
-        );
+      final AppSettings imported = await store.importFromJson(legacyJsonString);
 
-        expect(imported.showViolentComment, isFalse);
-        expect(imported.showSexualComment, isFalse);
-        expect(imported.showDiscriminationComment, isFalse);
-        expect(imported.showMinorsRelatedComment, isFalse);
-        // Sanity: unrelated fields still applied.
-        expect(imported.themeMode, AppThemeMode.dark);
-        expect(imported.voicevoxSpeaker, 99);
+      expect(imported.showViolentComment, isFalse);
+      expect(imported.showSexualComment, isFalse);
+      expect(imported.showDiscriminationComment, isFalse);
+      expect(imported.showMinorsRelatedComment, isFalse);
+      // Sanity: unrelated fields still applied.
+      expect(imported.themeMode, AppThemeMode.dark);
+      expect(imported.voicevoxSpeaker, 99);
 
-        // Re-loading from the same prefs must keep them at false.
-        // (`importFromJson` persists all fields including the defaulted
-        // toggles, so the keys are written but the value is false.)
-        final AppSettings reloaded = await store.load();
-        expect(reloaded.showViolentComment, isFalse);
-        expect(reloaded.showSexualComment, isFalse);
-        expect(reloaded.showDiscriminationComment, isFalse);
-        expect(reloaded.showMinorsRelatedComment, isFalse);
-      },
-    );
+      // Re-loading from the same prefs must keep them at false.
+      // (`importFromJson` persists all fields including the defaulted
+      // toggles, so the keys are written but the value is false.)
+      final AppSettings reloaded = await store.load();
+      expect(reloaded.showViolentComment, isFalse);
+      expect(reloaded.showSexualComment, isFalse);
+      expect(reloaded.showDiscriminationComment, isFalse);
+      expect(reloaded.showMinorsRelatedComment, isFalse);
+    });
 
     test('roundtrip preserves commentSortOrder (#774)', () async {
       final AppSettings original = AppSettings.defaults.copyWith(
@@ -244,9 +237,8 @@ void main() {
         '_version': 1,
         'themeMode': 'dark',
       };
-      final String legacyJsonString = const JsonEncoder.withIndent(
-        '  ',
-      ).convert(legacyJson);
+      final String legacyJsonString = const JsonEncoder.withIndent('  ')
+          .convert(legacyJson);
 
       final AppSettings imported = await store.importFromJson(legacyJsonString);
 
@@ -406,61 +398,54 @@ void main() {
       },
     );
 
-    test(
-      'removes previous timestamped exports in the temp directory on next export',
-      () async {
-        // 複数の stale タイムスタンプ付きファイルを並べて、cleanup が
-        // 全てを削除することを確認する。
-        final List<File> strays = <File>[
-          File(
-            '${tempDir.path}${Platform.pathSeparator}'
-            'comerune-settings_20250101_120000.json',
-          ),
-          File(
-            '${tempDir.path}${Platform.pathSeparator}'
-            'comerune-settings_20251231_235959.json',
-          ),
-          File(
-            '${tempDir.path}${Platform.pathSeparator}'
-            'comerune-settings_20260101_000000.json',
-          ),
-        ];
-        for (final File f in strays) {
-          await f.writeAsString('{"stale": true}');
-          expect(f.existsSync(), isTrue);
-        }
+    test('removes previous timestamped exports in the temp directory on next export', () async {
+      // 複数の stale タイムスタンプ付きファイルを並べて、cleanup が
+      // 全てを削除することを確認する。
+      final List<File> strays = <File>[
+        File(
+          '${tempDir.path}${Platform.pathSeparator}'
+          'comerune-settings_20250101_120000.json',
+        ),
+        File(
+          '${tempDir.path}${Platform.pathSeparator}'
+          'comerune-settings_20251231_235959.json',
+        ),
+        File(
+          '${tempDir.path}${Platform.pathSeparator}'
+          'comerune-settings_20260101_000000.json',
+        ),
+      ];
+      for (final File f in strays) {
+        await f.writeAsString('{"stale": true}');
+        expect(f.existsSync(), isTrue);
+      }
 
-        // 無関係な他ファイルは消されないことも確認する。
-        final File unrelated = File(
-          '${tempDir.path}${Platform.pathSeparator}other-file.json',
-        );
-        await unrelated.writeAsString('{"keep": true}');
+      // 無関係な他ファイルは消されないことも確認する。
+      final File unrelated = File(
+        '${tempDir.path}${Platform.pathSeparator}other-file.json',
+      );
+      await unrelated.writeAsString('{"keep": true}');
 
-        // 新しいタイムスタンプで書き出す。
-        await withClock(Clock.fixed(DateTime(2026, 4, 18, 0, 1, 23)), () async {
-          await store.writeExportToTempFile();
-        });
+      // 新しいタイムスタンプで書き出す。
+      await withClock(Clock.fixed(DateTime(2026, 4, 18, 0, 1, 23)), () async {
+        await store.writeExportToTempFile();
+      });
 
-        final List<String> names = tempDir
-            .listSync()
-            .whereType<File>()
-            .map((File f) => f.uri.pathSegments.last)
-            .toList();
+      final List<String> names = tempDir
+          .listSync()
+          .whereType<File>()
+          .map((File f) => f.uri.pathSegments.last)
+          .toList();
 
-        expect(
-          names.where(SettingsExport.timestampedFileNamePattern.hasMatch),
-          <String>['comerune-settings_20260418_000123.json'],
-        );
-        for (final File f in strays) {
-          expect(
-            f.existsSync(),
-            isFalse,
-            reason: '${f.path} should be removed',
-          );
-        }
-        expect(unrelated.existsSync(), isTrue);
-      },
-    );
+      expect(
+        names.where(SettingsExport.timestampedFileNamePattern.hasMatch),
+        <String>['comerune-settings_20260418_000123.json'],
+      );
+      for (final File f in strays) {
+        expect(f.existsSync(), isFalse, reason: '${f.path} should be removed');
+      }
+      expect(unrelated.existsSync(), isTrue);
+    });
 
     test(
       'writes a new timestamped file even when a previous one exists',
@@ -483,9 +468,9 @@ void main() {
           secondPath!.endsWith('comerune-settings_20260418_000245.json'),
           isTrue,
         );
-        final Map<String, dynamic> decoded =
-            jsonDecode(await File(secondPath!).readAsString())
-                as Map<String, dynamic>;
+        final Map<String, dynamic> decoded = jsonDecode(
+          await File(secondPath!).readAsString(),
+        ) as Map<String, dynamic>;
         expect(decoded['debugMode'], isTrue);
       },
     );

@@ -42,16 +42,13 @@ void main() {
         expect((reason as AndroidTtsFailed).detail, 'TTS speak timed out');
       });
 
-      test(
-        'returns AndroidTtsFailed with stripped detail when only a colon (no space)',
-        () {
-          final SpeechFailureReason? reason = SpeechFailureReason.fromMessage(
-            'android_tts_failed:io error',
-          );
-          expect(reason, isA<AndroidTtsFailed>());
-          expect((reason as AndroidTtsFailed).detail, 'io error');
-        },
-      );
+      test('returns AndroidTtsFailed with stripped detail when only a colon (no space)', () {
+        final SpeechFailureReason? reason = SpeechFailureReason.fromMessage(
+          'android_tts_failed:io error',
+        );
+        expect(reason, isA<AndroidTtsFailed>());
+        expect((reason as AndroidTtsFailed).detail, 'io error');
+      });
 
       test(
         'returns AndroidTtsFailed with empty detail for the bare prefix',

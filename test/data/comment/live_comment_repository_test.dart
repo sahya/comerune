@@ -478,58 +478,55 @@ void main() {
     });
 
     group('defensive input validation', () {
-      test(
-        'rejects user_session containing CR / LF / NUL (header injection)',
-        () async {
-          for (final String poison in <String>[
-            'valid\r\nX-Injected: 1',
-            'valid\nfoo',
-            'valid\r',
-            'bad\u0000byte',
-          ]) {
-            final _FakeHttpClient httpClient = _FakeHttpClient();
-            final LiveCommentRepository repository = LiveCommentRepository(
-              httpClient: httpClient,
-            );
+      test('rejects user_session containing CR / LF / NUL (header injection)', () async {
+        for (final String poison in <String>[
+          'valid\r\nX-Injected: 1',
+          'valid\nfoo',
+          'valid\r',
+          'bad\u0000byte',
+        ]) {
+          final _FakeHttpClient httpClient = _FakeHttpClient();
+          final LiveCommentRepository repository = LiveCommentRepository(
+            httpClient: httpClient,
+          );
 
-            final String caseLabel =
-                'poisoned session: '
-                '${poison.codeUnits.map((int c) => '0x${c.toRadixString(16)}').toList()}';
+          final String caseLabel =
+              'poisoned session: '
+              '${poison.codeUnits.map((int c) => '0x${c.toRadixString(16)}').toList()}';
 
-            final CommentPostResult opResult = await repository
-                .postOperatorComment(
-                  programId: 'lv123',
-                  userSession: poison,
-                  text: 'hi',
-                );
-            expect(opResult.success, isFalse, reason: caseLabel);
-            expect(
-              opResult.errorCode,
-              CommentPostErrorCode.malformedInput,
-              reason: caseLabel,
-            );
+          final CommentPostResult opResult = await repository
+              .postOperatorComment(
+                programId: 'lv123',
+                userSession: poison,
+                text: 'hi',
+              );
+          expect(opResult.success, isFalse, reason: caseLabel);
+          expect(
+            opResult.errorCode,
+            CommentPostErrorCode.malformedInput,
+            reason: caseLabel,
+          );
 
-            final CommentPostResult normalResult = await repository
-                .postNormalComment(
-                  programId: 'lv123',
-                  userSession: poison,
-                  text: 'hi',
-                  vpos: 0,
-                );
-            expect(normalResult.success, isFalse, reason: caseLabel);
-            expect(
-              normalResult.errorCode,
-              CommentPostErrorCode.malformedInput,
-              reason: caseLabel,
-            );
+          final CommentPostResult normalResult = await repository
+              .postNormalComment(
+                programId: 'lv123',
+                userSession: poison,
+                text: 'hi',
+                vpos: 0,
+              );
+          expect(normalResult.success, isFalse, reason: caseLabel);
+          expect(
+            normalResult.errorCode,
+            CommentPostErrorCode.malformedInput,
+            reason: caseLabel,
+          );
 
-            // No HTTP request should reach the fake client.
-            expect(httpClient.requests, isEmpty, reason: caseLabel);
+          // No HTTP request should reach the fake client.
+          expect(httpClient.requests, isEmpty, reason: caseLabel);
 
-            repository.dispose();
-          }
-        },
-      );
+          repository.dispose();
+        }
+      });
 
       test('rejects malformed programId values (path injection)', () async {
         for (final String malformed in <String>[

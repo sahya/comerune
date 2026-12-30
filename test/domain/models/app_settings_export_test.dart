@@ -206,9 +206,8 @@ void main() {
 
     test('roundtrip via JSON string', () {
       const AppSettings original = AppSettings.defaults;
-      final String jsonString = const JsonEncoder.withIndent(
-        '  ',
-      ).convert(original.toJson());
+      final String jsonString = const JsonEncoder.withIndent('  ')
+          .convert(original.toJson());
       final AppSettings restored = AppSettings.fromJsonString(jsonString);
 
       expect(restored.themeMode, original.themeMode);
@@ -661,19 +660,14 @@ void main() {
         expect(AppSettings.defaults.autoExtendBroadcastEnabled, isFalse);
       });
 
-      test(
-        'fromJson without autoExtendBroadcastEnabled key falls back to default (false)',
-        () {
-          final AppSettings restored = AppSettings.fromJson(
-            <String, dynamic>{},
-          );
-          expect(
-            restored.autoExtendBroadcastEnabled,
-            AppSettings.defaults.autoExtendBroadcastEnabled,
-          );
-          expect(restored.autoExtendBroadcastEnabled, isFalse);
-        },
-      );
+      test('fromJson without autoExtendBroadcastEnabled key falls back to default (false)', () {
+        final AppSettings restored = AppSettings.fromJson(<String, dynamic>{});
+        expect(
+          restored.autoExtendBroadcastEnabled,
+          AppSettings.defaults.autoExtendBroadcastEnabled,
+        );
+        expect(restored.autoExtendBroadcastEnabled, isFalse);
+      });
 
       test('toJson → fromJson round-trip preserves true', () {
         final AppSettings original = AppSettings.defaults.copyWith(
@@ -695,18 +689,15 @@ void main() {
         expect(restored.autoExtendBroadcastEnabled, isFalse);
       });
 
-      test(
-        'fromJson with non-bool autoExtendBroadcastEnabled falls back to default',
-        () {
-          final AppSettings result = AppSettings.fromJson(<String, dynamic>{
-            'autoExtendBroadcastEnabled': 'yes',
-          });
-          expect(
-            result.autoExtendBroadcastEnabled,
-            AppSettings.defaults.autoExtendBroadcastEnabled,
-          );
-        },
-      );
+      test('fromJson with non-bool autoExtendBroadcastEnabled falls back to default', () {
+        final AppSettings result = AppSettings.fromJson(<String, dynamic>{
+          'autoExtendBroadcastEnabled': 'yes',
+        });
+        expect(
+          result.autoExtendBroadcastEnabled,
+          AppSettings.defaults.autoExtendBroadcastEnabled,
+        );
+      });
 
       test('fromJsonString with legacy JSON (no key) does not throw', () {
         const String legacyJson = '{"themeMode":"light"}';

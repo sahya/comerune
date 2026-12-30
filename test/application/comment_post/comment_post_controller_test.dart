@@ -44,20 +44,17 @@ void main() {
       );
     });
 
-    test(
-      'returns invisibleOnly for NBSP mixed with visible-length invisible chars',
-      () {
-        // ZWSP passes trim() (not considered whitespace) but is stripped by
-        // removeControlAndInvisibleChars, producing an invisibleOnly result.
-        expect(
-          CommentPostController.validateText(
-            text: '\u200B\u00AD',
-            asOperator: false,
-          ),
-          CommentValidationError.invisibleOnly,
-        );
-      },
-    );
+    test('returns invisibleOnly for NBSP mixed with visible-length invisible chars', () {
+      // ZWSP passes trim() (not considered whitespace) but is stripped by
+      // removeControlAndInvisibleChars, producing an invisibleOnly result.
+      expect(
+        CommentPostController.validateText(
+          text: '\u200B\u00AD',
+          asOperator: false,
+        ),
+        CommentValidationError.invisibleOnly,
+      );
+    });
 
     test('returns null for input with visible chars after sanitisation', () {
       expect(

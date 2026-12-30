@@ -27,8 +27,9 @@ class FakeBroadcastServer extends BroadcastControlRepository {
   Duration readLatency = Duration.zero;
   Duration latency = Duration.zero;
 
-  BroadcastControlResult Function(FakeBroadcastServer server) respond =
-      (FakeBroadcastServer s) => s.extendAndAccept();
+  BroadcastControlResult Function(FakeBroadcastServer server) respond = (
+    FakeBroadcastServer s,
+  ) => s.extendAndAccept();
 
   int reads = 0;
   final List<({String programId, String userSession, int minutes})> sends =

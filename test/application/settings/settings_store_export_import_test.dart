@@ -68,9 +68,9 @@ void main() {
             prefs: prefs,
             broadcasterNgStore: ngStore,
           );
-      final Map<String, dynamic> root =
-          jsonDecode(await settingsStore.exportAsJson())
-              as Map<String, dynamic>;
+      final Map<String, dynamic> root = jsonDecode(
+        await settingsStore.exportAsJson(),
+      ) as Map<String, dynamic>;
       final Map<String, dynamic> block =
           root[SharedPreferencesSettingsStore.exportBroadcasterNgKey]
               as Map<String, dynamic>;
@@ -97,9 +97,9 @@ void main() {
         final InMemorySharedPreferences prefs = InMemorySharedPreferences();
         final SharedPreferencesSettingsStore settingsStore =
             SharedPreferencesSettingsStore(prefs: prefs);
-        final Map<String, dynamic> root =
-            jsonDecode(await settingsStore.exportAsJson())
-                as Map<String, dynamic>;
+        final Map<String, dynamic> root = jsonDecode(
+          await settingsStore.exportAsJson(),
+        ) as Map<String, dynamic>;
         expect(
           root.containsKey(
             SharedPreferencesSettingsStore.exportBroadcasterNgKey,

@@ -331,47 +331,41 @@ void main() {
   });
 
   group('ExtensionServiceInvoker — exception boundary', () {
-    test(
-      'extension throws + no host: original Failure is preserved (not flattened to Unsupported)',
-      () async {
-        final ExtensionRegistry registry = _registryWith(
-          const _ThrowingExtension(),
-        );
+    test('extension throws + no host: original Failure is preserved (not flattened to Unsupported)', () async {
+      final ExtensionRegistry registry = _registryWith(
+        const _ThrowingExtension(),
+      );
 
-        final ExtensionResult<String> result =
-            await ExtensionServiceInvoker.invoke<_TestService, String>(
-              registry,
-              callExtension: _callExt,
-            );
+      final ExtensionResult<String> result =
+          await ExtensionServiceInvoker.invoke<_TestService, String>(
+            registry,
+            callExtension: _callExt,
+          );
 
-        expect(result, isA<ExtensionResultFailure<String>>());
-        expect(
-          (result as ExtensionResultFailure<String>).cause,
-          isA<_ExtensionBoom>(),
-        );
-      },
-    );
+      expect(result, isA<ExtensionResultFailure<String>>());
+      expect(
+        (result as ExtensionResultFailure<String>).cause,
+        isA<_ExtensionBoom>(),
+      );
+    });
 
-    test(
-      'extension throws + host returns Unsupported: extension Failure preserved',
-      () async {
-        final ExtensionRegistry registry = _registryWith(
-          const _ThrowingExtension(),
-        );
+    test('extension throws + host returns Unsupported: extension Failure preserved', () async {
+      final ExtensionRegistry registry = _registryWith(
+        const _ThrowingExtension(),
+      );
 
-        final ExtensionResult<String> result =
-            await ExtensionServiceInvoker.invoke<_TestService, String>(
-              registry,
-              callExtension: _callExt,
-              hostFallback: () async =>
-                  const ExtensionResultUnsupported<String>(),
-            );
+      final ExtensionResult<String> result =
+          await ExtensionServiceInvoker.invoke<_TestService, String>(
+            registry,
+            callExtension: _callExt,
+            hostFallback: () async =>
+                const ExtensionResultUnsupported<String>(),
+          );
 
-        // Both sides could not produce Ok; surface the Failure since
-        // it carries the most actionable diagnostic for the caller.
-        expect(result, isA<ExtensionResultFailure<String>>());
-      },
-    );
+      // Both sides could not produce Ok; surface the Failure since
+      // it carries the most actionable diagnostic for the caller.
+      expect(result, isA<ExtensionResultFailure<String>>());
+    });
 
     test(
       'extension Unsupported + host Unsupported: surfaces Unsupported',
@@ -422,24 +416,21 @@ void main() {
       },
     );
 
-    test(
-      'host fallback throwing on extensionFirstFallback fallback path is NOT caught',
-      () async {
-        // Extension is Unsupported -> falls through to host -> host throws.
-        final ExtensionRegistry registry = _registryWith(
-          const _UnsupportedExtension(),
-        );
+    test('host fallback throwing on extensionFirstFallback fallback path is NOT caught', () async {
+      // Extension is Unsupported -> falls through to host -> host throws.
+      final ExtensionRegistry registry = _registryWith(
+        const _UnsupportedExtension(),
+      );
 
-        await expectLater(
-          ExtensionServiceInvoker.invoke<_TestService, String>(
-            registry,
-            callExtension: _callExt,
-            hostFallback: () async => throw const _HostBoom(),
-          ),
-          throwsA(isA<_HostBoom>()),
-        );
-      },
-    );
+      await expectLater(
+        ExtensionServiceInvoker.invoke<_TestService, String>(
+          registry,
+          callExtension: _callExt,
+          hostFallback: () async => throw const _HostBoom(),
+        ),
+        throwsA(isA<_HostBoom>()),
+      );
+    });
 
     test('extensionOnly + extension throws: Failure preserved', () async {
       final ExtensionRegistry registry = _registryWith(

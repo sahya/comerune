@@ -5,11 +5,10 @@ import '../../domain/models/broadcast_control_result.dart';
 import '../../domain/models/follow_program.dart';
 
 /// Reads the program information from the server. Throws when it cannot.
-typedef BroadcastProgramInfoReader =
-    Future<ProgramInfo> Function({
-      required String programId,
-      required String userSession,
-    });
+typedef BroadcastProgramInfoReader = Future<ProgramInfo> Function({
+  required String programId,
+  required String userSession,
+});
 
 /// Remembers, for each program, the latest end time seen and the last
 /// extension that was sent, automatic or manual, so that one is not sent on

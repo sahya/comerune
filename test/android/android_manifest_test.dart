@@ -124,9 +124,9 @@ void main() {
         RegExp(r'<intent-filter\b.*?</intent-filter>', dotAll: true),
         '',
       );
-      final Iterable<String> metaDataTags = RegExp(
-        r'<meta-data\b[^>]*>',
-      ).allMatches(activityLevelSource).map((RegExpMatch m) => m.group(0)!);
+      final Iterable<String> metaDataTags = RegExp(r'<meta-data\b[^>]*>')
+          .allMatches(activityLevelSource)
+          .map((RegExpMatch m) => m.group(0)!);
       final bool hasFlag = metaDataTags.any(
         (String tag) =>
             tag.contains('android:name="flutter_deeplinking_enabled"') &&

@@ -239,9 +239,8 @@ void main() {
     test('reads legacy color-only (plain int) entries', () async {
       final Directory root = Directory(p.join(tempRoot.path, 'user_attributes'))
         ..createSync(recursive: true);
-      File(
-        p.join(root.path, 'b1.json'),
-      ).writeAsStringSync('{"u1": 4293212469, "_lastUsedAt": 1}');
+      File(p.join(root.path, 'b1.json'))
+          .writeAsStringSync('{"u1": 4293212469, "_lastUsedAt": 1}');
 
       final Map<String, int> colors = await store.loadColors('b1');
       expect(colors['u1'], 4293212469);
@@ -251,9 +250,8 @@ void main() {
     test('reads nickname-only entries', () async {
       final Directory root = Directory(p.join(tempRoot.path, 'user_attributes'))
         ..createSync(recursive: true);
-      File(
-        p.join(root.path, 'b1.json'),
-      ).writeAsStringSync('{"u1": {"n": "のみ"}, "_lastUsedAt": 1}');
+      File(p.join(root.path, 'b1.json'))
+          .writeAsStringSync('{"u1": {"n": "のみ"}, "_lastUsedAt": 1}');
 
       expect(await store.loadColors('b1'), isEmpty);
       expect((await store.loadNicknames('b1'))['u1'], 'のみ');
@@ -898,9 +896,9 @@ void main() {
         // no dangling index entries.
         final File indexFile = File(p.join(root.path, '_index.json'));
         expect(await indexFile.exists(), isTrue);
-        final List<String> index =
-            (json.decode(await indexFile.readAsString()) as List<dynamic>)
-                .cast<String>();
+        final List<String> index = (json.decode(
+          await indexFile.readAsString(),
+        ) as List<dynamic>).cast<String>();
 
         for (final String id in index) {
           expect(

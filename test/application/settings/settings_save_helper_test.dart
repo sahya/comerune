@@ -49,25 +49,26 @@ void main() {
         inner: inner,
       );
 
-      final List<AppSettings> saved =
-          await Future.wait<AppSettings>(<Future<AppSettings>>[
-            updateStoredSettings(
-              store,
-              (AppSettings s) => s.copyWith(queueLimit: 12),
-            ),
-            updateStoredSettings(
-              store,
-              (AppSettings s) => s.copyWith(omitUrl: !s.omitUrl),
-            ),
-            updateStoredSettings(
-              store,
-              (AppSettings s) => s.copyWith(voicevoxSpeed: 1.2),
-            ),
-            updateStoredSettings(
-              store,
-              (AppSettings s) => s.copyWith(voicevoxSpeed: 1.4),
-            ),
-          ]);
+      final List<AppSettings> saved = await Future.wait<AppSettings>(
+        <Future<AppSettings>>[
+          updateStoredSettings(
+            store,
+            (AppSettings s) => s.copyWith(queueLimit: 12),
+          ),
+          updateStoredSettings(
+            store,
+            (AppSettings s) => s.copyWith(omitUrl: !s.omitUrl),
+          ),
+          updateStoredSettings(
+            store,
+            (AppSettings s) => s.copyWith(voicevoxSpeed: 1.2),
+          ),
+          updateStoredSettings(
+            store,
+            (AppSettings s) => s.copyWith(voicevoxSpeed: 1.4),
+          ),
+        ],
+      );
 
       final AppSettings loaded = await inner.load();
       expect(loaded.queueLimit, 12);

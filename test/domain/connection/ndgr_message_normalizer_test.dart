@@ -425,36 +425,33 @@ void main() {
       expect(normalized!.userName?.length, 64);
     });
 
-    test(
-      'caps chat.name at grapheme cluster boundary without splitting surrogates',
-      () {
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('caps chat.name at grapheme cluster boundary without splitting surrogates', () {
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        final String heading = 'a' * 25;
-        final String emojis = '\u{1F602}' * 40;
-        final String crafted = heading + emojis;
+      final String heading = 'a' * 25;
+      final String emojis = '\u{1F602}' * 40;
+      final String crafted = heading + emojis;
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          id: 'ndgr-chat-name-surrogate-cap',
-          serverTimestamp: serverTime,
-          chat: NdgrChat(content: 'hello', name: crafted, rawUserId: 1, no: 1),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        id: 'ndgr-chat-name-surrogate-cap',
+        serverTimestamp: serverTime,
+        chat: NdgrChat(content: 'hello', name: crafted, rawUserId: 1, no: 1),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-          receivedAt: serverTime,
-        );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(
+        source,
+        receivedAt: serverTime,
+      );
 
-        expect(normalized, isNotNull);
-        final String userName = normalized!.userName!;
-        expect(
-          userName.contains('\uFFFD'),
-          isFalse,
-          reason: 'chat.name cap must not split a surrogate pair',
-        );
-      },
-    );
+      expect(normalized, isNotNull);
+      final String userName = normalized!.userName!;
+      expect(
+        userName.contains('\uFFFD'),
+        isFalse,
+        reason: 'chat.name cap must not split a surrogate pair',
+      );
+    });
 
     test('preserves ZWJ-composed emoji in chat.name', () {
       final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
@@ -604,71 +601,68 @@ void main() {
       expect(normalized!.userName?.length, 64);
     });
 
-    test(
-      'caps operator name at 64 grapheme clusters without splitting surrogate pairs',
-      () {
-        // Regression guard for the `substring(0, 64)` → dangling surrogate
-        // bug flagged in post-merge sage review: `String.length` counts
-        // UTF-16 code units, so a naive substring cap at UTF-16 boundary
-        // 64 would leave a lone high surrogate at position 63 when the
-        // clusters around the boundary are outside the BMP.
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('caps operator name at 64 grapheme clusters without splitting surrogate pairs', () {
+      // Regression guard for the `substring(0, 64)` → dangling surrogate
+      // bug flagged in post-merge sage review: `String.length` counts
+      // UTF-16 code units, so a naive substring cap at UTF-16 boundary
+      // 64 would leave a lone high surrogate at position 63 when the
+      // clusters around the boundary are outside the BMP.
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        // 40 × face-with-tears-of-joy (U+1F602) — each is 2 UTF-16 code
-        // units, so the string has length 80 but 40 grapheme clusters.
-        // With the cap at 64 grapheme clusters the input fits entirely;
-        // we then prepend 25 ASCII chars so the total is 65 grapheme
-        // clusters, crossing the boundary inside an emoji.
-        final String heading = 'a' * 25;
-        final String emojis = '\u{1F602}' * 40;
-        final String crafted = heading + emojis;
+      // 40 × face-with-tears-of-joy (U+1F602) — each is 2 UTF-16 code
+      // units, so the string has length 80 but 40 grapheme clusters.
+      // With the cap at 64 grapheme clusters the input fits entirely;
+      // we then prepend 25 ASCII chars so the total is 65 grapheme
+      // clusters, crossing the boundary inside an emoji.
+      final String heading = 'a' * 25;
+      final String emojis = '\u{1F602}' * 40;
+      final String crafted = heading + emojis;
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          id: 'ndgr-op-surrogate-cap',
-          serverTimestamp: serverTime,
-          operatorComment: NdgrOperatorComment(content: '告知', name: crafted),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        id: 'ndgr-op-surrogate-cap',
+        serverTimestamp: serverTime,
+        operatorComment: NdgrOperatorComment(content: '告知', name: crafted),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-          receivedAt: serverTime,
-        );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(
+        source,
+        receivedAt: serverTime,
+      );
 
-        expect(normalized, isNotNull);
-        final String userName = normalized!.userName!;
-        // The sanitised name must not contain a U+FFFD replacement
-        // character (which would indicate a broken surrogate pair).
-        expect(
-          userName.contains('\uFFFD'),
-          isFalse,
-          reason: 'cap must not split a surrogate pair into a lone surrogate',
-        );
-        // All UTF-16 code units must still pair up: every high surrogate
-        // must be followed by a low surrogate and vice versa.
-        for (int i = 0; i < userName.length; i++) {
-          final int unit = userName.codeUnitAt(i);
-          final bool isHighSurrogate = unit >= 0xD800 && unit <= 0xDBFF;
-          final bool isLowSurrogate = unit >= 0xDC00 && unit <= 0xDFFF;
-          if (isHighSurrogate) {
-            expect(
-              i + 1 < userName.length,
-              isTrue,
-              reason: 'trailing high surrogate at offset $i',
-            );
-            final int next = userName.codeUnitAt(i + 1);
-            expect(next >= 0xDC00 && next <= 0xDFFF, isTrue);
-            i++; // skip the paired low surrogate
-          } else {
-            expect(
-              isLowSurrogate,
-              isFalse,
-              reason: 'lone low surrogate at offset $i',
-            );
-          }
+      expect(normalized, isNotNull);
+      final String userName = normalized!.userName!;
+      // The sanitised name must not contain a U+FFFD replacement
+      // character (which would indicate a broken surrogate pair).
+      expect(
+        userName.contains('\uFFFD'),
+        isFalse,
+        reason: 'cap must not split a surrogate pair into a lone surrogate',
+      );
+      // All UTF-16 code units must still pair up: every high surrogate
+      // must be followed by a low surrogate and vice versa.
+      for (int i = 0; i < userName.length; i++) {
+        final int unit = userName.codeUnitAt(i);
+        final bool isHighSurrogate = unit >= 0xD800 && unit <= 0xDBFF;
+        final bool isLowSurrogate = unit >= 0xDC00 && unit <= 0xDFFF;
+        if (isHighSurrogate) {
+          expect(
+            i + 1 < userName.length,
+            isTrue,
+            reason: 'trailing high surrogate at offset $i',
+          );
+          final int next = userName.codeUnitAt(i + 1);
+          expect(next >= 0xDC00 && next <= 0xDFFF, isTrue);
+          i++; // skip the paired low surrogate
+        } else {
+          expect(
+            isLowSurrogate,
+            isFalse,
+            reason: 'lone low surrogate at offset $i',
+          );
         }
-      },
-    );
+      }
+    });
 
     test(
       'operator name sanitisation removes additional invisible code points',
@@ -766,41 +760,38 @@ void main() {
       expect(normalized, isNull);
     });
 
-    test(
-      'sanitises operator content by stripping bidi / Tag / zero-width characters',
-      () {
-        // Trojan Source / display-spoofing defence for operator.content:
-        // the broadcaster-supplied content body is sanitised symmetrically
-        // with the operator name so that invisible payloads cannot be
-        // smuggled into the rendered message bubble.  Printable CJK text
-        // must survive verbatim.
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('sanitises operator content by stripping bidi / Tag / zero-width characters', () {
+      // Trojan Source / display-spoofing defence for operator.content:
+      // the broadcaster-supplied content body is sanitised symmetrically
+      // with the operator name so that invisible payloads cannot be
+      // smuggled into the rendered message bubble.  Printable CJK text
+      // must survive verbatim.
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        // Interleave: bidi override + NBSP + zero-width space + Tag char
-        const String attack = '運営\u202E\u00A0からの\u200B\u{E0001}お知らせ';
+      // Interleave: bidi override + NBSP + zero-width space + Tag char
+      const String attack = '運営\u202E\u00A0からの\u200B\u{E0001}お知らせ';
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          id: 'ndgr-op-content-sanitise',
-          serverTimestamp: serverTime,
-          operatorComment: NdgrOperatorComment(content: attack, name: '運営'),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        id: 'ndgr-op-content-sanitise',
+        serverTimestamp: serverTime,
+        operatorComment: NdgrOperatorComment(content: attack, name: '運営'),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-          receivedAt: serverTime,
-        );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(
+        source,
+        receivedAt: serverTime,
+      );
 
-        expect(normalized, isNotNull);
-        expect(
-          normalized!.content,
-          '運営からのお知らせ',
-          reason:
-              'bidi override / NBSP / ZWSP / Tag Character must be '
-              'stripped; printable CJK preserved',
-        );
-      },
-    );
+      expect(normalized, isNotNull);
+      expect(
+        normalized!.content,
+        '運営からのお知らせ',
+        reason:
+            'bidi override / NBSP / ZWSP / Tag Character must be '
+            'stripped; printable CJK preserved',
+      );
+    });
 
     test(
       'returns null for operator comment with content that sanitises to empty',
@@ -1111,71 +1102,56 @@ void main() {
       expect(normalized!.id, 'ndgr-chat-77');
     });
 
-    test(
-      'chat falls back to ndgr-\${ts}-\${seq} when both source id and no are missing',
-      () {
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('chat falls back to ndgr-\${ts}-\${seq} when both source id and no are missing', () {
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          serverTimestamp: serverTime,
-          chat: const NdgrChat(content: 'hi'),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        serverTimestamp: serverTime,
+        chat: const NdgrChat(content: 'hi'),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-        );
-        expect(normalized, isNotNull);
-        expect(normalized!.id, 'ndgr-${serverTime.microsecondsSinceEpoch}-1');
-      },
-    );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(source);
+      expect(normalized, isNotNull);
+      expect(normalized!.id, 'ndgr-${serverTime.microsecondsSinceEpoch}-1');
+    });
 
-    test(
-      'operator comment falls back to ndgr-operator-\${ts}-\${seq} when source id is missing',
-      () {
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('operator comment falls back to ndgr-operator-\${ts}-\${seq} when source id is missing', () {
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          serverTimestamp: serverTime,
-          operatorComment: const NdgrOperatorComment(content: '運営本文'),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        serverTimestamp: serverTime,
+        operatorComment: const NdgrOperatorComment(content: '運営本文'),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-        );
-        expect(normalized, isNotNull);
-        expect(
-          normalized!.id,
-          '$kNdgrOperatorIdPrefix${serverTime.microsecondsSinceEpoch}-1',
-        );
-      },
-    );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(source);
+      expect(normalized, isNotNull);
+      expect(
+        normalized!.id,
+        '$kNdgrOperatorIdPrefix${serverTime.microsecondsSinceEpoch}-1',
+      );
+    });
 
-    test(
-      'notification falls back to ndgr-notify-\${ts}-\${seq} when source id is missing',
-      () {
-        final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
-        final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
+    test('notification falls back to ndgr-notify-\${ts}-\${seq} when source id is missing', () {
+      final NdgrMessageNormalizer normalizer = NdgrMessageNormalizer();
+      final DateTime serverTime = DateTime.parse('2026-03-22T10:00:00Z');
 
-        final NdgrChunkedMessage source = NdgrChunkedMessage(
-          serverTimestamp: serverTime,
-          simpleNotificationV2: const NdgrSimpleNotificationV2(
-            type: NdgrSimpleNotificationV2Type.cruise,
-            message: 'cruise notice',
-          ),
-        );
+      final NdgrChunkedMessage source = NdgrChunkedMessage(
+        serverTimestamp: serverTime,
+        simpleNotificationV2: const NdgrSimpleNotificationV2(
+          type: NdgrSimpleNotificationV2Type.cruise,
+          message: 'cruise notice',
+        ),
+      );
 
-        final AppMessage? normalized = normalizer.normalizeChunkedMessage(
-          source,
-        );
-        expect(normalized, isNotNull);
-        expect(
-          normalized!.id,
-          '$kNdgrNotifyIdPrefix${serverTime.microsecondsSinceEpoch}-1',
-        );
-      },
-    );
+      final AppMessage? normalized = normalizer.normalizeChunkedMessage(source);
+      expect(normalized, isNotNull);
+      expect(
+        normalized!.id,
+        '$kNdgrNotifyIdPrefix${serverTime.microsecondsSinceEpoch}-1',
+      );
+    });
 
     test(
       'fallback sequence is monotonically increasing within one normalizer',

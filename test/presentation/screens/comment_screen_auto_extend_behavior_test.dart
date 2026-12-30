@@ -44,12 +44,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-xyz',
+        );
         await tester.pumpAndSettle();
 
         // Open the manual extend dialog and confirm with the default
@@ -213,12 +213,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-xyz',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -677,12 +677,12 @@ void main() {
         // `_isBroadcaster=true` + non-empty session. The screen state
         // setter must re-evaluate the controller; the controller's
         // already-past-threshold path checks the program at once.
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-late-arrival',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-late-arrival',
+        );
         await tester.pumpAndSettle();
 
         // The auto-extend API has been called exactly once. Without
@@ -720,12 +720,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: true,
-              userSession: 'session-xyz',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: true,
+          userSession: 'session-xyz',
+        );
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
@@ -816,12 +816,12 @@ Future<void> _pumpBroadcasterScreen(
     ),
   );
   await tester.pump();
-  (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-          as CommentScreenTestAccess)
-      .setBroadcasterForTesting(
-        isBroadcaster: true,
-        userSession: 'session-xyz',
-      );
+  (tester.state<State<CommentScreen>>(
+    find.byType(CommentScreen),
+  ) as CommentScreenTestAccess).setBroadcasterForTesting(
+    isBroadcaster: true,
+    userSession: 'session-xyz',
+  );
   await tester.pump();
 }
 
