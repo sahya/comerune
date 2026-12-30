@@ -855,6 +855,9 @@ void main() {
         'vposBaseAt',
       ];
 
+      const String openPageUrl =
+          'open page URL [user_session=session-value, session-value]';
+
       /// What the attempt asked for and told the app, in order.
       late List<String> steps;
       late String lv;
@@ -896,19 +899,10 @@ void main() {
             ),
             sessionChannelFactory: (Uri uri, Map<String, String> headers) {
               final String url = uri == pageUrl ? 'page URL' : 'ID-only URL';
-              final String login = switch (headers) {
-                {
-                  'Cookie': 'user_session=session-value',
-                  'X-Niconico-Session': 'session-value',
-                } =>
-                  'with the login',
-                _
-                    when headers.keys.any(
-                      <String>{'Cookie', 'X-Niconico-Session'}.contains,
-                    ) =>
-                  'with other login headers',
-                _ => 'without a login',
-              };
+              final List<String?> login = <String?>[
+                headers['Cookie'],
+                headers['X-Niconico-Session'],
+              ];
               steps.add('open $url $login');
               return channel;
             },
@@ -1104,7 +1098,7 @@ void main() {
             'programinfo',
             ...notices,
             ...pageNotices,
-            'open page URL with the login',
+            openPageUrl,
           ]);
         }
       });
@@ -1257,11 +1251,11 @@ void main() {
                   String,
                 )
               >[
-                (pageOf(), kind, 'open page URL with the login'),
+                (pageOf(), kind, openPageUrl),
                 (
                   const WatchPageWebSocketUrlResult.unavailable(),
                   SessionWsConnectFailureKind.loginRequired,
-                  'open ID-only URL without a login',
+                  'open ID-only URL [null, null]',
                 ),
               ]) {
             channel = FakeSessionWsChannel();
@@ -1348,7 +1342,7 @@ void main() {
           ),
         );
         await pumpEventQueue();
-        expect(steps.last, 'open page URL with the login');
+        expect(steps.last, openPageUrl);
         expect(channel.closeCount, 0);
 
         await adapter.disconnect();
