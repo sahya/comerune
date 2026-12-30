@@ -76,6 +76,42 @@ void main() {
       );
     });
 
+    test('only the handlers of uncaught errors use debugPrint in release '
+        'builds', () {
+      // The guard is at most this many lines above the call.
+      const int guardDistance = 3;
+      final RegExp guard = RegExp(r'if \(kDebugMode\)|assert\(\(\) \{');
+      final List<String> unguarded = <String>[];
+      for (final File file
+          in Directory('lib')
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((File file) => file.path.endsWith('.dart'))) {
+        final String path = file.path.replaceAll(r'\', '/');
+        if (path == 'lib/app_logging.dart') {
+          continue;
+        }
+        final List<String> lines = file.readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          if (!lines[i].contains('debugPrint(')) {
+            continue;
+          }
+          final int from = i < guardDistance ? 0 : i - guardDistance;
+          if (!guard.hasMatch(lines.sublist(from, i + 1).join('\n'))) {
+            unguarded.add(path);
+          }
+        }
+      }
+
+      expect(
+        unguarded,
+        <String>['lib/main.dart', 'lib/main.dart'],
+        reason:
+            'debugPrint also prints in release builds; see rule 8 in '
+            '.ai/log_optimization_guidelines.md',
+      );
+    });
+
     test('keywords in docs/logcat-guide.md exist in the code', () {
       final List<String> sources = Directory('lib')
           .listSync(recursive: true)

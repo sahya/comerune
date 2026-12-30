@@ -201,8 +201,8 @@ class MyProgramRepository {
     } on Exception catch (e) {
       appErrorLog(
         name: 'MyProgramRepository',
-        message: 'Error fetching own program from front-api endpoint',
-        error: e,
+        message:
+            'Error fetching own program from front-api endpoint: ${e.runtimeType}',
       );
       return null;
     }
@@ -236,8 +236,8 @@ class MyProgramRepository {
     } on Exception catch (e) {
       appErrorLog(
         name: 'MyProgramRepository',
-        message: 'Error fetching own program from tool endpoint',
-        error: e,
+        message:
+            'Error fetching own program from tool endpoint: ${e.runtimeType}',
       );
       return null;
     }
