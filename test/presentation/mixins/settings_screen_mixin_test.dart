@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/application/settings/settings_store.dart';
+import 'package:comerune/comment_speech/src/models/replace_rule.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/presentation/mixins/settings_screen_mixin.dart';
 import 'package:comerune/presentation/screens/comment_display_settings_screen.dart';
 
 import '../../helpers/in_memory_shared_preferences.dart';
+import '../../helpers/recording_settings_store.dart';
 import '../../helpers/throwing_settings_store.dart';
 
 void main() {
@@ -280,6 +282,97 @@ void main() {
 
         expect(popResult, isTrue);
       });
+    });
+
+    testWidgets('a failed save is logged and does not escape the screen', (
+      WidgetTester tester,
+    ) async {
+      final DelegatingSettingsStore store = DelegatingSettingsStore(
+        inner: SharedPreferencesSettingsStore(
+          prefs: InMemorySharedPreferences(),
+        ),
+        saveError: StateError('boom'),
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: CommentDisplaySettingsScreen(settingsStore: store)),
+      );
+      await tester.pumpAndSettle();
+      final Finder tile = find.byKey(const Key('show-user-name-switch'));
+      final bool before = tester.widget<SwitchListTile>(tile).value;
+
+      final List<String> printed = <String>[];
+      await withCapturedDebugPrint(printed, () async {
+        tester.widget<SwitchListTile>(tile).onChanged!(!before);
+        await tester.pumpAndSettle();
+      });
+
+      expect(tester.takeException(), isNull);
+      expect(tester.widget<SwitchListTile>(tile).value, !before);
+      expect(printed.join('\n'), contains('updateStoredSettings: save FAILED'));
+    });
+
+    group('settings changed elsewhere while the screen is open', () {
+      const ReplaceRule taught = ReplaceRule(pattern: 'T', replacement: 'ティー');
+
+      Future<SharedPreferencesSettingsStore> openScreen(
+        WidgetTester tester,
+        List<ReplaceRule> rules,
+      ) async {
+        final SharedPreferencesSettingsStore store =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+        await store.save(AppSettings.defaults.copyWith(dictionaryRules: rules));
+        await tester.pumpWidget(
+          MaterialApp(home: CommentDisplaySettingsScreen(settingsStore: store)),
+        );
+        await tester.pumpAndSettle();
+        return store;
+      }
+
+      Future<void> toggle(WidgetTester tester, String key) async {
+        final SwitchListTile tile = tester.widget(find.byKey(Key(key)));
+        tile.onChanged!.call(!tile.value);
+      }
+
+      testWidgets('changing another setting keeps an added rule', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openScreen(
+          tester,
+          const <ReplaceRule>[],
+        );
+        await store.save(
+          (await store.load()).copyWith(
+            dictionaryRules: const <ReplaceRule>[taught],
+          ),
+        );
+
+        await toggle(tester, 'show-user-name-switch');
+        await tester.pumpAndSettle();
+
+        final AppSettings saved = await store.load();
+        expect(saved.showUserName, isNot(AppSettings.defaults.showUserName));
+        expect(saved.dictionaryRules, const <ReplaceRule>[taught]);
+      });
+
+      testWidgets(
+        'changing another setting does not bring back a removed rule',
+        (WidgetTester tester) async {
+          final SharedPreferencesSettingsStore store = await openScreen(
+            tester,
+            const <ReplaceRule>[taught],
+          );
+          await store.save(
+            (await store.load()).copyWith(
+              dictionaryRules: const <ReplaceRule>[],
+            ),
+          );
+
+          await toggle(tester, 'show-user-name-switch');
+          await tester.pumpAndSettle();
+
+          expect((await store.load()).dictionaryRules, isEmpty);
+        },
+      );
     });
   });
 }

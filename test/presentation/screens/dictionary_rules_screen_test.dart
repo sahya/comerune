@@ -360,6 +360,128 @@ void main() {
       // Should still be on the form screen.
       expect(find.byKey(const Key('rule-form-body')), findsOneWidget);
     });
+
+    group('rules changed elsewhere while the screen is open', () {
+      const ReplaceRule ruleA = ReplaceRule(pattern: 'A', replacement: 'エー');
+      const ReplaceRule ruleB = ReplaceRule(pattern: 'B', replacement: 'ビー');
+      const ReplaceRule taught = ReplaceRule(pattern: 'T', replacement: 'ティー');
+
+      Future<SharedPreferencesSettingsStore> openThenChangeRules(
+        WidgetTester tester,
+        List<ReplaceRule> changed,
+      ) async {
+        final SharedPreferencesSettingsStore store =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+        await store.save(
+          AppSettings.defaults.copyWith(
+            dictionaryRules: const <ReplaceRule>[ruleA, ruleB],
+          ),
+        );
+        await tester.pumpWidget(_buildScreen(store));
+        await tester.pumpAndSettle();
+        final AppSettings current = await store.load();
+        await store.save(current.copyWith(dictionaryRules: changed));
+        return store;
+      }
+
+      testWidgets('toggling a rule keeps an added rule', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          const <ReplaceRule>[ruleA, ruleB, taught],
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-toggle-1')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, <ReplaceRule>[
+          ruleA,
+          const ReplaceRule(pattern: 'B', replacement: 'ビー', enabled: false),
+          taught,
+        ]);
+        expect(find.text('ティー'), findsOneWidget);
+      });
+
+      testWidgets('toggling a rule keeps its changed reading', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          const <ReplaceRule>[
+            ruleA,
+            ReplaceRule(pattern: 'B', replacement: '新しい読み'),
+          ],
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-toggle-1')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+          ruleA,
+          ReplaceRule(pattern: 'B', replacement: '新しい読み', enabled: false),
+        ]);
+      });
+
+      testWidgets('toggling a removed rule does not bring it back', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          const <ReplaceRule>[ruleA],
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-toggle-1')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+          ruleA,
+        ]);
+        expect(find.text('ビー'), findsNothing);
+      });
+
+      testWidgets('deleting a rule removes that rule, not its position', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          const <ReplaceRule>[ruleB, taught],
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-delete-1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('rule-delete-confirm-button')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+          taught,
+        ]);
+      });
+
+      testWidgets('editing a removed rule keeps what was entered', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          const <ReplaceRule>[ruleA, taught],
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-tile-1')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('rule-replacement-field')),
+          '入力した読み',
+        );
+        await tester.tap(find.byKey(const Key('rule-form-save-button')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+          ruleA,
+          taught,
+          ReplaceRule(pattern: 'B', replacement: '入力した読み'),
+        ]);
+      });
+    });
   });
 }
 

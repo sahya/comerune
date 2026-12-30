@@ -147,11 +147,10 @@ class _CommentDisplaySettingsScreenState
   /// to be double-checked.
   Future<void> _onNgDisplayToggleChanged({
     required _NgDisplayToggleSpec spec,
-    required AppSettings settings,
     required bool value,
   }) async {
     if (!value) {
-      updateAndSave(spec.set(settings, false));
+      updateAndSave((AppSettings s) => spec.set(s, false));
       return;
     }
     final bool confirmed = await showDisplaySubcategoryWarningDialog(
@@ -164,7 +163,7 @@ class _CommentDisplaySettingsScreenState
     if (!confirmed) {
       return;
     }
-    updateAndSave(spec.set(settings, true));
+    updateAndSave((AppSettings s) => spec.set(s, true));
   }
 
   /// Handles taps on the "コメントログ自動保存" switch.
@@ -172,12 +171,9 @@ class _CommentDisplaySettingsScreenState
   /// Turning it ON asks for a save folder first and only persists when a
   /// usable one was chosen. A cancel stays silent; a folder the auto-save
   /// cannot write to shows a SnackBar so the tap does not look ignored.
-  Future<void> _onAutoSaveCommentLogChanged({
-    required AppSettings settings,
-    required bool value,
-  }) async {
+  Future<void> _onAutoSaveCommentLogChanged(bool value) async {
     if (!value) {
-      updateAndSave(settings.copyWith(autoSaveCommentLog: false));
+      updateAndSave((AppSettings s) => s.copyWith(autoSaveCommentLog: false));
       return;
     }
     final CommentLogDirectoryPickResult result =
@@ -188,7 +184,7 @@ class _CommentDisplaySettingsScreenState
     switch (result) {
       case CommentLogDirectoryPicked(:final String path):
         updateAndSave(
-          settings.copyWith(
+          (AppSettings s) => s.copyWith(
             autoSaveCommentLog: true,
             autoSaveCommentLogPath: path,
           ),
@@ -243,7 +239,9 @@ class _CommentDisplaySettingsScreenState
                         contentPadding: EdgeInsets.zero,
                         value: settings.showUserName,
                         onChanged: (bool value) {
-                          updateAndSave(settings.copyWith(showUserName: value));
+                          updateAndSave(
+                            (AppSettings s) => s.copyWith(showUserName: value),
+                          );
                         },
                       ),
                       SwitchListTile(
@@ -254,7 +252,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.resolveUserName,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(resolveUserName: value),
+                            (AppSettings s) =>
+                                s.copyWith(resolveUserName: value),
                           );
                         },
                       ),
@@ -273,9 +272,8 @@ class _CommentDisplaySettingsScreenState
                         sweetSpotLabel: 'おすすめ',
                         onChanged: (int value) {
                           updateAndSave(
-                            settings.copyWith(
-                              commentFontSize: value.toDouble(),
-                            ),
+                            (AppSettings s) =>
+                                s.copyWith(commentFontSize: value.toDouble()),
                           );
                         },
                       ),
@@ -288,7 +286,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.commentTwoLineEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(commentTwoLineEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(commentTwoLineEnabled: value),
                           );
                         },
                       ),
@@ -314,7 +313,7 @@ class _CommentDisplaySettingsScreenState
                           sweetSpotLabel: 'おすすめ',
                           onChanged: (int value) {
                             updateAndSave(
-                              settings.copyWith(
+                              (AppSettings s) => s.copyWith(
                                 commentTwoLineMetaFontPercent: value,
                               ),
                             );
@@ -342,9 +341,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.commentZebraStripingEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(
-                              commentZebraStripingEnabled: value,
-                            ),
+                            (AppSettings s) =>
+                                s.copyWith(commentZebraStripingEnabled: value),
                           );
                         },
                       ),
@@ -366,7 +364,7 @@ class _CommentDisplaySettingsScreenState
                         value: settings.showCommentNo,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(showCommentNo: value),
+                            (AppSettings s) => s.copyWith(showCommentNo: value),
                           );
                         },
                       ),
@@ -392,7 +390,8 @@ class _CommentDisplaySettingsScreenState
                             return;
                           }
                           updateAndSave(
-                            settings.copyWith(pastCommentFetchCount: value),
+                            (AppSettings s) =>
+                                s.copyWith(pastCommentFetchCount: value),
                           );
                         },
                       ),
@@ -433,9 +432,8 @@ class _CommentDisplaySettingsScreenState
                                 selected: settings.showOperatorComment,
                                 onSelected: (bool value) {
                                   updateAndSave(
-                                    settings.copyWith(
-                                      showOperatorComment: value,
-                                    ),
+                                    (AppSettings s) =>
+                                        s.copyWith(showOperatorComment: value),
                                   );
                                 },
                               ),
@@ -445,7 +443,8 @@ class _CommentDisplaySettingsScreenState
                                 selected: settings.showSystemMessage,
                                 onSelected: (bool value) {
                                   updateAndSave(
-                                    settings.copyWith(showSystemMessage: value),
+                                    (AppSettings s) =>
+                                        s.copyWith(showSystemMessage: value),
                                   );
                                 },
                               ),
@@ -455,7 +454,8 @@ class _CommentDisplaySettingsScreenState
                                 selected: settings.showEmotion,
                                 onSelected: (bool value) {
                                   updateAndSave(
-                                    settings.copyWith(showEmotion: value),
+                                    (AppSettings s) =>
+                                        s.copyWith(showEmotion: value),
                                   );
                                 },
                               ),
@@ -465,7 +465,8 @@ class _CommentDisplaySettingsScreenState
                                 selected: settings.showGiftComment,
                                 onSelected: (bool value) {
                                   updateAndSave(
-                                    settings.copyWith(showGiftComment: value),
+                                    (AppSettings s) =>
+                                        s.copyWith(showGiftComment: value),
                                   );
                                 },
                               ),
@@ -475,7 +476,8 @@ class _CommentDisplaySettingsScreenState
                                 selected: settings.showNicoadComment,
                                 onSelected: (bool value) {
                                   updateAndSave(
-                                    settings.copyWith(showNicoadComment: value),
+                                    (AppSettings s) =>
+                                        s.copyWith(showNicoadComment: value),
                                   );
                                 },
                               ),
@@ -509,7 +511,6 @@ class _CommentDisplaySettingsScreenState
                               onChanged: (bool value) =>
                                   _onNgDisplayToggleChanged(
                                     spec: spec,
-                                    settings: settings,
                                     value: value,
                                   ),
                             ),
@@ -521,10 +522,7 @@ class _CommentDisplaySettingsScreenState
                         subtitle: const Text('接続終了時にコメントをファイルに保存'),
                         contentPadding: EdgeInsets.zero,
                         value: settings.autoSaveCommentLog,
-                        onChanged: (bool value) => _onAutoSaveCommentLogChanged(
-                          settings: settings,
-                          value: value,
-                        ),
+                        onChanged: _onAutoSaveCommentLogChanged,
                       ),
                       if (settings.autoSaveCommentLog)
                         Padding(
@@ -550,9 +548,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.emphasizeGiftNicoadComment,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(
-                              emphasizeGiftNicoadComment: value,
-                            ),
+                            (AppSettings s) =>
+                                s.copyWith(emphasizeGiftNicoadComment: value),
                           );
                         },
                       ),
@@ -574,7 +571,7 @@ class _CommentDisplaySettingsScreenState
                         value: settings.ngProtectionNotificationEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(
+                            (AppSettings s) => s.copyWith(
                               ngProtectionNotificationEnabled: value,
                             ),
                           );
@@ -601,7 +598,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.statisticsEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(statisticsEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(statisticsEnabled: value),
                           );
                         },
                       ),
@@ -613,7 +611,7 @@ class _CommentDisplaySettingsScreenState
                         onChanged: settings.statisticsEnabled
                             ? (bool value) {
                                 updateAndSave(
-                                  settings.copyWith(
+                                  (AppSettings s) => s.copyWith(
                                     statisticsViewerCommentEnabled: value,
                                   ),
                                 );
@@ -628,7 +626,7 @@ class _CommentDisplaySettingsScreenState
                         onChanged: settings.statisticsEnabled
                             ? (bool value) {
                                 updateAndSave(
-                                  settings.copyWith(
+                                  (AppSettings s) => s.copyWith(
                                     statisticsActiveUserEnabled: value,
                                   ),
                                 );
@@ -643,7 +641,8 @@ class _CommentDisplaySettingsScreenState
                         value: settings.highlightPickupEnabled,
                         onChanged: (bool value) {
                           updateAndSave(
-                            settings.copyWith(highlightPickupEnabled: value),
+                            (AppSettings s) =>
+                                s.copyWith(highlightPickupEnabled: value),
                           );
                         },
                       ),
