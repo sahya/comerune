@@ -163,9 +163,7 @@ class CommentCallbacks {
   /// after the toggle. The composition root is responsible for
   /// persisting this via [SettingsStore.save].
   ///
-  /// PR1 範囲では Switch 状態の永続化のみ。Timer 動作は Issue #876
-  /// で配線される（このコールバックを subscribe する controller を
-  /// 経由する形になる予定）。
+  /// 自動延長そのものは [CommentScreen] が動かすので、ここでは保存だけでよい。
   final void Function(bool enabled)? onAutoExtendBroadcastChanged;
 
   /// Issue #876: invoked when the broadcast's scheduled end time is
@@ -523,9 +521,6 @@ class CommentSpeechConfig {
   /// When true, emotion notifications are read aloud by TTS. Defaults to
   /// false. Same filters as [readOperatorComment]; independent of
   /// [MessageTypeVisibilityConfig.showEmotion].
-  ///
-  /// Only one emotion is handed to the speech engine at a time; the ones
-  /// that arrive meanwhile are dropped, so a burst cannot hold up chat.
   final bool readEmotion;
 
   /// When true, gift messages are read aloud by TTS. Defaults to false.

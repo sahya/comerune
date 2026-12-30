@@ -242,8 +242,7 @@ class SharedPreferencesSettingsStore implements SettingsStore {
   // Issue #784: コメント番号 (NDGR `Chat.no`) の表示 ON/OFF の永続化キー。
   static const String _kShowCommentNo = 'settings.comment.showCommentNo';
   // Issue #875: 自動延長 (Auto-extend broadcast) Switch の ON/OFF 永続化キー。
-  // Switch UI は配信者向け AppBar オーバーフローメニューに置かれ、PR1
-  // 範囲では表示状態のみを保持する（Timer 動作は #876 で実装）。
+  // Switch UI は配信者向け AppBar オーバーフローメニューに置かれる。
   static const String _kAutoExtendBroadcastEnabled =
       'settings.broadcast.autoExtendEnabled';
 
@@ -274,8 +273,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
           _prefs.getDouble(_kVoicevoxPitch) ?? defaults.voicevoxPitch,
       voicevoxIntonation:
           _prefs.getDouble(_kVoicevoxIntonation) ?? defaults.voicevoxIntonation,
-      voicevoxVolume:
-          _prefs.getDouble(_kVoicevoxVolume) ?? defaults.voicevoxVolume,
+      voicevoxVolume: clampSpeechVolume(
+        _prefs.getDouble(_kVoicevoxVolume) ?? defaults.voicevoxVolume,
+      ),
       queueLimit: _prefs.getInt(_kQueueLimit) ?? defaults.queueLimit,
       maxDelaySeconds:
           _prefs.getInt(_kMaxDelaySeconds) ?? defaults.maxDelaySeconds,
@@ -387,8 +387,9 @@ class SharedPreferencesSettingsStore implements SettingsStore {
           _prefs.getDouble(_kAndroidTtsSpeed) ?? defaults.androidTtsSpeed,
       androidTtsPitch:
           _prefs.getDouble(_kAndroidTtsPitch) ?? defaults.androidTtsPitch,
-      androidTtsVolume:
-          _prefs.getDouble(_kAndroidTtsVolume) ?? defaults.androidTtsVolume,
+      androidTtsVolume: clampSpeechVolume(
+        _prefs.getDouble(_kAndroidTtsVolume) ?? defaults.androidTtsVolume,
+      ),
       playRemainingAfterEnded:
           _prefs.getBool(_kPlayRemainingAfterEnded) ??
           defaults.playRemainingAfterEnded,

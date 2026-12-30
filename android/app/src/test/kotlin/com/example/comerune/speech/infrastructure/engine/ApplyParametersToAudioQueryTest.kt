@@ -94,14 +94,14 @@ class ApplyParametersToAudioQueryTest {
     }
 
     @Test
-    fun `max volumeScale is applied`() {
+    fun `volumeScale above 1_0 is left to the WAV gain`() {
         val inputJson = """{"volumeScale":1.0,"speedScale":1.0,"pitchScale":0.0,"intonationScale":1.0,"prePhonemeLength":0.1,"postPhonemeLength":0.1}"""
-        val request = createRequest(volumeScale = 2.0f)
+        val request = createRequest(volumeScale = 3.0f)
 
         val result = applyParameters(inputJson, request)
         val resultJson = JSONObject(result)
 
-        assertEquals(2.0, resultJson.getDouble("volumeScale"), 0.01)
+        assertEquals(1.0, resultJson.getDouble("volumeScale"), 0.01)
     }
 
     @Test

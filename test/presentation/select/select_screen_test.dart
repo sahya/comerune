@@ -1173,15 +1173,16 @@ void main() {
       find.byKey(const Key('login-status-banner-required')),
       findsOneWidget,
     );
-    expect(find.text('ログインすると、コメントが投稿できます'), findsOneWidget);
+    final Finder message = find.text('ログインすると、コメント投稿や\n自分の放送の操作ができます');
+    expect(message, findsOneWidget);
     // Login is optional, so the banner must not look like a warning.
     expect(find.byIcon(Icons.info_outline), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     // One button that says once what it is and what a tap opens.
     expect(
-      tester.getSemantics(find.text('ログインすると、コメントが投稿できます')),
+      tester.getSemantics(message),
       isSemantics(
-        label: 'ログインすると、コメントが投稿できます。タップして設定を開く',
+        label: 'ログインすると、コメント投稿や自分の放送の操作ができます。タップして設定を開く',
         isButton: true,
         hasTapAction: true,
       ),
@@ -1192,7 +1193,7 @@ void main() {
     expect(find.byKey(const Key('login-button')), findsOneWidget);
   });
 
-  testWidgets('login banner fits one line and wraps when text is enlarged', (
+  testWidgets('login banner takes two lines and wraps when text is enlarged', (
     WidgetTester tester,
   ) async {
     final Finder message = find.text(
@@ -1222,14 +1223,21 @@ void main() {
 
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    // Taller than one line of 14 px text only when the message wraps.
-    await pumpAt(const Size(360, 800), 1);
-    expect(tester.getSize(message).height, lessThan(28));
+    // Two lines of 14 px text (20 px high each) at any width: it breaks only
+    // where the message says so.
+    for (final double width in <double>[320, 360, 800]) {
+      await pumpAt(Size(width, 800), 1);
+      expect(
+        tester.getSize(message).height,
+        inInclusiveRange(28, 42),
+        reason: 'width $width',
+      );
+    }
 
-    // A narrow screen with 28 px text: more than one line, and nothing is cut
+    // A narrow screen with 28 px text: more than two lines, and nothing is cut
     // off (an overflow fails the test).
     await pumpAt(const Size(320, 800), 2);
-    expect(tester.getSize(message).height, greaterThan(56));
+    expect(tester.getSize(message).height, greaterThan(112));
   });
 
   testWidgets('shows logged-in banner when session exists', (
@@ -1543,7 +1551,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final Finder loggedOutMessage = find.text('フォロー中の放送はログイン後に表示');
+      final Finder loggedOutMessage = find.text('自分やフォロー中の放送はログイン後に表示');
       expect(loggedOutMessage, findsOneWidget);
       expect(find.text('放送中の番組はありません'), findsNothing);
       // One line of 14 px text even on a narrow screen.
@@ -3754,6 +3762,9 @@ void main() {
       }
 
       final Finder endButton = find.byKey(const Key('end-broadcast-button'));
+      final Finder autoExtendToggle = find.byKey(
+        const Key('auto-extend-broadcast-toggle'),
+      );
 
       testWidgets('offers the broadcaster actions once it is on air', (
         WidgetTester tester,
@@ -3763,6 +3774,7 @@ void main() {
         await openMenu(tester);
         expect(find.byKey(const Key('comment-search-button')), findsOneWidget);
         expect(endButton, findsNothing);
+        expect(autoExtendToggle, findsNothing);
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
         await tester.pump(const Duration(seconds: 1));
 
@@ -3835,6 +3847,7 @@ void main() {
             await open(tester);
         for (final FollowProgram program in <FollowProgram>[
           started.copyWith(status: ProgramStatus.test),
+          started.copyWith(status: ProgramStatus.ended),
           FollowProgram(
             programId: 'lv200',
             title: '別の自分の放送',
@@ -3847,6 +3860,7 @@ void main() {
           await tester.pump(const Duration(seconds: 65));
           await openMenu(tester);
           expect(endButton, findsNothing, reason: program.programId);
+          expect(autoExtendToggle, findsNothing, reason: program.programId);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }
@@ -3893,6 +3907,7 @@ void main() {
         Future<void> expectEndButton(Matcher matcher) async {
           await openMenu(tester);
           expect(endButton, matcher);
+          expect(autoExtendToggle, matcher);
           tester.state<NavigatorState>(find.byType(Navigator)).pop();
           await tester.pump(const Duration(seconds: 1));
         }

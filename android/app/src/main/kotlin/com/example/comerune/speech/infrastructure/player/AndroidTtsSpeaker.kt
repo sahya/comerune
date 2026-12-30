@@ -1,9 +1,9 @@
 package com.example.comerune.speech.infrastructure.player
 
-import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.comerune.speech.domain.model.MAX_SPEECH_VOLUME
 import com.example.comerune.speech.domain.model.PlayerState
 import com.example.comerune.speech.domain.player.AudioFocusGuard
 import com.example.comerune.speech.domain.player.TtsSpeakException
@@ -37,6 +37,8 @@ import kotlin.coroutines.resume
  * tests can swap in a fake implementation without pulling in Android
  * framework types.
  *
+ * @param loudnessBooster makes volumes above 1.0 louder. Without it, or when
+ *   it is unavailable on the device, they are spoken at 1.0.
  * @param ioDispatcher dispatcher used for the blocking TTS constructor.
  *   Defaults to [Dispatchers.IO]; override in tests with a deterministic
  *   dispatcher when needed.
@@ -46,6 +48,7 @@ import kotlin.coroutines.resume
 internal class AndroidTtsSpeaker(
     private val factory: TextToSpeechFactory,
     private val audioFocusGuard: AudioFocusGuard? = null,
+    private val loudnessBooster: SpeechLoudnessBooster? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val initTimeoutMs: Long = DEFAULT_INIT_TIMEOUT_MS,
 ) : TtsSpeaker {
@@ -575,6 +578,10 @@ internal class AndroidTtsSpeaker(
             }
         }
 
+        // The platform accepts at most 1.0; the booster adds the rest.
+        val requestedVolume = volume
+        val boostedSessionId = loudnessBooster?.sessionFor(requestedVolume)
+
         // Snapshot the configurable timeout so a concurrent
         // setSpeakTimeoutMs() does not change the value mid-suspend.
         val timeoutMs = speakTimeoutMs
@@ -610,12 +617,13 @@ internal class AndroidTtsSpeaker(
                     )
                 }
 
-                val params = Bundle().apply {
-                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
-                }
-
-                val speakResult =
-                    engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                val speakResult = engine.speak(
+                    text = text,
+                    queueMode = TextToSpeech.QUEUE_FLUSH,
+                    volume = requestedVolume.coerceAtMost(1.0f),
+                    audioSessionId = boostedSessionId,
+                    utteranceId = utteranceId,
+                )
                 if (speakResult != TextToSpeech.SUCCESS) {
                     val pending = claimInFlight(utteranceId)
                     speaking = false
@@ -723,7 +731,7 @@ internal class AndroidTtsSpeaker(
     }
 
     override fun setVolume(volume: Float) {
-        this.volume = volume.coerceIn(0.0f, 1.0f)
+        this.volume = volume.coerceIn(0.0f, MAX_SPEECH_VOLUME)
     }
 
     override fun setSpeakTimeoutMs(timeoutMs: Long) {
@@ -762,6 +770,7 @@ internal class AndroidTtsSpeaker(
         } catch (e: Exception) {
             Log.w(TAG, "Error during stop(): ${e.message}")
         }
+        loudnessBooster?.release()
         // shutdown() can block for ~100 ms while the native TTS service
         // unbinds. release() is called from onDetachedFromEngine which is
         // synchronous, so we offload the blocking part to a short-lived

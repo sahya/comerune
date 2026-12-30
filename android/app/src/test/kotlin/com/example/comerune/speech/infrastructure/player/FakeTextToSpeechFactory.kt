@@ -1,6 +1,5 @@
 package com.example.comerune.speech.infrastructure.player
 
-import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -100,6 +99,8 @@ internal class FakeTextToSpeechAdapter(
         val text: String,
         val queueMode: Int,
         val utteranceId: String,
+        val volume: Float,
+        val audioSessionId: Int?,
     )
 
     @Volatile
@@ -186,10 +187,11 @@ internal class FakeTextToSpeechAdapter(
     override fun speak(
         text: String,
         queueMode: Int,
-        params: Bundle?,
+        volume: Float,
+        audioSessionId: Int?,
         utteranceId: String,
     ): Int {
-        speakCalls.add(SpeakInvocation(text, queueMode, utteranceId))
+        speakCalls.add(SpeakInvocation(text, queueMode, utteranceId, volume, audioSessionId))
         return if (connected) speakResult else TextToSpeech.ERROR
     }
 
