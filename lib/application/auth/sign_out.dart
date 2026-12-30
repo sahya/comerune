@@ -16,12 +16,17 @@ import 'oauth_auth_controller.dart';
 /// the tokens behind. A failure to clear the OAuth tokens does not stop
 /// the logout: the cookie session is already gone, and only the error type
 /// is logged.
+///
+/// [onSessionCleared] is called right after the first step, so that whatever
+/// still uses the old login can stop even when a later step is slow or fails.
 Future<void> signOutEverywhere({
   required UserSessionStore sessionStore,
   required Future<void> Function() clearWebViewCookies,
+  void Function()? onSessionCleared,
   OAuthAuthController? oauth,
 }) async {
   await sessionStore.clear();
+  onSessionCleared?.call();
   try {
     await clearWebViewCookies();
   } finally {

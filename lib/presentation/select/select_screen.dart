@@ -295,6 +295,9 @@ class _SelectScreenState extends State<SelectScreen>
   final ValueNotifier<String?> _ownOnAirLvNotifier = ValueNotifier<String?>(
     null,
   );
+
+  /// Passed to [CommentScreen.loginChanges]. The value only counts the changes.
+  final ValueNotifier<int> _loginChangesNotifier = ValueNotifier<int>(0);
   List<FollowProgram> _followPrograms = const <FollowProgram>[];
   FollowProgram? _myProgram;
   Timer? _followRefreshTimer;
@@ -453,6 +456,7 @@ class _SelectScreenState extends State<SelectScreen>
     unawaited(_flushPendingUserAttributeWrites());
     _loginStateNotifier.dispose();
     _ownOnAirLvNotifier.dispose();
+    _loginChangesNotifier.dispose();
     _userAttrNotifier.dispose();
     _broadcasterNgNotifier.dispose();
     _settingsNotifier.removeListener(_syncPlayRemainingAfterEndedSink);
@@ -1042,6 +1046,7 @@ class _SelectScreenState extends State<SelectScreen>
           broadcastExtensionGuard: widget.broadcastExtensionGuard,
           autoExtendBackground: widget.autoExtendBackground,
           ownOnAirProgramId: _ownOnAirLvNotifier,
+          loginChanges: _loginChangesNotifier,
           // Issue #767: hand the in-memory snapshot of the previous
           // broadcast (if any) to the comment screen so its status
           // detail view can surface a "直前の統計を見る" entry. The
@@ -1795,6 +1800,7 @@ class _SelectScreenState extends State<SelectScreen>
         builder: (_) => SettingsScreen(
           settingsStore: settingsStore,
           userSessionStore: userSessionStore,
+          onLoginChanged: _handleLoginChanged,
           themeModeNotifier: widget.themeModeNotifier,
           userAttributeStore: widget.userAttributeStore,
           broadcasterNgStore: widget.broadcasterNgStore,
@@ -1816,6 +1822,17 @@ class _SelectScreenState extends State<SelectScreen>
     // the login of now.
     _ownOnAirLvNotifier.value = null;
     unawaited(_refreshAfterSettings());
+  }
+
+  /// The settings screen is still open and may stay so for long, so the comment
+  /// screen below it has to hear of the change right away.
+  void _handleLoginChanged() {
+    if (!mounted) {
+      return;
+    }
+    // First, because the comment screen trusts it for whatever login it reads.
+    _ownOnAirLvNotifier.value = null;
+    _loginChangesNotifier.value += 1;
   }
 
   Future<void> _refreshAfterSettings() async {
