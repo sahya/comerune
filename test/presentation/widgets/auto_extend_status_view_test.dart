@@ -54,7 +54,7 @@ void main() {
           ),
         );
         expect(find.text(text), findsOneWidget, reason: phase.name);
-        expect(find.text('ほかのアプリの使用中も動きます'), findsOneWidget);
+        expect(find.text('コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます'), findsOneWidget);
         expect(
           find.byIcon(Icons.warning_amber_rounded),
           isProblem ? findsOneWidget : findsNothing,
