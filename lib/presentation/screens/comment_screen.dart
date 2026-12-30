@@ -6844,7 +6844,9 @@ class _OverflowMenuRow extends StatelessWidget {
               children: <Widget>[
                 Icon(icon, color: effectiveColor),
                 const SizedBox(width: 12),
-                Text(label, style: TextStyle(color: effectiveColor)),
+                Expanded(
+                  child: Text(label, style: TextStyle(color: effectiveColor)),
+                ),
               ],
             ),
           ),

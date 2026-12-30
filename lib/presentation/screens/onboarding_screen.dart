@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../application/onboarding/onboarding_store.dart';
@@ -39,6 +41,9 @@ class _OnboardingDialogState extends State<_OnboardingDialog> {
 
   static const int _pageCount = 4;
 
+  /// Height of the pages at the standard text size.
+  static const double _pageHeight = 340;
+
   @override
   void dispose() {
     _pageController.dispose();
@@ -68,6 +73,10 @@ class _OnboardingDialogState extends State<_OnboardingDialog> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final double bodyFontSize =
+        Theme.of(context).textTheme.bodyMedium?.fontSize ?? 14;
+    final double textScale =
+        MediaQuery.textScalerOf(context).scale(bodyFontSize) / bodyFontSize;
 
     return Center(
       child: Material(
@@ -91,21 +100,27 @@ class _OnboardingDialogState extends State<_OnboardingDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                SizedBox(
-                  height: 340,
-                  child: PageView(
-                    controller: _pageController,
-                    onPageChanged: (int page) {
-                      setState(() {
-                        _currentPage = page;
-                      });
-                    },
-                    children: <Widget>[
-                      _WelcomePage(colorScheme: colorScheme),
-                      _CommentViewPage(colorScheme: colorScheme),
-                      _SpeechPage(colorScheme: colorScheme),
-                      _StartPage(colorScheme: colorScheme),
-                    ],
+                // Larger text needs higher and more lines, so the height grows
+                // with the square of the scale, as far as the screen allows.
+                // What still does not fit scrolls inside the page, so that
+                // the button below always stays on the screen.
+                Flexible(
+                  child: SizedBox(
+                    height: _pageHeight * math.max(1, textScale * textScale),
+                    child: PageView(
+                      controller: _pageController,
+                      onPageChanged: (int page) {
+                        setState(() {
+                          _currentPage = page;
+                        });
+                      },
+                      children: <Widget>[
+                        _WelcomePage(colorScheme: colorScheme),
+                        _CommentViewPage(colorScheme: colorScheme),
+                        _SpeechPage(colorScheme: colorScheme),
+                        _StartPage(colorScheme: colorScheme),
+                      ],
+                    ),
                   ),
                 ),
                 _PageIndicator(
@@ -279,7 +294,7 @@ class _StartPage extends StatelessWidget {
   }
 }
 
-class _OnboardingPageLayout extends StatelessWidget {
+class _OnboardingPageLayout extends StatefulWidget {
   const _OnboardingPageLayout({
     required this.icon,
     required this.iconColor,
@@ -295,39 +310,64 @@ class _OnboardingPageLayout extends StatelessWidget {
   final ColorScheme colorScheme;
 
   @override
+  State<_OnboardingPageLayout> createState() => _OnboardingPageLayoutState();
+}
+
+class _OnboardingPageLayoutState extends State<_OnboardingPageLayout> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: <Widget>[
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.12),
-              shape: BoxShape.circle,
+      // Keeps scrolled text away from the page indicator.
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      // Always shown while there is more to read: nothing else tells that the
+      // page scrolls. It is not drawn when everything fits.
+      child: Scrollbar(
+        controller: _scrollController,
+        thumbVisibility: true,
+        child: Center(
+          child: SingleChildScrollView(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              children: <Widget>[
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: widget.iconColor.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(widget.icon, size: 36, color: widget.iconColor),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  widget.title,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.body,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: widget.colorScheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
-            child: Icon(icon, size: 36, color: iconColor),
           ),
-          const SizedBox(height: 20),
-          Text(
-            title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            body,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              height: 1.5,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
+        ),
       ),
     );
   }
