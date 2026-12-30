@@ -47,6 +47,7 @@ import '../../domain/comment_log/recent_broadcast_stats.dart';
 import '../screens/comment_screen.dart';
 import '../screens/comment_screen_config.dart';
 import '../screens/settings_screen.dart';
+import '../strings/app_strings.dart';
 import '../theme/app_theme.dart';
 
 void _debugLogLazy(String Function() messageBuilder) {
@@ -791,14 +792,20 @@ class _SelectScreenState extends State<SelectScreen>
               onTap: () => _connectToProgram(_myProgram!),
             ),
           Expanded(
-            child: _CombinedProgramList(
-              followPrograms: _followPrograms,
-              favoriteOnAirMap: _favoriteOnAirMap,
-              enabled: !_isConnectionInProgress,
-              onFollowTap: _connectToProgram,
-              onFavoriteTap: _connectToFavoriteProgram,
-              onRefresh: _refreshAll,
-              onFavoriteRefresh: _fetchFavoriteUserStatus,
+            child: ValueListenableBuilder<bool?>(
+              valueListenable: _loginStateNotifier,
+              builder: (BuildContext context, bool? isLoggedIn, Widget? _) {
+                return _CombinedProgramList(
+                  followPrograms: _followPrograms,
+                  favoriteOnAirMap: _favoriteOnAirMap,
+                  isLoggedIn: isLoggedIn,
+                  enabled: !_isConnectionInProgress,
+                  onFollowTap: _connectToProgram,
+                  onFavoriteTap: _connectToFavoriteProgram,
+                  onRefresh: _refreshAll,
+                  onFavoriteRefresh: _fetchFavoriteUserStatus,
+                );
+              },
             ),
           ),
         ],
@@ -1587,8 +1594,7 @@ class _SelectScreenState extends State<SelectScreen>
           // they know the toggle did not stick. Reuses the existing
           // `ScaffoldMessenger.of(context)` flow for styling/lifecycle
           // consistency with other snackbars in this file (no GlobalKey
-          // is wired). The string is inlined for now; it will move to
-          // `AppStrings` once a `SelectScreenStrings` group is added.
+          // is wired).
           // TODO(#476): centralise this string under AppStrings.
           final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
             context,
@@ -2240,10 +2246,11 @@ class _LoginStatusBanner extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'ログインすると、投稿やフォロー一覧を使えます',
+                    AppStrings.selectScreen.loginBannerMessage,
                     // The chevron shows that the banner opens something. A
                     // screen reader needs to say what.
-                    semanticsLabel: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
+                    semanticsLabel:
+                        AppStrings.selectScreen.loginBannerSemanticsLabel,
                     style: TextStyle(
                       color: colors.loginBannerWarningForeground,
                     ),
@@ -2270,6 +2277,7 @@ class _CombinedProgramList extends StatelessWidget {
   const _CombinedProgramList({
     required this.followPrograms,
     required this.favoriteOnAirMap,
+    required this.isLoggedIn,
     required this.enabled,
     required this.onFollowTap,
     required this.onFavoriteTap,
@@ -2279,6 +2287,10 @@ class _CombinedProgramList extends StatelessWidget {
 
   final List<FollowProgram> followPrograms;
   final Map<String, FollowProgram> favoriteOnAirMap;
+
+  /// `false` when logged out. `null` until the state is known, or when there
+  /// is no session store.
+  final bool? isLoggedIn;
   final bool enabled;
   final void Function(FollowProgram program) onFollowTap;
   final void Function(FollowProgram program) onFavoriteTap;
@@ -2300,7 +2312,10 @@ class _CombinedProgramList extends StatelessWidget {
             const SizedBox(height: 64),
             Center(
               child: Text(
-                '放送中の番組はありません',
+                isLoggedIn == false
+                    ? AppStrings.selectScreen.emptyListLoggedOutMessage
+                    : AppStrings.selectScreen.emptyListMessage,
+                textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.outline,
                 ),
