@@ -786,6 +786,7 @@ final class BroadcastHistoryStrings {
   // 詳細シート
   String get detailLvLabel => '番組ID';
   String get detailTotalCommentsLabel => '総コメント数';
+  String get detailTotalCommentsNote => 'ギフト・ニコニ広告・NG を除く';
   String get detailUniqueUsersLabel => 'ユニークユーザー数';
   String get detailDurationLabel => '配信時間';
   String get detailPeakLabel => 'ピーク時間帯';
