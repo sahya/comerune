@@ -4712,7 +4712,11 @@ class _CommentScreenState extends State<CommentScreen>
                     constraints: const BoxConstraints(
                       minHeight: kMinInteractiveDimension,
                     ),
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    // The horizontal one of the other items (Material 3).
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
                     child: _buildAutoExtendMenuEntry(),
                   ),
                 );
@@ -4935,33 +4939,24 @@ class _CommentScreenState extends State<CommentScreen>
       widget.autoExtendBackground?.state ??
       AutoExtendBackgroundState.unavailable;
 
-  /// The switch and, below it, what the automatic extension is doing. The menu
-  /// item merges them, so a screen reader reads both; without a node of its
-  /// own, the status would be read before the name of the switch.
+  /// The switch and, below its name, what the automatic extension does.
   Widget _buildAutoExtendMenuEntry() {
     final AutoExtendBroadcastController? controller = _autoExtendController;
-    return Column(
-      children: <Widget>[
-        OverflowMenuToggleRow(
-          label: AppStrings.autoExtendBroadcast.menuItem,
-          checked: _autoExtendBroadcastEnabled,
+    return OverflowMenuToggleRow(
+      label: AppStrings.autoExtendBroadcast.menuItem,
+      checked: _autoExtendBroadcastEnabled,
+      subtitle: ListenableBuilder(
+        listenable: Listenable.merge(<Listenable?>[
+          controller?.statusChanges,
+          widget.autoExtendBackground,
+        ]),
+        builder: (_, _) => AutoExtendMenuStatus(
+          key: const Key('auto-extend-menu-status'),
+          isSwitchedOn: _autoExtendBroadcastEnabled,
+          status: controller?.status,
+          background: _autoExtendBackgroundState,
         ),
-        Semantics(
-          container: true,
-          child: ListenableBuilder(
-            listenable: Listenable.merge(<Listenable?>[
-              controller?.statusChanges,
-              widget.autoExtendBackground,
-            ]),
-            builder: (_, _) => AutoExtendMenuStatus(
-              key: const Key('auto-extend-menu-status'),
-              isSwitchedOn: _autoExtendBroadcastEnabled,
-              status: controller?.status,
-              background: _autoExtendBackgroundState,
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 

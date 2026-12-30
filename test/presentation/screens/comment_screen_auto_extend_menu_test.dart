@@ -510,6 +510,23 @@ void main() {
       );
       expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
       expect(find.text('この画面の表示中だけ動きます'), findsNothing);
+      // Indented like the name of the switch, on one line, and centered with
+      // the switch.
+      final Rect name = tester.getRect(find.text('自動延長'));
+      final Finder description = find.text('終了の約5分前に30分延長');
+      expect(tester.getRect(description).left, name.left);
+      expect(
+        name.left,
+        moreOrLessEquals(tester.getRect(find.text('放送を延長')).left),
+      );
+      expect(
+        tester
+            .getCenter(
+              find.descendant(of: toggle, matching: find.byType(Switch)),
+            )
+            .dy,
+        moreOrLessEquals(tester.getCenter(toggle).dy),
+      );
 
       await tester.tap(toggle);
       await tester.pumpAndSettle();
