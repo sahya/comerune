@@ -1,8 +1,8 @@
 import 'dart:developer';
 
 /// Decides whether a notice dialog about the open program may be shown, and
-/// remembers which program (lv) already had one, so a reconnect to the same program
-/// does not show it again (Issue #639).
+/// remembers which program (lv) already had one, so a reconnect to the same
+/// program does not show it again (Issue #639).
 ///
 /// One record is shared by both notices shown as a dialog: "unsupported"
 /// (Issue #639) and "program not found" (Issue #1069). Why the comments could

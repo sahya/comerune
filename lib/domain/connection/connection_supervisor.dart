@@ -1285,7 +1285,7 @@ class ConnectionSupervisor extends ChangeNotifier {
   }
 
   /// Removes the query, fragment and user info of URLs, which can hold
-  /// secrets. The result is shown on the screen.
+  /// secrets. The result is shown on the screen in the debug mode.
   static String? _sanitizeErrorDetail(String? errorDetail) {
     if (errorDetail == null) {
       return null;
