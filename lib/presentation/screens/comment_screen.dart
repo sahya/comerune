@@ -3,8 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart'
-    show AsyncCallback, ValueListenable, kDebugMode;
+import 'package:flutter/foundation.dart' show AsyncCallback, ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -606,8 +605,6 @@ class CommentScreen extends StatefulWidget {
     this.commentSortOrder = CommentSortOrder.ascending,
     this.showCommentNo = false,
     this.autoExtendBroadcastEnabled = false,
-    @visibleForTesting
-    this.isAutoExtendAvailable = _CommentScreenState._showAutoExtendUi,
     this.userColorMap = const <String, int>{},
     this.onUserColorChanged,
     this.onUserColorRemoved,
@@ -672,15 +669,8 @@ class CommentScreen extends StatefulWidget {
   final bool showCommentNo;
 
   /// 配信中に「残り 5 分」を切ったら自動延長するかどうか（Issue #875）。
-  /// PR1 範囲では AppBar オーバーフローメニュー内の Switch 表示状態の
-  /// 初期値として使うのみ。Timer 動作の配線は #876 (PR2) で行う。
+  /// AppBar オーバーフローメニュー内の Switch の初期値。放送者のときだけ使う。
   final bool autoExtendBroadcastEnabled;
-
-  /// 自動延長を使えるビルドか（Issue #888）。false の間は、Switch も状態も出さ
-  /// ず、[autoExtendBroadcastEnabled] が true でも延長しない。Import した設定が
-  /// true でも、利用者が気づけず止められない延長を起こさないため。テストで一般
-  /// のビルドを再現するとき以外は渡さない。
-  final bool isAutoExtendAvailable;
 
   /// Per-user comment color map. Keys are user IDs, values are ARGB32 ints.
   final Map<String, int> userColorMap;
@@ -893,47 +883,6 @@ class _CommentScreenState extends State<CommentScreen>
             ({required String programId, required String userSession}) async =>
                 throw UnsupportedError('no program information'),
       );
-
-  /// 自動延長 UI 一時非表示フラグ（Issue #876）。
-  ///
-  /// PR #879 で Timer 動作（PR #878）が完成するまでの間、配信主が
-  /// 「Switch ON にしたのに延長されない」と誤解しないように UI 自体を
-  /// 隠していた。PR #878 で Timer 配線が完了したが、niconico API 側の
-  /// endAt 取得経路に既知のフォールバックリスク
-  /// （`docs/analysis/auto-extend-coldstart-audit-2026-05-05.md` 参照）
-  /// があるため、まずは debug / dart-define オプトインだけで露出し、
-  /// 実機検証を継続できるようにする運用にしている。
-  ///
-  /// release ビルドで一般ユーザーへ露出する準備が整ったらこのフラグを
-  /// `true` に戻す。設定の永続化・Export/Import 互換は維持しているので、
-  /// フラグを戻すだけで Switch の最終状態も保持されたまま再表示できる。
-  ///
-  /// 完全 release 時のクリーンアップ予告: 本フラグを `true` に戻すと
-  /// 同時に [_autoExtendDebugUiOverride] と [_showAutoExtendUi] の
-  /// 3 段ガードは不要になる。簡略化したい場合はそのタイミングで
-  /// `if (canEndBroadcast)` 直書きに戻し、本 const と dart-define
-  /// オーバーライド・合成 const ごと削除して良い。
-  static const bool _autoExtendUiVisible = false;
-
-  /// Issue #876: release ビルドでも opt-in で Switch を露出するための
-  /// dart-define オーバーライド。QA / 配信主に検証ビルドを配布する
-  /// ときに `--dart-define=COMERUNE_AUTO_EXTEND_DEBUG_UI=true` で
-  /// 有効化する。`lib/extension/extension_debug_overrides.dart` の
-  /// 既存 dart-define パターンと同じ流儀。
-  static const bool _autoExtendDebugUiOverride = bool.fromEnvironment(
-    'COMERUNE_AUTO_EXTEND_DEBUG_UI',
-    defaultValue: false,
-  );
-
-  /// 自動延長 Switch を AppBar オーバーフローメニューに表示してよいか。false の
-  /// 間は延長も動かさない（[CommentScreen.isAutoExtendAvailable]）。
-  ///
-  /// 優先順位:
-  /// 1. `_autoExtendUiVisible == true` → 一般リリース（最終形）
-  /// 2. `_autoExtendDebugUiOverride == true` → release でも opt-in 可
-  /// 3. `kDebugMode == true` → 開発時は常に表示（debug build / widget test）
-  static const bool _showAutoExtendUi =
-      _autoExtendUiVisible || _autoExtendDebugUiOverride || kDebugMode;
 
   /// Timestamp at which the broadcast transitioned to ended/stopped.
   /// Used to freeze the status-bar elapsed timer display.
@@ -1320,10 +1269,9 @@ class _CommentScreenState extends State<CommentScreen>
         failureMessageBuilder: AppStrings.autoExtendBroadcast.failureMessage,
         limitMessageBuilder: AppStrings.autoExtendBroadcast.limitMessage,
         unconfirmedMessage: AppStrings.autoExtendBroadcast.unconfirmedMessage,
-        startMessageBuilder: widget.isAutoExtendAvailable
-            ? (DateTime? extendAt) => AppStrings.autoExtendBroadcast
-                  .startMessage(extendAt, _autoExtendBackgroundState)
-            : null,
+        startMessageBuilder: (DateTime? extendAt) => AppStrings
+            .autoExtendBroadcast
+            .startMessage(extendAt, _autoExtendBackgroundState),
         onResult: _alertAutoExtendResult,
       );
       widget.autoExtendBackground?.addListener(
@@ -3927,8 +3875,7 @@ class _CommentScreenState extends State<CommentScreen>
                         widget.connectionSupervisor.firstConnectRetryCount,
                     maxRetries: ConnectionSupervisor.maxFirstConnectRetries,
                   ),
-                if (widget.isAutoExtendAvailable &&
-                    _autoExtendController != null)
+                if (_autoExtendController != null)
                   ListenableBuilder(
                     listenable: _autoExtendController!.statusChanges,
                     builder: (_, _) => AutoExtendProblemNotice(
@@ -5126,7 +5073,7 @@ class _CommentScreenState extends State<CommentScreen>
               label: AppStrings.extendBroadcast.menuItem,
             ),
           ),
-        if (widget.isAutoExtendAvailable && canEndBroadcast)
+        if (canEndBroadcast)
           // Issue #875: 「自動延長」トグル行はメニューを閉じずに状態を
           // 切り替える特別な振る舞いを持つ。配信主がトグル後に新しい状態
           // をその場で視覚的に確認できるようにするため、PopupMenuItem の
@@ -5449,7 +5396,6 @@ class _CommentScreenState extends State<CommentScreen>
   /// repository is unwired (`_autoExtendController == null`).
   ///
   /// `enabled` is gated on:
-  /// - the build offering the automatic extension at all (Issue #888)
   /// - the user being the broadcaster of the active program
   /// - the user-facing Switch being ON (Issue #875)
   /// - the connection not being ended or stopped by the user. A failed one
@@ -5464,11 +5410,7 @@ class _CommentScreenState extends State<CommentScreen>
     final bool isOnAir =
         status != ConnectionStatus.ended && status != ConnectionStatus.stopped;
     controller.update(
-      enabled:
-          widget.isAutoExtendAvailable &&
-          _isBroadcaster &&
-          _autoExtendBroadcastEnabled &&
-          isOnAir,
+      enabled: _isBroadcaster && _autoExtendBroadcastEnabled && isOnAir,
       programId: widget.programInfo.lv,
       userSession: _commentPostUserSession,
       endAt: widget.programInfo.endAt,
@@ -5487,11 +5429,9 @@ class _CommentScreenState extends State<CommentScreen>
     _updateReturnReconnect(state);
     switch (state) {
       case AppLifecycleState.resumed:
-        if (widget.isAutoExtendAvailable) {
-          // The screen shows what the notification says.
-          unawaited(widget.autoExtendBackground?.alerts.cancel());
-          unawaited(widget.autoExtendBackground?.refresh());
-        }
+        // The screen shows what the notification says.
+        unawaited(widget.autoExtendBackground?.alerts.cancel());
+        unawaited(widget.autoExtendBackground?.refresh());
       case AppLifecycleState.inactive:
         return;
       case AppLifecycleState.paused:
