@@ -3326,11 +3326,10 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
     final int generation = ++_commentPostContextGeneration;
-    final String session = await loader();
+    final String trimmed = await _loadStoredUserSession();
     if (!mounted || generation != _commentPostContextGeneration) {
       return;
     }
-    final String trimmed = session.trim();
     if (_commentPostUserSession != trimmed) {
       setState(() {
         _commentPostUserSession = trimmed;
