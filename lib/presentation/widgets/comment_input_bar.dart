@@ -274,7 +274,7 @@ class _CommentInputBarState extends State<CommentInputBar> {
       appDebugLogLazy(
         () =>
             '[CommentInputBar] _send: canSend=false '
-            'sending=$_sending text="${value.text}" '
+            'sending=$_sending '
             'length=${value.text.length} maxLength=$_maxLength',
       );
       return;
@@ -286,8 +286,7 @@ class _CommentInputBarState extends State<CommentInputBar> {
     appDebugLogLazy(
       () =>
           '[CommentInputBar] _send START: '
-          'text="${text.length > 20 ? '${text.substring(0, 20)}...' : text}" '
-          '(${text.length} chars) asOperator=$asOperator '
+          '${text.length} chars asOperator=$asOperator '
           'isAnonymous=$isAnonymous maxLength=$_maxLength '
           'isBroadcaster=${widget.isBroadcaster} '
           '_asOperator=$_asOperator _isAnonymous=$_isAnonymous',

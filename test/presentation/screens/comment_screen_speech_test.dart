@@ -109,6 +109,42 @@ void main() {
       expect(fakePlatform.submittedComments.first.text, '新しいコメント');
     });
 
+    testWidgets('never writes what is read aloud to the debug log', (
+      WidgetTester tester,
+    ) async {
+      final List<String> logs = <String>[];
+      await withCapturedDebugPrint(logs, () async {
+        await tester.pumpWidget(
+          _buildScreen(
+            speechPlatform: fakePlatform,
+            speechSettings: const SpeechSettings(enabled: true),
+            messages: <AppMessage>[_chatMessage(id: 'msg-1', content: '最初')],
+            readGiftComment: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final _SpeechTestHostState host = tester.state(
+          find.byType(_SpeechTestHost),
+        );
+        host.addMessage(_chatMessage(id: 'msg-2', content: '秘密の本文'));
+        await tester.pumpAndSettle();
+        host.addMessage(
+          AppMessage(
+            id: 'gift-1',
+            timestamp: DateTime.now().add(const Duration(hours: 1, seconds: 1)),
+            content: '秘密のギフト',
+            type: AppMessageType.gift,
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
+
+      expect(fakePlatform.submittedComments, hasLength(2));
+      expect(logs, contains(contains('submitComment: 5 chars')));
+      expect(logs, contains(contains('submitBody')));
+      expect(logs, everyElement(isNot(contains('秘密'))));
+    });
+
     // Issue #474: per-type read-aloud toggles for operator / system / emotion.
     const List<AppMessageType> toggledTypes = <AppMessageType>[
       AppMessageType.operator,
