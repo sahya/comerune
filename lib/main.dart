@@ -405,6 +405,10 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   String _currentLv = '';
+
+  /// The program opened last, until the user leaves it. Preparing the same one
+  /// again is a reconnect, with the comment screen still showing its info.
+  String? _openedLv;
   // 「未対応」と「番組が見つからない」のダイアログを出してよいかの判定と、
   // 提示済みの記録。
   final TimeshiftDialogGate _timeshiftDialogGate = TimeshiftDialogGate();
@@ -912,7 +916,15 @@ class _ComeruneAppState extends State<ComeruneApp> {
     setState(() {});
   }
 
+  /// The user stopped the connection, which also leaves the comment screen.
+  Future<void> _onUserStopped() {
+    _openedLv = null;
+    return _timeshiftFetchStarter.onUserStopped();
+  }
+
   Future<void> _prepareConnection(String lv, AppSettings settings) async {
+    final bool isReconnect = _openedLv == lv;
+    _openedLv = lv;
     _currentLv = lv;
     // Issue #654: 別の番組へ切り替えたら、前の番組のタイムシフト取得を止めて
     // 状態を戻す（同じ番組への再接続では、取得済みの状態を保つ）。
@@ -923,11 +935,16 @@ class _ComeruneAppState extends State<ComeruneApp> {
     // Issue #1064: 開き直すあいだに番組が終わっていることがあるため、
     // 「終了番組ではない」と分かった記録は、番組を開くたびに忘れる。
     _programInfoResolver.forgetWatchPageChecks();
-    _programTitleNotifier.value = null;
-    _broadcasterNameNotifier.value = null;
+    if (!isReconnect) {
+      _programTitleNotifier.value = null;
+      _broadcasterNameNotifier.value = null;
+      _beginAtNotifier.value = null;
+      _vposBaseAtNotifier.value = null;
+    }
+    // Cleared on a reconnect too: SelectScreen binds the nicknames and colors
+    // to a broadcaster when the ID arrives, which an unchanged value would not
+    // tell it.
     _supplierUserIdNotifier.value = null;
-    _beginAtNotifier.value = null;
-    _vposBaseAtNotifier.value = null;
     _ndgrHistoryCount = settings.pastCommentFetchCount.historyCount;
     // TimelineStore の capacity は _SelectScreen 側が接続開始 / 再接続の直前に
     // pastCommentFetchCount.displayCapacity で更新する。ここで二重に呼ぶと
@@ -1007,7 +1024,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
               timeshiftFetchController: _timeshiftFetchController,
               timeshiftUnavailableReason:
                   _timeshiftFetchStarter.unavailableReason,
-              onUserStopped: _timeshiftFetchStarter.onUserStopped,
+              onUserStopped: _onUserStopped,
               androidTtsAvailability: _androidTtsAvailability,
               broadcasterEmbedResolver: _broadcasterEmbedResolver,
               playRemainingAfterEndedSink: _playRemainingAfterEndedNotifier,

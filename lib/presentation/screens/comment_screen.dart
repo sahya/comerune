@@ -6106,8 +6106,9 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Records the time at which the broadcast entered an ended / stopped
-  /// state, and clears it when the user reconnects (so the status-bar
-  /// timer resumes ticking for the new session).
+  /// state, and clears it when live comments arrive again (so the status-bar
+  /// timer resumes ticking for the new session). Reconnecting alone does not
+  /// clear it, because the broadcast may still turn out to have ended.
   ///
   /// Clearing is wrapped in [setState] so the panel widget is removed in
   /// the same frame rather than relying on a sibling listener to rebuild.
@@ -6118,11 +6119,12 @@ class _CommentScreenState extends State<CommentScreen>
       _endedAt ??= DateTime.now();
       return;
     }
-    if (_endedAt == null && _pendingStats == null) {
+    final DateTime? endedAt = _isReceivingLive ? null : _endedAt;
+    if (endedAt == _endedAt && _pendingStats == null) {
       return;
     }
     setState(() {
-      _endedAt = null;
+      _endedAt = endedAt;
       _pendingStats = null;
       _pendingStatsMessages = const <AppMessage>[];
       _statsPanelExpanded = false;
