@@ -186,7 +186,7 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
     );
     if (accepted != true) return;
     // Persist acceptance for compatibility with existing settings schema.
-    await updateSettings(
+    await updateStoredSettings(
       widget.settingsStore,
       (AppSettings current) => current.voicevoxTermsAccepted
           ? current

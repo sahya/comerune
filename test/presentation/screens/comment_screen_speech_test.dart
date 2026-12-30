@@ -6493,7 +6493,7 @@ void main() {
         );
 
         final String joined = printed.join('\n');
-        expect(joined, isNot(contains('updateSettings: ')));
+        expect(joined, isNot(contains('updateStoredSettings: ')));
         expect(
           joined,
           isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),
@@ -6567,7 +6567,7 @@ void main() {
 
         final String joined = printed.join('\n');
         // Helper-level log must be present (single source of truth).
-        expect(joined, contains('updateSettings: save FAILED'));
+        expect(joined, contains('updateStoredSettings: save FAILED'));
         // Outer CommentScreen log must NOT be present — that is the
         // pre-#840 double-log that this PR removes.
         expect(
@@ -6578,7 +6578,8 @@ void main() {
         // future caller adding a second log.
         final int helperHits = printed
             .where(
-              (String line) => line.contains('updateSettings: save FAILED'),
+              (String line) =>
+                  line.contains('updateStoredSettings: save FAILED'),
             )
             .length;
         expect(helperHits, 1);
@@ -6649,7 +6650,7 @@ void main() {
       expect(changedRulesPayloads, isEmpty);
 
       final String joined = printed.join('\n');
-      expect(joined, contains('updateSettings: load FAILED'));
+      expect(joined, contains('updateStoredSettings: load FAILED'));
       expect(
         joined,
         isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),

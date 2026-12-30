@@ -128,13 +128,13 @@ mixin SettingsScreenMixin<T extends StatefulWidget> on State<T> {
   }
 
   /// Applies [change] to the stored settings, which may have changed since
-  /// this screen loaded them (see [updateSettings]).
+  /// this screen loaded them (see [updateStoredSettings]).
   ///
   /// Completes with the saved settings, or `null` when saving failed. The
   /// failure is already logged.
   Future<AppSettings?> saveChange(SettingsChange change) async {
     try {
-      return await updateSettings(settingsStore, change);
+      return await updateStoredSettings(settingsStore, change);
     } on Object {
       return null;
     }

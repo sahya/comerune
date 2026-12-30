@@ -17,9 +17,9 @@ void main() {
     inner = SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
   });
 
-  group('updateSettings', () {
+  group('updateStoredSettings', () {
     test('saves the change and completes with the saved settings', () async {
-      final AppSettings saved = await updateSettings(
+      final AppSettings saved = await updateStoredSettings(
         inner,
         (AppSettings s) => s.copyWith(queueLimit: 12),
       );
@@ -36,7 +36,7 @@ void main() {
         ),
       );
 
-      await updateSettings(
+      await updateStoredSettings(
         inner,
         (AppSettings s) => s.copyWith(queueLimit: 12),
       );
@@ -49,23 +49,25 @@ void main() {
         inner: inner,
       );
 
-      final List<AppSettings> saved = await Future.wait<AppSettings>(
-        <Future<AppSettings>>[
-          updateSettings(store, (AppSettings s) => s.copyWith(queueLimit: 12)),
-          updateSettings(
-            store,
-            (AppSettings s) => s.copyWith(omitUrl: !s.omitUrl),
-          ),
-          updateSettings(
-            store,
-            (AppSettings s) => s.copyWith(voicevoxSpeed: 1.2),
-          ),
-          updateSettings(
-            store,
-            (AppSettings s) => s.copyWith(voicevoxSpeed: 1.4),
-          ),
-        ],
-      );
+      final List<AppSettings> saved =
+          await Future.wait<AppSettings>(<Future<AppSettings>>[
+            updateStoredSettings(
+              store,
+              (AppSettings s) => s.copyWith(queueLimit: 12),
+            ),
+            updateStoredSettings(
+              store,
+              (AppSettings s) => s.copyWith(omitUrl: !s.omitUrl),
+            ),
+            updateStoredSettings(
+              store,
+              (AppSettings s) => s.copyWith(voicevoxSpeed: 1.2),
+            ),
+            updateStoredSettings(
+              store,
+              (AppSettings s) => s.copyWith(voicevoxSpeed: 1.4),
+            ),
+          ]);
 
       final AppSettings loaded = await inner.load();
       expect(loaded.queueLimit, 12);
@@ -81,7 +83,7 @@ void main() {
         inner: inner,
       );
 
-      await updateSettings(store, (AppSettings s) => s);
+      await updateStoredSettings(store, (AppSettings s) => s);
 
       expect(store.saveAttempts, 0);
     });
@@ -95,14 +97,19 @@ void main() {
       final List<String> printed = <String>[];
       await withCapturedDebugPrint(printed, () async {
         await expectLater(
-          updateSettings(store, (AppSettings s) => s.copyWith(queueLimit: 12)),
+          updateStoredSettings(
+            store,
+            (AppSettings s) => s.copyWith(queueLimit: 12),
+          ),
           throwsA(isA<StateError>()),
         );
       });
 
       final String joined = printed.join('\n');
       expect(
-        printed.where((String l) => l.contains('updateSettings: save FAILED')),
+        printed.where(
+          (String l) => l.contains('updateStoredSettings: save FAILED'),
+        ),
         hasLength(1),
       );
       // Never the payload itself (user-authored content).
@@ -113,11 +120,11 @@ void main() {
       final _ThrowOnceSettingsStore store = _ThrowOnceSettingsStore(inner);
 
       await withCapturedDebugPrint(<String>[], () async {
-        final Future<AppSettings> first = updateSettings(
+        final Future<AppSettings> first = updateStoredSettings(
           store,
           (AppSettings s) => s.copyWith(queueLimit: 12),
         );
-        final Future<AppSettings> second = updateSettings(
+        final Future<AppSettings> second = updateStoredSettings(
           store,
           (AppSettings s) => s.copyWith(voicevoxSpeed: 1.4),
         );
@@ -129,7 +136,7 @@ void main() {
     });
   });
 
-  group('updateSettingsUnawaited', () {
+  group('updateStoredSettingsUnawaited', () {
     test('swallows the failure and logs instead of escaping', () async {
       final RecordingSettingsStore store = RecordingSettingsStore(
         loadError: StateError('boom'),
@@ -139,7 +146,7 @@ void main() {
       final List<Object> unhandled = <Object>[];
       await withCapturedDebugPrint(printed, () async {
         await runZonedGuarded(() async {
-          updateSettingsUnawaited(
+          updateStoredSettingsUnawaited(
             store,
             (AppSettings s) => s.copyWith(queueLimit: 12),
           );
@@ -149,7 +156,7 @@ void main() {
 
       expect(store.saveCallCount, 0);
       expect(unhandled, isEmpty);
-      expect(printed.join('\n'), contains('updateSettings: load FAILED'));
+      expect(printed.join('\n'), contains('updateStoredSettings: load FAILED'));
     });
   });
 }

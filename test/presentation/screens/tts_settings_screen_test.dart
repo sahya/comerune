@@ -2044,6 +2044,16 @@ void main() {
           );
           await tester.pumpAndSettle();
 
+          const ReplaceRule taught = ReplaceRule(
+            pattern: 'T',
+            replacement: 't',
+          );
+          await settingsStore.save(
+            (await settingsStore.load()).copyWith(
+              dictionaryRules: const <ReplaceRule>[taught],
+            ),
+          );
+
           // Clear tracking after initial load.
           platform.lastUpdatedSettings = null;
 
@@ -2074,6 +2084,10 @@ void main() {
 
           // Speaker was reverted to the original (10004).
           final AppSettings loaded = await settingsStore.load();
+          expect(
+            (await settingsStore.load()).dictionaryRules,
+            const <ReplaceRule>[taught],
+          );
           expect(loaded.voicevoxSpeaker, 10004);
         },
       );

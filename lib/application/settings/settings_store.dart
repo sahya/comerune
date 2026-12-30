@@ -14,7 +14,7 @@ import '../filter/broadcaster_ng_export_codec.dart';
 abstract class SettingsStore {
   Future<AppSettings> load();
 
-  /// Writes every setting. Screens use `updateSettings` instead, so that they
+  /// Writes every setting. Screens use `updateStoredSettings` instead, so that they
   /// do not undo a change that was made elsewhere.
   Future<void> save(AppSettings settings);
 

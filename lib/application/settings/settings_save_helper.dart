@@ -4,7 +4,7 @@ import '../../app_logging.dart';
 import '../../domain/models/app_settings.dart';
 import 'settings_store.dart';
 
-/// Logger name used when [updateSettings] fails. Exposed as a top-level
+/// Logger name used when [updateStoredSettings] fails. Exposed as a top-level
 /// constant so tests and grep-based audits can find every
 /// settings-persistence error log line without depending on a private string.
 const String settingsSaveHelperLoggerName = 'SettingsSaveHelper';
@@ -31,20 +31,23 @@ typedef SettingsChange = AppSettings Function(AppSettings current);
 /// the log message: settings can carry user-authored content (NG word list,
 /// favorite user IDs, dictionary rules, etc.) which must not be written to
 /// logs.
-Future<AppSettings> updateSettings(SettingsStore store, SettingsChange change) {
+Future<AppSettings> updateStoredSettings(
+  SettingsStore store,
+  SettingsChange change,
+) {
   final _SettingsUpdateQueue queue = _queues[store] ??= _SettingsUpdateQueue(
     store,
   );
   return queue.add(change);
 }
 
-/// Fire-and-forget variant of [updateSettings] for callers that cannot
+/// Fire-and-forget variant of [updateStoredSettings] for callers that cannot
 /// `await` (synchronous UI handlers, optimistic in-memory updates).
 ///
 /// A failure is only logged, because the call site has no place to surface
 /// it.
-void updateSettingsUnawaited(SettingsStore store, SettingsChange change) {
-  updateSettings(store, change).ignore();
+void updateStoredSettingsUnawaited(SettingsStore store, SettingsChange change) {
+  updateStoredSettings(store, change).ignore();
 }
 
 final Expando<_SettingsUpdateQueue> _queues = Expando<_SettingsUpdateQueue>();
@@ -95,7 +98,7 @@ class _SettingsUpdateQueue {
     } on Object catch (error, stackTrace) {
       appErrorLog(
         name: settingsSaveHelperLoggerName,
-        message: 'updateSettings: $step FAILED',
+        message: 'updateStoredSettings: $step FAILED',
         error: error,
         stackTrace: stackTrace,
       );

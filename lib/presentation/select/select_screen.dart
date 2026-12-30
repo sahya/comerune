@@ -1521,7 +1521,7 @@ class _SelectScreenState extends State<SelectScreen>
     _preMuteVolume = result.voicevoxPreMute;
     _preMuteAndroidTtsVolume = result.androidTtsPreMute;
     _settingsNotifier.value = result.updated;
-    updateSettingsUnawaited(
+    updateStoredSettingsUnawaited(
       settingsStore,
       (AppSettings current) => current.copyWith(
         voicevoxVolume: result.updated.voicevoxVolume,
@@ -1532,7 +1532,7 @@ class _SelectScreenState extends State<SelectScreen>
     // SharedPreferences writes into a single error-handling path so a
     // failure of any one is logged centrally via appErrorLog instead of
     // being silently dropped on separate `unawaited` futures.
-    // [updateSettingsUnawaited] logs its own failure.
+    // [updateStoredSettingsUnawaited] logs its own failure.
     //
     // Note on Future.wait semantics: `Future.wait` defaults to
     // `eagerError: false`, which means writes that have already started
@@ -1658,14 +1658,14 @@ class _SelectScreenState extends State<SelectScreen>
     _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      updateSettingsUnawaited(settingsStore, change);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 
   /// Issue #774: コメント画面のソート切替を SharedPreferences に永続化する。
   /// CommentScreen 側で UI 状態が確定した後に呼ばれるため、ここでは
   /// `_settingsNotifier` を更新して再ビルド時に同じ値が再注入されるよう
-  /// 揃え、`updateSettingsUnawaited` で次回起動でも復元できるようにする。
+  /// 揃え、`updateStoredSettingsUnawaited` で次回起動でも復元できるようにする。
   void _onSortOrderChanged(CommentSortOrder next) {
     final AppSettings current = _settingsNotifier.value;
     if (current.commentSortOrder == next) {
@@ -1675,13 +1675,13 @@ class _SelectScreenState extends State<SelectScreen>
     _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      updateSettingsUnawaited(settingsStore, change);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 
   /// Issue #875: 配信者が AppBar オーバーフローメニュー内の「自動延長」
   /// Switch を切り替えたときに呼ばれる。`_settingsNotifier` を更新して
-  /// 再ビルド時に同じ値が再注入されるようにし、`updateSettingsUnawaited` で
+  /// 再ビルド時に同じ値が再注入されるようにし、`updateStoredSettingsUnawaited` で
   /// 次回起動でも復元できるようにする（`_onSortOrderChanged` と同じ流儀）。
   void _onAutoExtendBroadcastChanged(bool enabled) {
     final AppSettings current = _settingsNotifier.value;
@@ -1693,7 +1693,7 @@ class _SelectScreenState extends State<SelectScreen>
     _settingsNotifier.value = change(current);
     final SettingsStore? settingsStore = widget.settingsStore;
     if (settingsStore != null) {
-      updateSettingsUnawaited(settingsStore, change);
+      updateStoredSettingsUnawaited(settingsStore, change);
     }
   }
 

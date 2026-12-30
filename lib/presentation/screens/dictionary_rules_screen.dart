@@ -47,7 +47,7 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
   Future<void> _changeRules(
     void Function(List<ReplaceRule> rules) change,
   ) async {
-    final AppSettings saved = await updateSettings(widget.settingsStore, (
+    final AppSettings saved = await updateStoredSettings(widget.settingsStore, (
       AppSettings current,
     ) {
       final List<ReplaceRule> rules = List<ReplaceRule>.from(

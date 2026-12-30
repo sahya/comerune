@@ -3063,7 +3063,7 @@ class _CommentScreenState extends State<CommentScreen>
       late TeachCommandResult result;
       final AppSettings updated;
       try {
-        updated = await updateSettings(store, (AppSettings settings) {
+        updated = await updateStoredSettings(store, (AppSettings settings) {
           result = teach != null
               ? TeachCommandHandler.executeTeach(
                   command: teach,
@@ -3079,7 +3079,7 @@ class _CommentScreenState extends State<CommentScreen>
               : settings;
         });
       } on Object {
-        // updateSettings already routed the error through appErrorLog
+        // updateStoredSettings already routed the error through appErrorLog
         // (settingsSaveHelperLoggerName); the outer catch would otherwise
         // double-log the same failure under the CommentScreen logger name.
         // Fail silently and skip the success SnackBar / callback.
