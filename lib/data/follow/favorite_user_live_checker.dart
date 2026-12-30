@@ -21,6 +21,10 @@ import '../../domain/models/follow_program.dart';
 ///   [minInterval]. Calls within that window return the cache immediately.
 /// - **Staggered requests**: Users already known to be on-air are checked
 ///   less frequently (every other cycle) to halve redundant traffic.
+///
+/// A failed check (no connection, HTTP error, unreadable response) says
+/// nothing about the broadcast, so a user known to be on-air stays in the
+/// result for up to [maxRetainedFailures] failed checks in a row.
 class FavoriteUserLiveChecker {
   FavoriteUserLiveChecker({
     HttpClient? httpClient,
@@ -33,6 +37,10 @@ class FavoriteUserLiveChecker {
   }
 
   static const String _providerType = 'user';
+
+  /// How many failed checks in a row keep a user in the result. The limit
+  /// stops a broadcast that ended while offline from being listed for long.
+  static const int maxRetainedFailures = 3;
 
   /// The schedule status value indicating an active broadcast.
   static const String _statusOnAir = 'ON_AIR';
@@ -52,7 +60,8 @@ class FavoriteUserLiveChecker {
   /// window elapses return the cached result.
   final Duration minInterval;
 
-  /// Cached result from the last successful network check.
+  /// Result of the last network check, including the users retained after a
+  /// failed one.
   Map<String, FollowProgram> _cachedOnAirMap = const <String, FollowProgram>{};
 
   /// When the last network check completed.
@@ -61,10 +70,14 @@ class FavoriteUserLiveChecker {
   /// Counter used to skip re-checking already-on-air users every other cycle.
   int _pollCycleCounter = 0;
 
+  /// Failed checks in a row of the users retained in [_cachedOnAirMap].
+  Map<String, int> _failureCounts = const <String, int>{};
+
   /// Checks broadcast status for the given [userIds].
   ///
   /// Returns a map of userId to [FollowProgram] for users who are currently
-  /// broadcasting. Users who are not broadcasting are omitted.
+  /// broadcasting. Users who are not broadcasting are omitted. When a check
+  /// fails, the user's previous status is kept (see [maxRetainedFailures]).
   ///
   /// When called within [minInterval] of the previous check, returns the
   /// cached result without making network requests.
@@ -73,6 +86,7 @@ class FavoriteUserLiveChecker {
   ) async {
     if (userIds.isEmpty) {
       _cachedOnAirMap = const <String, FollowProgram>{};
+      _failureCounts = const <String, int>{};
       return const <String, FollowProgram>{};
     }
 
@@ -95,11 +109,14 @@ class FavoriteUserLiveChecker {
 
     // Split users into those that need checking this cycle.
     // Users already known to be on-air are only re-checked on even cycles,
-    // halving redundant traffic for stable broadcasts.
+    // halving redundant traffic for stable broadcasts. After a failed check
+    // the status is uncertain, so those users are checked every cycle.
     final Set<String> usersToCheck = <String>{};
     for (final String userId in userIds) {
       final bool knownOnAir = _cachedOnAirMap.containsKey(userId);
-      if (!knownOnAir || _pollCycleCounter.isEven) {
+      if (!knownOnAir ||
+          _pollCycleCounter.isEven ||
+          _failureCounts.containsKey(userId)) {
         usersToCheck.add(userId);
       }
     }
@@ -110,25 +127,40 @@ class FavoriteUserLiveChecker {
     );
 
     // Run requests with concurrency throttling.
-    final Map<String, FollowProgram> freshResults = await _checkWithThrottling(
+    final Map<String, _CheckResult> freshResults = await _checkWithThrottling(
       usersToCheck,
     );
 
     // Merge: start from the previous cache (filtered to current favorites),
-    // then overlay fresh results. Users that were skipped this cycle retain
-    // their cached on-air status.
+    // then overlay fresh results. Users that were skipped this cycle, or whose
+    // check failed, retain their cached on-air status.
     final Map<String, FollowProgram> merged = <String, FollowProgram>{};
+    final Map<String, int> failureCounts = <String, int>{};
     for (final String userId in userIds) {
-      if (freshResults.containsKey(userId)) {
-        merged[userId] = freshResults[userId]!;
-      } else if (_cachedOnAirMap.containsKey(userId) &&
-          !usersToCheck.contains(userId)) {
-        // Retain cached status for users skipped this cycle.
-        merged[userId] = _cachedOnAirMap[userId]!;
+      final _CheckResult? fresh = freshResults[userId];
+      if (fresh != null && !fresh.isFailure) {
+        final FollowProgram? program = fresh.program;
+        if (program != null) {
+          merged[userId] = program;
+        }
+        continue;
       }
+      final FollowProgram? cached = _cachedOnAirMap[userId];
+      if (cached == null) {
+        continue;
+      }
+      if (fresh != null) {
+        final int failures = (_failureCounts[userId] ?? 0) + 1;
+        if (failures > maxRetainedFailures) {
+          continue;
+        }
+        failureCounts[userId] = failures;
+      }
+      merged[userId] = cached;
     }
 
     _cachedOnAirMap = merged;
+    _failureCounts = failureCounts;
     _lastCheckTime = DateTime.now();
 
     appDebugLogLazy(
@@ -146,15 +178,15 @@ class FavoriteUserLiveChecker {
 
   /// Runs HTTP checks for [userIds] with at most [maxConcurrentRequests]
   /// concurrent requests.
-  Future<Map<String, FollowProgram>> _checkWithThrottling(
+  Future<Map<String, _CheckResult>> _checkWithThrottling(
     Set<String> userIds,
   ) async {
     if (userIds.isEmpty) {
-      return const <String, FollowProgram>{};
+      return const <String, _CheckResult>{};
     }
 
     final List<String> queue = userIds.toList();
-    final Map<String, FollowProgram> results = <String, FollowProgram>{};
+    final Map<String, _CheckResult> results = <String, _CheckResult>{};
     // Shared index incremented by each worker. Safe because Dart is
     // single-threaded: `index++` completes atomically before yielding
     // at the next `await`.
@@ -166,12 +198,8 @@ class FavoriteUserLiveChecker {
         if (myIndex >= queue.length) {
           break;
         }
-        final MapEntry<String, FollowProgram>? entry = await _checkSingleUser(
-          queue[myIndex],
-        );
-        if (entry != null) {
-          results[entry.key] = entry.value;
-        }
+        final String userId = queue[myIndex];
+        results[userId] = await _checkSingleUser(userId);
       }
     }
 
@@ -197,9 +225,7 @@ class FavoriteUserLiveChecker {
 
   final Random _random;
 
-  Future<MapEntry<String, FollowProgram>?> _checkSingleUser(
-    String userId,
-  ) async {
+  Future<_CheckResult> _checkSingleUser(String userId) async {
     final String maskedUserId = _maskUserIdForLog(userId);
     try {
       final Uri uri = _buildUri(userId);
@@ -214,7 +240,7 @@ class FavoriteUserLiveChecker {
             () =>
                 '[FavoriteUserLiveChecker] user=$maskedUserId rate-limited (retry-after=${retryAfter.inSeconds}s > max), giving up',
           );
-          return null;
+          return const _CheckResult.failure();
         }
 
         // Add random jitter to avoid thundering-herd retries.
@@ -241,7 +267,7 @@ class FavoriteUserLiveChecker {
         error: e,
       );
     }
-    return null;
+    return const _CheckResult.failure();
   }
 
   Uri _buildUri(String userId) {
@@ -266,7 +292,7 @@ class FavoriteUserLiveChecker {
     return request.close().timeout(_responseTimeout);
   }
 
-  Future<MapEntry<String, FollowProgram>?> _handleResponse(
+  Future<_CheckResult> _handleResponse(
     HttpClientResponse response,
     String userId,
     String maskedUserId,
@@ -277,7 +303,7 @@ class FavoriteUserLiveChecker {
             '[FavoriteUserLiveChecker] user=$maskedUserId http=${response.statusCode}',
       );
       await response.drain<void>();
-      return null;
+      return const _CheckResult.failure();
     }
 
     final String body = await response.transform(utf8.decoder).join();
@@ -299,53 +325,60 @@ class FavoriteUserLiveChecker {
     return _defaultRetryAfter;
   }
 
-  /// Parses the broadcast-history API response and returns an entry if the
-  /// most recent program is currently ON_AIR.
-  MapEntry<String, FollowProgram>? _parseResponse(String userId, String body) {
+  /// Parses the broadcast-history API response. The result holds a program if
+  /// the most recent one is currently ON_AIR, and is a failure if the response
+  /// does not tell the status.
+  _CheckResult _parseResponse(String userId, String body) {
     final String maskedUserId = _maskUserIdForLog(userId);
     try {
       final Object? decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? data = decoded['data'];
       if (data is! Map<String, dynamic>) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? programsList = data['programsList'];
-      if (programsList is! List || programsList.isEmpty) {
-        return null;
+      if (programsList is! List) {
+        return const _CheckResult.failure();
+      }
+      if (programsList.isEmpty) {
+        return const _CheckResult.notOnAir();
       }
 
       final Object? first = programsList[0];
       if (first is! Map<String, dynamic>) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? program = first['program'];
       if (program is! Map<String, dynamic>) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? schedule = program['schedule'];
       if (schedule is! Map<String, dynamic>) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? status = schedule['status'];
-      if (status is! String || status != _statusOnAir) {
+      if (status is! String) {
+        return const _CheckResult.failure();
+      }
+      if (status != _statusOnAir) {
         appDebugLogLazy(
           () =>
               '[FavoriteUserLiveChecker] user=$maskedUserId status=$status (not on-air)',
         );
-        return null;
+        return const _CheckResult.notOnAir();
       }
 
       final String? programId = _extractNestedValue(first['id']);
       if (programId == null) {
-        return null;
+        return const _CheckResult.failure();
       }
 
       final Object? rawTitle = program['title'];
@@ -366,8 +399,7 @@ class FavoriteUserLiveChecker {
           ? userId
           : null;
 
-      return MapEntry<String, FollowProgram>(
-        userId,
+      return _CheckResult.onAir(
         FollowProgram(
           programId: programId,
           title: title,
@@ -387,7 +419,7 @@ class FavoriteUserLiveChecker {
         error: e,
       );
     }
-    return null;
+    return const _CheckResult.failure();
   }
 
   static String _extractProviderName(Map<String, dynamic> item) {
@@ -473,4 +505,19 @@ class FavoriteUserLiveChecker {
   void dispose() {
     _httpClient.close();
   }
+}
+
+/// What one check of a user told about their broadcast.
+class _CheckResult {
+  const _CheckResult.onAir(FollowProgram this.program) : isFailure = false;
+
+  const _CheckResult.notOnAir() : program = null, isFailure = false;
+
+  /// The check did not tell whether the user is broadcasting.
+  const _CheckResult.failure() : program = null, isFailure = true;
+
+  /// The current broadcast, or `null` when there is none or it is unknown.
+  final FollowProgram? program;
+
+  final bool isFailure;
 }

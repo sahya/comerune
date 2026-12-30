@@ -92,13 +92,14 @@ class ProgramInfoResolver {
   /// non-ended program has no usable view URI, and [TimeoutException] when
   /// the response headers or the body take too long.
   ///
-  /// When programinfo answers 404 and [watchPageLookup] is given, the watch
-  /// page is read instead (Issue #1069; seen on ended official programs).
+  /// When programinfo answers 404 (Issue #1069; seen on ended official
+  /// programs) or 400 (seen on an ID with too many digits) and
+  /// [watchPageLookup] is given, the watch page is read instead.
   /// If it says the program has ended, an ended [ProgramInfo] without a view
   /// URI is returned, so the caller looks the view URI up as in Issue #654.
-  /// If the watch page is also 404, the exception has
+  /// If the watch page is 404, the exception has
   /// [ProgramInfoResolveException.programNotFound] set. Without
-  /// [watchPageLookup], a 404 is a plain failure.
+  /// [watchPageLookup], a 404 or 400 is a plain failure.
   ///
   /// When programinfo answers 401 and [watchPageLookup] is given, the watch
   /// page is read too (Issue #1064). If it says the program has ended, the
@@ -143,11 +144,13 @@ class ProgramInfoResolver {
       } on TimeoutException {
         // The status is already known.
       }
-      if (statusCode == HttpStatus.notFound) {
-        final ProgramInfo? ended = await _resolveAfterNotFound(
+      if (statusCode == HttpStatus.notFound ||
+          statusCode == HttpStatus.badRequest) {
+        final ProgramInfo? ended = await _resolveFromWatchPage(
           lv,
           userSession,
           watchPageLookup,
+          programInfoStatus: statusCode,
         );
         if (ended != null) {
           return ended;
@@ -465,34 +468,37 @@ class ProgramInfoResolver {
     return null;
   }
 
-  /// Handles a programinfo 404 by reading the watch page (Issue #1069).
+  /// Handles a programinfo 404 or 400 ([programInfoStatus]) by reading the
+  /// watch page (Issue #1069).
   ///
   /// - The page says the program has ended: returns an ended [ProgramInfo]
   ///   with the title and the broadcaster name from the page, without a view
   ///   URI or other metadata.
-  /// - The page is 404 too: throws with
+  /// - The page is 404: throws with
   ///   [ProgramInfoResolveException.programNotFound] set.
   /// - Anything else (no lookup, a live or unknown program, a page that
   ///   could not be read): returns `null`, and the caller throws the plain
-  ///   404 failure as before.
-  Future<ProgramInfo?> _resolveAfterNotFound(
+  ///   failure as before.
+  Future<ProgramInfo?> _resolveFromWatchPage(
     String lv,
     String userSession,
-    ProgramInfoWatchPageLookup? lookup,
-  ) async {
+    ProgramInfoWatchPageLookup? lookup, {
+    required int programInfoStatus,
+  }) async {
     final WatchPageWebSocketUrlResult? page = await _readWatchPage(
       lv,
       userSession,
       lookup,
-      programInfoStatus: HttpStatus.notFound,
+      programInfoStatus: programInfoStatus,
     );
     if (page == null) {
       return null;
     }
     if (page.status == WatchPageWebSocketUrlStatus.notFound) {
       throw ProgramInfoResolveException(
-        'Program not found: programinfo and watch page are HTTP 404',
-        statusCode: HttpStatus.notFound,
+        'Program not found: programinfo is HTTP $programInfoStatus and the '
+        'watch page is HTTP 404',
+        statusCode: programInfoStatus,
         programNotFound: true,
       );
     }
@@ -500,7 +506,8 @@ class ProgramInfoResolver {
       return null;
     }
     log(
-      'Program info is HTTP 404, but the watch page says the program ended',
+      'Program info is HTTP $programInfoStatus, but the watch page says the '
+      'program ended',
       name: 'ProgramInfoResolver',
     );
     return ProgramInfo(
@@ -701,8 +708,8 @@ class ProgramInfoResolveException implements Exception {
   /// failures.
   final int? statusCode;
 
-  /// Whether no program has this ID: programinfo and the watch page both
-  /// answered 404 (Issue #1069).
+  /// Whether no program has this ID: programinfo answered 404 or 400, and
+  /// the watch page answered 404 (Issue #1069).
   final bool programNotFound;
 
   /// Whether programinfo answered 401 (not logged in, or the session has
