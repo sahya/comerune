@@ -5832,6 +5832,37 @@ void main() {
       });
     }
 
+    testWidgets(
+      'takes away the way to post when the login cannot be read after '
+      'the settings',
+      (WidgetTester tester) async {
+        Future<String> Function() readSession = () async => 'test';
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            messages: const <AppMessage>[],
+            commentPostController: CommentPostController(
+              liveCommentRepository: LiveCommentRepository(),
+              myProgramRepository: MyProgramRepository(),
+            ),
+            userSessionLoader: () => readSession(),
+            onOpenSettings: () async {
+              readSession = () async => throw StateError('storage');
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(CommentPostFab), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings-button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CommentPostFab), findsNothing);
+      },
+    );
+
     testWidgets('posts nothing when another program was opened while the login '
         'was read', (WidgetTester tester) async {
       final ConnectionSupervisor supervisor = _buildStreamingSupervisor();

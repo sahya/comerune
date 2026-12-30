@@ -1745,6 +1745,8 @@ class _SelectScreenState extends State<SelectScreen>
     }
   }
 
+  /// Completes when the settings screen closes. The refresh that follows may
+  /// wait for the network, so it goes on by itself.
   Future<void> _openSettings(
     BuildContext context,
     UserSessionStore? userSessionStore,
@@ -1773,7 +1775,16 @@ class _SelectScreenState extends State<SelectScreen>
         ),
       ),
     );
+    if (!mounted) {
+      return;
+    }
+    // It may be the program of another login. The refresh sets it again for
+    // the login of now.
+    _ownOnAirLvNotifier.value = null;
+    unawaited(_refreshAfterSettings());
+  }
 
+  Future<void> _refreshAfterSettings() async {
     await _reloadSettingsFromStore();
     await _refreshLoginState();
     await _refreshAll();
@@ -1958,7 +1969,10 @@ class _SelectScreenState extends State<SelectScreen>
         }
       }
 
-      if (!mounted) {
+      // The login may have changed in the settings meanwhile, and the refresh
+      // after that reads the program of the new one.
+      final bool isLoginOfNow = await _loadUserSession() == userSession;
+      if (!mounted || !isLoginOfNow) {
         return;
       }
 
