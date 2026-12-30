@@ -208,7 +208,7 @@ I/flutter (12345): [CommentScreen] newComment: id=***, user=***, chars=12
 | 旧方式の失敗の詳しい内容（例外の文言） | `LegacyCommentClient` | `Failed to connect to legacy websocket.`、`Legacy websocket stream error.` |
 | 無視した状態の変化と、切断の失敗 | `ConnectionSupervisor` | `Ignoring invalid transition:`、`Failed to disconnect` |
 | 視聴 WebSocket の受信内容 | `SessionWsClient` | 受信した JSON（トークンなどは伏せて出る） |
-| 番組情報が 404 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended` |
+| 番組情報が 404 か 400 のとき | `ProgramInfoResolver` | `Program info is HTTP 404, but the watch page says the program ended`（400 のときは数字が 400） |
 | 終了した番組のコメント取得 | `NdgrTimeshiftClient` / `TimeshiftFetchController` | `Timeshift fetch failed`、`Timeshift event error:` |
 
 ### アプリの「デバッグモード」（リリースビルドでも使える）
