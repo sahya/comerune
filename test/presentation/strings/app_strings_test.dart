@@ -124,7 +124,7 @@ void main() {
     });
 
     test('通信の失敗の案内は、終了番組の案内と同じ言葉で始まる', () {
-      const String check = '通信状況を確認して';
+      const String check = '通信状況を確認して、';
       expect(
         AppStrings.connection.connectionFailureGuidance,
         '${check}再接続してください。',
@@ -184,7 +184,7 @@ void main() {
       expect(AppStrings.timeshift.unavailableFailedTitle, 'コメントを取得できませんでした');
       expect(
         AppStrings.timeshift.unavailableFailedBody,
-        '通信状況を確認してから、番組を開き直してください。',
+        '通信状況を確認して、番組を開き直してください。',
       );
       // 「再試行」ボタンを連想させる語は使わない（Issue #639）。この案内が
       // 出る終了番組では再接続ボタンも出さない（Issue #646）ため、次の操作は

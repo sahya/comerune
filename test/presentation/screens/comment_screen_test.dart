@@ -1493,7 +1493,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('接続できません 通信状況を確認して再接続してください。'), findsOneWidget);
+      expect(find.text('接続できません 通信状況を確認して、再接続してください。'), findsOneWidget);
     });
 
     for (final (ConnectionErrorCode code, String message, int seconds)
@@ -1526,7 +1526,7 @@ void main() {
             ConnectionErrorCode.ndgrStreamFailed,
             ConnectionErrorCode.legacyWsFailed,
           ])
-            (code, '接続できません 通信状況を確認して再接続してください。', 4),
+            (code, '接続できません 通信状況を確認して、再接続してください。', 4),
         ]) {
       testWidgets('${code.code} says why and what to do for $seconds seconds '
           '(#1035, #1037)', (WidgetTester tester) async {

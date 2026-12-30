@@ -488,6 +488,8 @@ final class ConnectionStrings {
 
   /// 番組につながらないか、コメントを受け取れなくなったとき。理由の細かい違いは
   /// 利用者の操作に関係しないので、デバッグモードのエラーコードでだけ見分ける。
+  /// 視聴中に切れたときも、つなぎ直しを繰り返したあとに出るので、「切れました」で
+  /// はなく、今つながらないことを伝える。
   ///
   /// [connectionFailureGuidance] と合わせて、4 秒で読み終えられる長さにする。
   String get connectFailed => '接続できません';
@@ -496,7 +498,7 @@ final class ConnectionStrings {
   ///
   /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ言葉で始める。
   /// 次の操作だけが違い、放送中は再接続をすすめる。
-  String get connectionFailureGuidance => '通信状況を確認して再接続してください。';
+  String get connectionFailureGuidance => '通信状況を確認して、再接続してください。';
 
   /// 通信のせいとは限らないが、再接続ボタンで回復し得るときの誘導文
   /// （末尾に連結して使用する）。
@@ -641,7 +643,7 @@ final class TimeshiftStrings {
 
   /// 通信・解析・タイムアウトで取得できないとき。
   String get unavailableFailedTitle => 'コメントを取得できませんでした';
-  String get unavailableFailedBody => '通信状況を確認してから、番組を開き直してください。';
+  String get unavailableFailedBody => '通信状況を確認して、番組を開き直してください。';
 
   /// タイムシフト未対応ダイアログのタイトル。
   ///
