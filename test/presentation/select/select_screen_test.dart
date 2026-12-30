@@ -897,7 +897,8 @@ void main() {
   );
 
   testWidgets(
-    'adds a notification for another lv after switching programs (#1065)',
+    'does not add a notification for a program that had already ended when it '
+    'was opened',
     (WidgetTester tester) async {
       final ConnectionSupervisor supervisor = ConnectionSupervisor();
       final TimelineStore timelineStore = TimelineStore();
@@ -919,6 +920,36 @@ void main() {
       expect(supervisor.endBroadcast(), isTrue);
       await tester.pumpAndSettle();
 
+      expect(find.byType(CommentScreen), findsOneWidget);
+      expect(timelineStore.messages, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'adds a notification for another lv after switching programs (#1065)',
+    (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = ConnectionSupervisor();
+      final TimelineStore timelineStore = TimelineStore();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: supervisor,
+            timelineStore: timelineStore,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.enterText(inputField(), 'lv345678901');
+      await tester.pump();
+      await tester.tap(connectButton());
+      await tester.pumpAndSettle();
+      expect(supervisor.onSessionWsConnected(), isTrue);
+      expect(supervisor.onNdgrEndpointResolved(), isTrue);
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pumpAndSettle();
+
       Iterable<AppMessage> notifications() => timelineStore.messages.where(
         (AppMessage m) => m.type == AppMessageType.notification,
       );
@@ -935,6 +966,8 @@ void main() {
             .callbacks
             .onDifferentLvConnected(from, to);
         expect(supervisor.retryConnectionFromTerminal(), isTrue);
+        expect(supervisor.onSessionWsConnected(), isTrue);
+        expect(supervisor.onNdgrEndpointResolved(), isTrue);
         expect(supervisor.endBroadcast(), isTrue);
         await tester.pumpAndSettle();
         expect(notifications(), hasLength(1), reason: 'after $from -> $to');

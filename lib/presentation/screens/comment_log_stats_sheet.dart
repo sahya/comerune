@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 import '../../domain/comment_log/comment_log_stats.dart';
 import '../../domain/models/app_message.dart';
 import '../../domain/models/app_settings.dart';
+import '../strings/app_strings.dart';
 import '../theme/app_theme.dart';
 import 'comment_frequency_chart.dart';
 
@@ -292,6 +293,7 @@ class _StatsBody extends StatelessWidget {
                 key: const Key('stats-total-comments'),
                 label: '総コメント数',
                 value: '${stats.totalComments}',
+                note: AppStrings.broadcastHistory.detailTotalCommentsNote,
               ),
               _StatRow(
                 key: const Key('stats-unique-users'),
@@ -440,27 +442,45 @@ class _StatsBody extends StatelessWidget {
 }
 
 class _StatRow extends StatelessWidget {
-  const _StatRow({super.key, required this.label, required this.value});
+  const _StatRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.note,
+  });
 
   final String label;
   final String value;
+
+  /// Shown in small letters below the label.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(label, style: const TextStyle(fontSize: 14)),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(label, style: const TextStyle(fontSize: 14)),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
           ),
+          if (note != null)
+            Text(note!, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );

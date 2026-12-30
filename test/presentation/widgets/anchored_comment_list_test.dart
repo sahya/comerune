@@ -172,7 +172,7 @@ void main() {
 
   group('AnchoredCommentList', () {
     testWidgets('shows every row in order on both sides of the anchor, inside '
-        'the screen padding', (WidgetTester tester) async {
+        'the screen padding and the bottom gap', (WidgetTester tester) async {
       final ScrollController controller = ScrollController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
@@ -186,6 +186,7 @@ void main() {
               anchorKey: GlobalKey(),
               itemCount: 60,
               anchorIndex: 20,
+              bottomGap: 60,
               itemBuilder: (BuildContext context, int index) {
                 expect(MediaQuery.paddingOf(context), EdgeInsets.zero);
                 return SizedBox(height: 50, child: Text('row $index'));
@@ -206,7 +207,7 @@ void main() {
 
       controller.jumpTo(controller.position.maxScrollExtent);
       await tester.pump();
-      expect(tester.getBottomLeft(find.text('row 59')).dy, list.bottom - 30);
+      expect(tester.getBottomLeft(find.text('row 59')).dy, list.bottom - 90);
     });
 
     testWidgets('numbers the rows from the first one for screen readers', (
