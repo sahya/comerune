@@ -10,6 +10,7 @@ import 'package:comerune/application/onboarding/onboarding_store.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/data/connection/comment_post_ws_connector.dart';
 import 'package:comerune/data/connection/program_info_resolver.dart';
+import 'package:comerune/data/connection/session_ws_client_adapter.dart';
 import 'package:comerune/data/connection/watch_page_web_socket_url_resolver.dart';
 import 'package:comerune/domain/connection/connection_clients.dart';
 import 'package:comerune/domain/connection/connection_supervisor.dart';
@@ -175,7 +176,7 @@ void main() {
         'sends nothing and keeps the newer client (Issue #1036)', () async {
       final List<FakeSessionWsChannel> opened = <FakeSessionWsChannel>[];
       final List<Completer<String>> sessionReads = <Completer<String>>[];
-      final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+      final SessionWsClient adapter = SessionWsClientAdapter(
         lvProvider: () => 'lv123456789',
         userSessionProvider: () async => '',
         programInfoResolver: ProgramInfoResolver(),
@@ -256,7 +257,7 @@ void main() {
         String userSession = '',
       }) {
         storedSession = userSession;
-        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+        final SessionWsClient adapter = SessionWsClientAdapter(
           lvProvider: () => lv,
           userSessionProvider: () async => userSession,
           programInfoResolver: programInfo,
@@ -673,7 +674,7 @@ void main() {
         required SessionWsChannel Function() openFallback,
         void Function()? onProgramNotFound,
       }) async {
-        final SessionWsClient adapter = createSessionWsClientAdapterForTest(
+        final SessionWsClient adapter = SessionWsClientAdapter(
           lvProvider: () => 'lv123456789',
           userSessionProvider: () async => '',
           programInfoResolver: _FailingProgramInfoResolver(error),
@@ -761,7 +762,7 @@ void main() {
       setUp(() {
         channel = FakeSessionWsChannel();
         postChannels = <FakeSessionWsChannel>[];
-        adapter = createSessionWsClientAdapterForTest(
+        adapter = SessionWsClientAdapter(
           lvProvider: () => 'lv123456789',
           userSessionProvider: () async => '',
           // Not logged in: programinfo refuses, and the WebSocket is used.
@@ -882,7 +883,7 @@ void main() {
       });
 
       SessionWsClient build(Future<ProgramInfo> Function() programInfo) =>
-          createSessionWsClientAdapterForTest(
+          SessionWsClientAdapter(
             lvProvider: () => lv,
             userSessionProvider: () {
               steps.add('session');
