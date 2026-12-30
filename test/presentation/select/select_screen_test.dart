@@ -1719,6 +1719,28 @@ void main() {
       );
     });
 
+    testWidgets('a number still being edited on leaving is used for speech '
+        '(Issue #1145)', (WidgetTester tester) async {
+      await openFromNotice(tester);
+      final Finder field = find.byKey(const Key('queue-limit-field'));
+      await tester.scrollUntilVisible(
+        field,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '7');
+      await goBack(tester);
+
+      expect(screen(tester).speechConfig.speechSettings.maxQueueSize, 7);
+      expect(
+        (callsOf('updateSettings').last.arguments
+            as Map<Object?, Object?>)['maxQueueSize'],
+        7,
+      );
+    });
+
     testWidgets('speech turned off there stops, and starts again when it is '
         'turned on', (WidgetTester tester) async {
       await openFromNotice(tester);

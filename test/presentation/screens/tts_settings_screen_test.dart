@@ -11,6 +11,7 @@ import 'package:comerune/presentation/screens/tts_settings_screen.dart';
 
 import '../../comment_speech/fake_comment_speech_platform.dart';
 import '../../helpers/in_memory_shared_preferences.dart';
+import '../../helpers/recording_settings_store.dart';
 import '../../helpers/settings_test_helpers.dart';
 
 const Key _listKey = Key('tts-settings-list');
@@ -170,6 +171,153 @@ void main() {
 
       final AppSettings loaded = await settingsStore.load();
       expect(loaded.queueLimit, 50);
+    });
+
+    for (final (Key field, int Function(AppSettings) valueOf)
+        in <(Key, int Function(AppSettings))>[
+          (const Key('queue-limit-field'), (AppSettings s) => s.queueLimit),
+          (const Key('max-delay-field'), (AppSettings s) => s.maxDelaySeconds),
+        ]) {
+      final String name = (field as ValueKey<String>).value;
+
+      for (final (String how, Future<void> Function(WidgetTester) goBack)
+          in <(String, Future<void> Function(WidgetTester))>[
+            ('the back button', _tapBackButton),
+            ('the system back', _systemBack),
+          ]) {
+        testWidgets('$name: a number still being edited is saved on leaving '
+            'with $how (Issue #1145)', (WidgetTester tester) async {
+          final _Opener opener = await _openFromParent(tester);
+          await enterTextByKey(tester, _listKey, field, '7');
+          expect(opener.store.saveAttempts, 0);
+          await goBack(tester);
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TtsSettingsScreen), findsNothing);
+          expect(opener.changed, isTrue);
+          expect(valueOf(opener.loadedOnReturn!), 7);
+          expect(opener.store.saveAttempts, 1);
+        });
+      }
+
+      for (final String invalid in <String>['0', '101', '', 'abc']) {
+        testWidgets('$name: leaving with "$invalid" keeps the saved value '
+            '(Issue #1145)', (WidgetTester tester) async {
+          final _Opener opener = await _openFromParent(tester);
+          await enterTextByKey(tester, _listKey, field, invalid);
+          await _systemBack(tester);
+          await tester.pumpAndSettle();
+
+          expect(find.byType(TtsSettingsScreen), findsNothing);
+          expect(opener.changed, isFalse);
+          expect(
+            valueOf(opener.loadedOnReturn!),
+            valueOf(AppSettings.defaults),
+          );
+          expect(opener.store.saveAttempts, 0);
+        });
+      }
+
+      testWidgets('$name: leaving without a change does not save '
+          '(Issue #1145)', (WidgetTester tester) async {
+        final _Opener opener = await _openFromParent(tester);
+        await focusFieldByKey(tester, _listKey, field);
+        await _systemBack(tester);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TtsSettingsScreen), findsNothing);
+        expect(opener.changed, isFalse);
+        expect(opener.store.saveAttempts, 0);
+      });
+    }
+
+    testWidgets('going back twice while saving closes only this screen '
+        '(Issue #1145)', (WidgetTester tester) async {
+      final _Opener opener = await _openFromParent(tester);
+      await enterTextByKey(
+        tester,
+        _listKey,
+        const Key('queue-limit-field'),
+        '7',
+      );
+      await _systemBack(tester);
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TtsSettingsScreen), findsNothing);
+      expect(find.text('open'), findsOneWidget);
+      expect(opener.loadedOnReturn!.queueLimit, 7);
+      expect(opener.store.saveAttempts, 1);
+    });
+
+    testWidgets('a write that hangs keeps the user for one second at most '
+        '(Issue #1145)', (WidgetTester tester) async {
+      final _Opener opener = await _openFromParent(
+        tester,
+        writeTime: const Duration(seconds: 10),
+      );
+      await enterTextByKey(
+        tester,
+        _listKey,
+        const Key('queue-limit-field'),
+        '7',
+      );
+      await _systemBack(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TtsSettingsScreen), findsNothing);
+      expect(opener.changed, isTrue);
+      // Let the writes finish.
+      await tester.pump(const Duration(minutes: 1));
+    });
+
+    testWidgets('a screen opened while saving is not closed instead '
+        '(Issue #1145)', (WidgetTester tester) async {
+      final _Opener opener = await _openFromParent(tester);
+      await enterTextByKey(
+        tester,
+        _listKey,
+        const Key('queue-limit-field'),
+        '7',
+      );
+      await _systemBack(tester);
+      final NavigatorState navigator = tester.state(find.byType(Navigator));
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(builder: (_) => const Text('on top')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('on top'), findsOneWidget);
+
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(TtsSettingsScreen), findsOneWidget);
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(TtsSettingsScreen), findsNothing);
+      expect(opener.changed, isTrue);
+      expect(opener.loadedOnReturn!.queueLimit, 7);
+    });
+
+    testWidgets('a failed save does not keep the user on the screen '
+        '(Issue #1145)', (WidgetTester tester) async {
+      final _Opener opener = await _openFromParent(
+        tester,
+        saveError: Exception('disk full'),
+      );
+      await enterTextByKey(
+        tester,
+        _listKey,
+        const Key('queue-limit-field'),
+        '7',
+      );
+      await _systemBack(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(TtsSettingsScreen), findsNothing);
+      expect(opener.store.saveAttempts, 1);
     });
 
     // Issue #727 PR2 (UX flatten): the NG word management tile moved out
@@ -3401,6 +3549,75 @@ void main() {
     });
   });
 }
+
+/// What a screen that opens [TtsSettingsScreen] gets back.
+class _Opener {
+  _Opener(this.store);
+
+  final DelegatingSettingsStore store;
+  bool? changed;
+
+  /// Read as soon as the screen closed, as the callers of the app do.
+  AppSettings? loadedOnReturn;
+}
+
+/// Every write takes time, as on a device.
+class _SlowSharedPreferences extends InMemorySharedPreferences {
+  _SlowSharedPreferences(this.writeTime);
+
+  final Duration writeTime;
+
+  @override
+  Future<bool> setInt(String key, int value) =>
+      Future<bool>.delayed(writeTime, () => super.setInt(key, value));
+}
+
+/// Opens the settings from a screen that is itself above another one.
+Future<_Opener> _openFromParent(
+  WidgetTester tester, {
+  Object? saveError,
+  Duration writeTime = const Duration(milliseconds: 10),
+}) async {
+  final _Opener opener = _Opener(
+    DelegatingSettingsStore(
+      inner: SharedPreferencesSettingsStore(
+        prefs: _SlowSharedPreferences(writeTime),
+      ),
+      saveError: saveError,
+    ),
+  );
+  final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+  await tester.pumpWidget(
+    MaterialApp(navigatorKey: navigator, home: const Text('home')),
+  );
+  unawaited(
+    navigator.currentState!.push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => TextButton(
+          onPressed: () async {
+            opener.changed = await Navigator.of(context).push<bool>(
+              MaterialPageRoute<bool>(
+                builder: (_) => TtsSettingsScreen(settingsStore: opener.store),
+              ),
+            );
+            opener.loadedOnReturn = await opener.store.load();
+          },
+          child: const Text('open'),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  return opener;
+}
+
+Future<void> _tapBackButton(WidgetTester tester) =>
+    tester.tap(find.byType(BackButton));
+
+Future<void> _systemBack(WidgetTester tester) =>
+    tester.binding.handlePopRoute();
 
 Widget _buildScreen(SettingsStore settingsStore) {
   return MaterialApp(home: TtsSettingsScreen(settingsStore: settingsStore));
