@@ -2344,9 +2344,8 @@ class _CombinedProgramList extends StatelessWidget {
                     ? AppStrings.selectScreen.emptyListLoggedOutMessage
                     : AppStrings.selectScreen.emptyListMessage,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.outline,
-                ),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: Theme.of(context).colorScheme.outline),
               ),
             ),
           ],
@@ -2416,9 +2415,8 @@ class _CombinedProgramList extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             '$count件',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
           const Spacer(),
           if (onFavoriteRefresh != null)
@@ -2448,9 +2446,8 @@ class _CombinedProgramList extends StatelessWidget {
           const SizedBox(width: 8),
           Text(
             '${followPrograms.length}件',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
         ],
       ),

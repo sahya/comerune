@@ -73,18 +73,15 @@ void main() {
         },
       );
 
-      test(
-        'isAndroidTtsEngine=true switches the error tooltip to the settings hint',
-        () {
-          // The Android-TTS-specific tooltip points the user at the
-          // detailed warning card in 読み上げ設定.
-          final SpeechIconView v = call(
-            engineState: SpeechEngineState.error,
-            isAndroidTtsEngine: true,
-          );
-          expect(v.tooltip, '読み上げ: エラー（読み上げ設定で詳細を確認してください）');
-        },
-      );
+      test('isAndroidTtsEngine=true switches the error tooltip to the settings hint', () {
+        // The Android-TTS-specific tooltip points the user at the
+        // detailed warning card in 読み上げ設定.
+        final SpeechIconView v = call(
+          engineState: SpeechEngineState.error,
+          isAndroidTtsEngine: true,
+        );
+        expect(v.tooltip, '読み上げ: エラー（読み上げ設定で詳細を確認してください）');
+      });
 
       test('isAndroidTtsEngine=false keeps the generic error tooltip', () {
         // VOICEVOX errors do not have a settings-side recovery hint
@@ -180,24 +177,21 @@ void main() {
     });
 
     group('regression boundaries', () {
-      test(
-        'engineState=unknown with full ready conditions still renders the running icon',
-        () {
-          // After cross-screen recovery (PR #707) the local state can
-          // transition to `unknown` while initialised+started still
-          // hold. The icon must show the running state, not the
-          // hourglass.
-          final SpeechIconView v = call(
-            engineState: SpeechEngineState.unknown,
-            isInitialized: true,
-            isStarted: true,
-          );
-          // Falls through `engineState == error` (false), `!isInitialized`
-          // (false), `!isStarted` (false), `isMuted` (false) → volume_up.
-          expect(v.icon, Icons.volume_up);
-          expect(v.isError, isFalse);
-        },
-      );
+      test('engineState=unknown with full ready conditions still renders the running icon', () {
+        // After cross-screen recovery (PR #707) the local state can
+        // transition to `unknown` while initialised+started still
+        // hold. The icon must show the running state, not the
+        // hourglass.
+        final SpeechIconView v = call(
+          engineState: SpeechEngineState.unknown,
+          isInitialized: true,
+          isStarted: true,
+        );
+        // Falls through `engineState == error` (false), `!isInitialized`
+        // (false), `!isStarted` (false), `isMuted` (false) → volume_up.
+        expect(v.icon, Icons.volume_up);
+        expect(v.isError, isFalse);
+      });
 
       test(
         'isError flag is true if either engineState=error OR treatAsError',

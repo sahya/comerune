@@ -11,9 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// Builds a watch page whose embedded data carries [props], HTML-escaped the
 /// same way the real page escapes `data-props`.
 String _watchPage(Map<String, Object?> props) {
-  final String escaped = const HtmlEscape(
-    HtmlEscapeMode.attribute,
-  ).convert(jsonEncode(props));
+  final String escaped = const HtmlEscape(HtmlEscapeMode.attribute)
+      .convert(jsonEncode(props));
   return '<html><head></head><body>'
       '<script id="embedded-data" data-props="$escaped"></script>'
       '</body></html>';
@@ -50,8 +49,7 @@ void main() {
       final WatchPageWebSocketUrlResult result = parseWatchPageWebSocketUrl(
         _watchPage(
           _props(
-            webSocketUrl:
-                'wss://a.live2.nicovideo.jp/wsapi/v2/watch/lv1?audience_token=t',
+            webSocketUrl: 'wss://a.live2.nicovideo.jp/wsapi/v2/watch/lv1?audience_token=t',
           ),
         ),
       );
@@ -93,9 +91,8 @@ void main() {
     test('reports notWatchable when webSocketUrl is empty or null (#654)', () {
       for (final Object? value in <Object?>['', null]) {
         expect(
-          parseWatchPageWebSocketUrl(
-            _watchPage(_props(webSocketUrl: value)),
-          ).status,
+          parseWatchPageWebSocketUrl(_watchPage(_props(webSocketUrl: value)))
+              .status,
           WatchPageWebSocketUrlStatus.notWatchable,
           reason: 'webSocketUrl: $value',
         );

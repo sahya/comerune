@@ -886,9 +886,10 @@ class _CommentScreenState extends State<CommentScreen>
   late final BroadcastExtensionGuard _extensionGuard =
       widget.broadcastExtensionGuard ??
       BroadcastExtensionGuard(
-        readProgramInfo:
-            ({required String programId, required String userSession}) async =>
-                throw UnsupportedError('no program information'),
+        readProgramInfo: ({
+          required String programId,
+          required String userSession,
+        }) async => throw UnsupportedError('no program information'),
       );
 
   /// Timestamp at which the broadcast transitioned to ended/stopped.
@@ -7746,9 +7747,8 @@ class _PinnedCommentRow extends StatelessWidget {
         beginAt: beginAt,
         showCommentNo: showCommentNo,
       );
-      final TextStyle matchStyle = _searchMatchStyle(
-        context,
-      ).copyWith(fontSize: fontSize);
+      final TextStyle matchStyle = _searchMatchStyle(context)
+          .copyWith(fontSize: fontSize);
       return Text.rich(
         TextSpan(
           children: <InlineSpan>[
@@ -7878,9 +7878,8 @@ class _PinnedCommentRow extends StatelessWidget {
     // the dimming would fight a high-contrast highlight swatch.
     Widget bodyText;
     if (hasQuery && matchedSubcategory == null) {
-      final TextStyle matchStyle = _searchMatchStyle(
-        context,
-      ).copyWith(fontSize: fontSize);
+      final TextStyle matchStyle = _searchMatchStyle(context)
+          .copyWith(fontSize: fontSize);
       bodyText = Text.rich(
         TextSpan(
           children: _buildHighlightedContent(
@@ -8121,9 +8120,8 @@ class _CommentRowState extends State<_CommentRow> {
     final Color? effectiveBg =
         specialBg ??
         (widget.zebraStripingEnabled && widget.commentIndex.isOdd
-            ? Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: _zebraStripingAlpha)
+            ? Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: _zebraStripingAlpha)
             : null);
 
     VoidCallback? onTap;

@@ -2068,21 +2068,20 @@ void main() {
             commentPostController: CommentPostController(
               liveCommentRepository: LiveCommentRepository(),
               myProgramRepository: MyProgramRepository(),
-              wsCommentSender:
-                  ({
-                    required String text,
-                    required int vpos,
-                    required bool isAnonymous,
-                  }) => post.future,
+              wsCommentSender: ({
+                required String text,
+                required int vpos,
+                required bool isAnonymous,
+              }) => post.future,
             ),
           ),
         );
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: false,
-              userSession: 'test',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: false,
+          userSession: 'test',
+        );
         await tester.pump();
 
         /// Leaves while a post is running, and returns to a failed connection.
@@ -5916,12 +5915,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: isBroadcaster,
-              userSession: 'test',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: isBroadcaster,
+          userSession: 'test',
+        );
         await tester.pump();
 
         Future<void> send(String text) async {
@@ -6064,12 +6063,12 @@ void main() {
             ),
           ),
         );
-        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-                as CommentScreenTestAccess)
-            .setBroadcasterForTesting(
-              isBroadcaster: false,
-              userSession: 'test',
-            );
+        (tester.state<State<CommentScreen>>(
+          find.byType(CommentScreen),
+        ) as CommentScreenTestAccess).setBroadcasterForTesting(
+          isBroadcaster: false,
+          userSession: 'test',
+        );
         await tester.pumpAndSettle();
         await tester.drag(
           find.byKey(const Key('comment-list')),
@@ -7437,9 +7436,8 @@ void main() {
 
           // Dismiss the current snackbar so that any subsequent showSnackBar
           // call would be clearly observable.
-          ScaffoldMessenger.of(
-            tester.element(find.byType(CommentScreen)),
-          ).hideCurrentSnackBar();
+          ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+              .hideCurrentSnackBar();
           await tester.pump(const Duration(seconds: 1));
 
           hostKey.currentState!.addMessage(
@@ -7504,9 +7502,8 @@ void main() {
           virtualNow = virtualNow.add(const Duration(seconds: 11));
 
           // Dismiss the current snackbar so a re-fire is clearly observable.
-          ScaffoldMessenger.of(
-            tester.element(find.byType(CommentScreen)),
-          ).hideCurrentSnackBar();
+          ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+              .hideCurrentSnackBar();
           await tester.pump();
 
           hostKey.currentState!.addMessage(
@@ -7566,9 +7563,8 @@ void main() {
           await tester.pump();
           expect(find.byType(SnackBar), findsOneWidget);
 
-          ScaffoldMessenger.of(
-            tester.element(find.byType(CommentScreen)),
-          ).hideCurrentSnackBar();
+          ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+              .hideCurrentSnackBar();
           await tester.pump();
 
           // Advance to exactly one microsecond short of the 10-second
@@ -7630,9 +7626,8 @@ void main() {
           await tester.pump();
           expect(find.byType(SnackBar), findsOneWidget);
 
-          ScaffoldMessenger.of(
-            tester.element(find.byType(CommentScreen)),
-          ).hideCurrentSnackBar();
+          ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+              .hideCurrentSnackBar();
           await tester.pump();
 
           virtualNow = virtualNow.add(const Duration(seconds: 10));
@@ -7691,9 +7686,8 @@ void main() {
           await tester.pump();
           expect(find.byType(SnackBar), findsOneWidget);
 
-          ScaffoldMessenger.of(
-            tester.element(find.byType(CommentScreen)),
-          ).hideCurrentSnackBar();
+          ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+              .hideCurrentSnackBar();
           await tester.pump();
 
           // Jump the clock backwards by 5 minutes to simulate an NTP or
@@ -8543,8 +8537,7 @@ void main() {
             matching: find.textContaining('公式'),
           ),
           findsWidgets,
-          reason:
-              'pinned operator row must render userName label ("公式") even when userId is null',
+          reason: 'pinned operator row must render userName label ("公式") even when userId is null',
         );
 
         // Regression: the pinned (single-line) row must keep the theme's
@@ -8566,8 +8559,7 @@ void main() {
         expect(
           pinnedBodyText.style?.color,
           themeColors.operatorTextColor,
-          reason:
-              'pinned operator (single-line) body must render with operatorTextColor',
+          reason: 'pinned operator (single-line) body must render with operatorTextColor',
         );
       },
     );
@@ -8627,8 +8619,7 @@ void main() {
         expect(
           pinnedBodyText.style?.color,
           themeColors.operatorTextColor,
-          reason:
-              'pinned operator (two-line) body must render with operatorTextColor',
+          reason: 'pinned operator (two-line) body must render with operatorTextColor',
         );
 
         // Meta row is Text.rich; walk its spans to find the displayName
@@ -8638,8 +8629,7 @@ void main() {
         expect(
           labelColor,
           themeColors.operatorTextColor,
-          reason:
-              'pinned operator (two-line) meta label must render with operatorTextColor',
+          reason: 'pinned operator (two-line) meta label must render with operatorTextColor',
         );
       },
     );
@@ -8680,8 +8670,7 @@ void main() {
         expect(
           bodyColor,
           themeColors.operatorTextColor,
-          reason:
-              'operator body must render with protanopia operatorTextColor (#BF360C)',
+          reason: 'operator body must render with protanopia operatorTextColor (#BF360C)',
         );
 
         final RichText metaRichText = findRichTextContaining(tester, 'P公式');
@@ -8689,8 +8678,7 @@ void main() {
         expect(
           labelColor,
           themeColors.operatorTextColor,
-          reason:
-              'operator userName label must also render with protanopia operatorTextColor',
+          reason: 'operator userName label must also render with protanopia operatorTextColor',
         );
       },
     );
@@ -10201,9 +10189,8 @@ void main() {
         // Advance the virtual clock past the throttle window so a fresh
         // NG hit *would* re-fire the snackbar under normal conditions.
         virtualNow = virtualNow.add(const Duration(seconds: 11));
-        ScaffoldMessenger.of(
-          tester.element(find.byType(CommentScreen)),
-        ).hideCurrentSnackBar();
+        ScaffoldMessenger.of(tester.element(find.byType(CommentScreen)))
+            .hideCurrentSnackBar();
         await tester.pumpAndSettle();
 
         // Enter search mode.

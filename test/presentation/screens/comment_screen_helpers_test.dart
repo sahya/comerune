@@ -69,39 +69,33 @@ void main() {
     },
   );
 
-  group(
-    'MessageTypeVisibilityConfig defaults (backward compatibility with pre-split)',
-    () {
-      test(
-        'matches pre-split CommentFilterConfig defaults bit-identically',
-        () {
-          const MessageTypeVisibilityConfig vis = MessageTypeVisibilityConfig();
+  group('MessageTypeVisibilityConfig defaults (backward compatibility with pre-split)', () {
+    test('matches pre-split CommentFilterConfig defaults bit-identically', () {
+      const MessageTypeVisibilityConfig vis = MessageTypeVisibilityConfig();
 
-          expect(vis.showOperatorComment, isTrue);
-          expect(vis.showSystemMessage, isTrue);
-          expect(vis.showEmotion, isTrue);
-          expect(vis.showGiftComment, isTrue);
-          expect(vis.showNicoadComment, isTrue);
-        },
+      expect(vis.showOperatorComment, isTrue);
+      expect(vis.showSystemMessage, isTrue);
+      expect(vis.showEmotion, isTrue);
+      expect(vis.showGiftComment, isTrue);
+      expect(vis.showNicoadComment, isTrue);
+    });
+
+    test('non-default values are preserved', () {
+      const MessageTypeVisibilityConfig vis = MessageTypeVisibilityConfig(
+        showOperatorComment: false,
+        showSystemMessage: false,
+        showEmotion: false,
+        showGiftComment: false,
+        showNicoadComment: false,
       );
 
-      test('non-default values are preserved', () {
-        const MessageTypeVisibilityConfig vis = MessageTypeVisibilityConfig(
-          showOperatorComment: false,
-          showSystemMessage: false,
-          showEmotion: false,
-          showGiftComment: false,
-          showNicoadComment: false,
-        );
-
-        expect(vis.showOperatorComment, isFalse);
-        expect(vis.showSystemMessage, isFalse);
-        expect(vis.showEmotion, isFalse);
-        expect(vis.showGiftComment, isFalse);
-        expect(vis.showNicoadComment, isFalse);
-      });
-    },
-  );
+      expect(vis.showOperatorComment, isFalse);
+      expect(vis.showSystemMessage, isFalse);
+      expect(vis.showEmotion, isFalse);
+      expect(vis.showGiftComment, isFalse);
+      expect(vis.showNicoadComment, isFalse);
+    });
+  });
 
   group('Field distribution across the split', () {
     test('ContentFilterConfig carries content/user-based filter fields', () {

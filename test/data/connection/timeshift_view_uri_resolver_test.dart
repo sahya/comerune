@@ -87,9 +87,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       // startWatching is sent with empty data (no video stream requested).
-      final Map<String, dynamic> startWatching =
-          jsonDecode(channel.sentMessages.first as String)
-              as Map<String, dynamic>;
+      final Map<String, dynamic> startWatching = jsonDecode(
+        channel.sentMessages.first as String,
+      ) as Map<String, dynamic>;
       expect(startWatching['type'], 'startWatching');
       expect(startWatching['data'], <String, dynamic>{});
 

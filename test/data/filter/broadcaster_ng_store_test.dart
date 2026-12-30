@@ -14,26 +14,23 @@ void main() {
       store = SharedPreferencesBroadcasterNgStore(prefs: prefs);
     });
 
-    test(
-      'first load returns the template content without creating a broadcaster slot',
-      () async {
-        await store.saveTemplateNgUserIds(<String>{'u1', 'u2'});
-        await store.saveTemplateNgWordRules(<NgWordRule>[
-          const NgWordRule(pattern: 'spam'),
-          const NgWordRule(pattern: 'bot', enabled: false),
-        ]);
+    test('first load returns the template content without creating a broadcaster slot', () async {
+      await store.saveTemplateNgUserIds(<String>{'u1', 'u2'});
+      await store.saveTemplateNgWordRules(<NgWordRule>[
+        const NgWordRule(pattern: 'spam'),
+        const NgWordRule(pattern: 'bot', enabled: false),
+      ]);
 
-        final Set<String> ids = await store.loadNgUserIds('b1');
-        final List<NgWordRule> rules = await store.loadNgWordRules('b1');
+      final Set<String> ids = await store.loadNgUserIds('b1');
+      final List<NgWordRule> rules = await store.loadNgWordRules('b1');
 
-        expect(ids, equals(<String>{'u1', 'u2'}));
-        expect(rules.length, 2);
-        expect(rules[0].pattern, 'spam');
-        expect(rules[1].pattern, 'bot');
-        expect(rules[1].enabled, isFalse);
-        expect(store.listBroadcasters(), isEmpty);
-      },
-    );
+      expect(ids, equals(<String>{'u1', 'u2'}));
+      expect(rules.length, 2);
+      expect(rules[0].pattern, 'spam');
+      expect(rules[1].pattern, 'bot');
+      expect(rules[1].enabled, isFalse);
+      expect(store.listBroadcasters(), isEmpty);
+    });
 
     test('save → load round-trip per broadcaster', () async {
       await store.saveNgUserIds('b1', <String>['x', 'y']);
@@ -326,9 +323,9 @@ void main() {
       ]);
 
       expect(
-        (await store.loadNgWordRules(
-          'b1',
-        )).map((NgWordRule rule) => rule.pattern).toList(),
+        (await store.loadNgWordRules('b1'))
+            .map((NgWordRule rule) => rule.pattern)
+            .toList(),
         <String>['only-b1'],
         reason:
             'Committed broadcaster slot must keep its own NG word rules '
@@ -359,9 +356,9 @@ void main() {
       ]);
 
       expect(
-        (await store.loadNgWordRules(
-          'b1',
-        )).map((NgWordRule rule) => rule.pattern).toList(),
+        (await store.loadNgWordRules('b1'))
+            .map((NgWordRule rule) => rule.pattern)
+            .toList(),
         <String>['seeded-rule'],
         reason:
             'Slot committed by saveNgUserIds must retain the NG word '

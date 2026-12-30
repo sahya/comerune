@@ -151,9 +151,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
             liveRegion: status != TimeshiftFetchStatus.fetching,
             child: Text(
               statusText,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: color),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: color),
             ),
           ),
         ),
@@ -241,9 +240,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
       alignment: Alignment.centerLeft,
       child: Text(
         AppStrings.timeshift.limitReachedNotice,
-        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
     );
   }
@@ -261,9 +259,8 @@ class TimeshiftFetchPanel extends StatelessWidget {
           alignment: Alignment.centerLeft,
           child: Text(
             AppStrings.timeshift.nonRetryableNotice,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.error),
           ),
         ),
       );

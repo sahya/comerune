@@ -2054,37 +2054,34 @@ void main() {
     // 再接続の途中で終了を知った」を区別するためのフラグ。アプリ側は
     // endpoint 解決（programinfo）の最中にこの値を読むので、テストでも
     // connectAndResolveEndpoints が呼ばれた瞬間の値を記録して検証する。
-    test(
-      'hasStreamedSinceConnectionStart is false when opening an ended broadcast',
-      () async {
-        final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
-          endpointsQueue: <SessionEndpoints>[],
-          connectExceptions: <Object>[
-            const SessionWsConnectException(
-              SessionWsConnectFailureKind.broadcastEnded,
-            ),
-          ],
-        );
-        final ConnectionSupervisor supervisor = ConnectionSupervisor(
-          sessionWsClient: sessionWsClient,
-          ndgrClient: FakeNdgrClient(),
-          legacyCommentClient: FakeLegacyCommentClient(),
-        );
-        addTearDown(supervisor.dispose);
-        final List<bool> seenDuringResolve = <bool>[];
-        sessionWsClient.onConnectAndResolveEndpoints = () {
-          seenDuringResolve.add(supervisor.hasStreamedSinceConnectionStart);
-        };
+    test('hasStreamedSinceConnectionStart is false when opening an ended broadcast', () async {
+      final FakeSessionWsClient sessionWsClient = FakeSessionWsClient(
+        endpointsQueue: <SessionEndpoints>[],
+        connectExceptions: <Object>[
+          const SessionWsConnectException(
+            SessionWsConnectFailureKind.broadcastEnded,
+          ),
+        ],
+      );
+      final ConnectionSupervisor supervisor = ConnectionSupervisor(
+        sessionWsClient: sessionWsClient,
+        ndgrClient: FakeNdgrClient(),
+        legacyCommentClient: FakeLegacyCommentClient(),
+      );
+      addTearDown(supervisor.dispose);
+      final List<bool> seenDuringResolve = <bool>[];
+      sessionWsClient.onConnectAndResolveEndpoints = () {
+        seenDuringResolve.add(supervisor.hasStreamedSinceConnectionStart);
+      };
 
-        expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
-        final bool started = await _startAndDrain(supervisor);
+      expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
+      final bool started = await _startAndDrain(supervisor);
 
-        expect(started, isTrue);
-        expect(seenDuringResolve, <bool>[false]);
-        expect(supervisor.status, ConnectionStatus.ended);
-        expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
-      },
-    );
+      expect(started, isTrue);
+      expect(seenDuringResolve, <bool>[false]);
+      expect(supervisor.status, ConnectionStatus.ended);
+      expect(supervisor.hasStreamedSinceConnectionStart, isFalse);
+    });
 
     test('hasStreamedSinceConnectionStart stays true when session reconnect '
         'finds the broadcast ended', () async {

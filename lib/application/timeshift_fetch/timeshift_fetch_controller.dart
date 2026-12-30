@@ -104,9 +104,8 @@ class TimeshiftFetchError {
   static int? _extractHttpStatus(String message) {
     // Anchor to end of string so a stray 3-digit number elsewhere in the
     // message does not shadow the actual status code.
-    final RegExpMatch? match = RegExp(
-      r'status (\d{3})\s*$',
-    ).firstMatch(message);
+    final RegExpMatch? match = RegExp(r'status (\d{3})\s*$')
+        .firstMatch(message);
     if (match == null) {
       return null;
     }

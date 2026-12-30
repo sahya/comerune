@@ -117,73 +117,70 @@ void main() {
       },
     );
 
-    test(
-      'does not notify stall before response headers and stop aborts provided client connection',
-      () async {
-        final HttpServer server = await HttpServer.bind(
-          InternetAddress.loopbackIPv4,
-          0,
-        );
-        final Completer<void> releaseView = Completer<void>();
-        addTearDown(() async {
-          if (!releaseView.isCompleted) {
-            releaseView.complete();
-          }
-          await server.close(force: true);
-        });
-
-        server.listen((HttpRequest request) async {
-          if (request.uri.path == '/view') {
-            await releaseView.future;
-            await request.response.close();
-            return;
-          }
-
-          request.response.statusCode = HttpStatus.notFound;
-          await request.response.close();
-        });
-
-        final Uri viewUri = Uri(
-          scheme: 'http',
-          host: server.address.host,
-          port: server.port,
-          path: '/view',
-        );
-
-        DateTime now = DateTime.parse('2026-03-22T00:00:00Z');
-        final NdgrClient client = NdgrClient(
-          httpClient: HttpClient(),
-          now: () => now,
-          stallThreshold: const Duration(seconds: 15),
-          stallCheckInterval: const Duration(milliseconds: 5),
-        );
-        addTearDown(client.dispose);
-
-        bool stalled = false;
-        final StreamSubscription<NdgrClientEvent> subscription = client.events
-            .listen((NdgrClientEvent event) {
-              if (event.type == NdgrClientEventType.stalled) {
-                stalled = true;
-              }
-            });
-        addTearDown(subscription.cancel);
-
-        final Future<void> connectFuture = client.connect(viewUri);
-
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        now = now.add(const Duration(seconds: 16));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        expect(stalled, isFalse);
-
-        await client.stop();
+    test('does not notify stall before response headers and stop aborts provided client connection', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final Completer<void> releaseView = Completer<void>();
+      addTearDown(() async {
         if (!releaseView.isCompleted) {
           releaseView.complete();
         }
+        await server.close(force: true);
+      });
 
-        await connectFuture.timeout(const Duration(seconds: 1));
-        expect(client.isRunning, isFalse);
-      },
-    );
+      server.listen((HttpRequest request) async {
+        if (request.uri.path == '/view') {
+          await releaseView.future;
+          await request.response.close();
+          return;
+        }
+
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+
+      final Uri viewUri = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+        path: '/view',
+      );
+
+      DateTime now = DateTime.parse('2026-03-22T00:00:00Z');
+      final NdgrClient client = NdgrClient(
+        httpClient: HttpClient(),
+        now: () => now,
+        stallThreshold: const Duration(seconds: 15),
+        stallCheckInterval: const Duration(milliseconds: 5),
+      );
+      addTearDown(client.dispose);
+
+      bool stalled = false;
+      final StreamSubscription<NdgrClientEvent> subscription = client.events
+          .listen((NdgrClientEvent event) {
+            if (event.type == NdgrClientEventType.stalled) {
+              stalled = true;
+            }
+          });
+      addTearDown(subscription.cancel);
+
+      final Future<void> connectFuture = client.connect(viewUri);
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      now = now.add(const Duration(seconds: 16));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(stalled, isFalse);
+
+      await client.stop();
+      if (!releaseView.isCompleted) {
+        releaseView.complete();
+      }
+
+      await connectFuture.timeout(const Duration(seconds: 1));
+      expect(client.isRunning, isFalse);
+    });
 
     test(
       'gives up when the first response headers never arrive (#1035)',
@@ -980,84 +977,79 @@ void main() {
       expect(messages[1].content, 'two');
     });
 
-    test(
-      'emits broadcastEnded and stops when ProgramStatus.Ended is received',
-      () async {
-        final HttpServer server = await HttpServer.bind(
-          InternetAddress.loopbackIPv4,
-          0,
-        );
-        addTearDown(() async {
-          await server.close(force: true);
-        });
+    test('emits broadcastEnded and stops when ProgramStatus.Ended is received', () async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() async {
+        await server.close(force: true);
+      });
 
-        server.listen((HttpRequest request) async {
-          if (request.uri.path == '/view') {
-            final List<int> segment = _encodeChunkedEntrySegment(
-              segmentUri:
-                  'http://${server.address.host}:${server.port}/segment',
-            );
-            final List<int> nextAt = _varintField(4, 9999999999);
-            request.response.add(_delimit(<int>[...segment]));
-            request.response.add(_delimit(<int>[...nextAt]));
-            await request.response.close();
-            return;
-          }
-
-          if (request.uri.path == '/segment') {
-            // /segment endpoint delivers a stream of length-delimited
-            // ChunkedMessage frames (NdgrLengthDelimitedDecoder), not a
-            // packed segment. One normal chat message, then ProgramStatus.Ended.
-            final List<int> chatMessage = _encodeChunkedMessage(
-              id: 'msg-1',
-              content: 'last-comment',
-            );
-            final List<int> endedMessage =
-                _encodeChunkedMessageWithProgramEnd();
-            request.response.add(_delimit(chatMessage));
-            request.response.add(_delimit(endedMessage));
-            await request.response.close();
-            return;
-          }
-
-          request.response.statusCode = HttpStatus.notFound;
+      server.listen((HttpRequest request) async {
+        if (request.uri.path == '/view') {
+          final List<int> segment = _encodeChunkedEntrySegment(
+            segmentUri: 'http://${server.address.host}:${server.port}/segment',
+          );
+          final List<int> nextAt = _varintField(4, 9999999999);
+          request.response.add(_delimit(<int>[...segment]));
+          request.response.add(_delimit(<int>[...nextAt]));
           await request.response.close();
-        });
+          return;
+        }
 
-        final Uri viewUri = Uri(
-          scheme: 'http',
-          host: server.address.host,
-          port: server.port,
-          path: '/view',
-        );
+        if (request.uri.path == '/segment') {
+          // /segment endpoint delivers a stream of length-delimited
+          // ChunkedMessage frames (NdgrLengthDelimitedDecoder), not a
+          // packed segment. One normal chat message, then ProgramStatus.Ended.
+          final List<int> chatMessage = _encodeChunkedMessage(
+            id: 'msg-1',
+            content: 'last-comment',
+          );
+          final List<int> endedMessage = _encodeChunkedMessageWithProgramEnd();
+          request.response.add(_delimit(chatMessage));
+          request.response.add(_delimit(endedMessage));
+          await request.response.close();
+          return;
+        }
 
-        final NdgrClient client = NdgrClient(
-          stallThreshold: const Duration(minutes: 1),
-        );
-        addTearDown(client.dispose);
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
 
-        final List<AppMessage> messages = <AppMessage>[];
-        bool broadcastEnded = false;
-        final StreamSubscription<NdgrClientEvent> subscription = client.events
-            .listen((NdgrClientEvent event) {
-              if (event.type == NdgrClientEventType.message &&
-                  event.message != null) {
-                messages.add(event.message!);
-              }
-              if (event.type == NdgrClientEventType.broadcastEnded) {
-                broadcastEnded = true;
-              }
-            });
-        addTearDown(subscription.cancel);
+      final Uri viewUri = Uri(
+        scheme: 'http',
+        host: server.address.host,
+        port: server.port,
+        path: '/view',
+      );
 
-        await client.connect(viewUri, historyCount: 0);
+      final NdgrClient client = NdgrClient(
+        stallThreshold: const Duration(minutes: 1),
+      );
+      addTearDown(client.dispose);
 
-        expect(messages, hasLength(1));
-        expect(messages[0].content, 'last-comment');
-        expect(broadcastEnded, isTrue);
-        expect(client.isRunning, isFalse);
-      },
-    );
+      final List<AppMessage> messages = <AppMessage>[];
+      bool broadcastEnded = false;
+      final StreamSubscription<NdgrClientEvent> subscription = client.events
+          .listen((NdgrClientEvent event) {
+            if (event.type == NdgrClientEventType.message &&
+                event.message != null) {
+              messages.add(event.message!);
+            }
+            if (event.type == NdgrClientEventType.broadcastEnded) {
+              broadcastEnded = true;
+            }
+          });
+      addTearDown(subscription.cancel);
+
+      await client.connect(viewUri, historyCount: 0);
+
+      expect(messages, hasLength(1));
+      expect(messages[0].content, 'last-comment');
+      expect(broadcastEnded, isTrue);
+      expect(client.isRunning, isFalse);
+    });
   });
 
   group('NdgrAt', () {

@@ -7,9 +7,8 @@ import 'package:comerune/domain/models/app_settings.dart';
 AppMessage _message(int index) {
   return AppMessage(
     id: 'id-$index',
-    timestamp: DateTime.parse(
-      '2026-03-22T00:00:00Z',
-    ).add(Duration(seconds: index)),
+    timestamp: DateTime.parse('2026-03-22T00:00:00Z')
+        .add(Duration(seconds: index)),
     userId: 'user-$index',
     content: 'content-$index',
     type: AppMessageType.chat,
@@ -617,18 +616,15 @@ void main() {
       expect(() => snapshot.removeAt(0), throwsUnsupportedError);
     });
 
-    test(
-      'snapshot survives a no-op setCapacity (same value) without re-allocation',
-      () {
-        final TimelineStore store = TimelineStore(capacity: 5);
-        store.add(_message(1));
-        final List<AppMessage> before = store.messages;
+    test('snapshot survives a no-op setCapacity (same value) without re-allocation', () {
+      final TimelineStore store = TimelineStore(capacity: 5);
+      store.add(_message(1));
+      final List<AppMessage> before = store.messages;
 
-        store.setCapacity(5); // no-op early return
+      store.setCapacity(5); // no-op early return
 
-        expect(identical(before, store.messages), isTrue);
-      },
-    );
+      expect(identical(before, store.messages), isTrue);
+    });
 
     test('initial snapshot is empty before any mutation', () {
       final TimelineStore store = TimelineStore();

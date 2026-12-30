@@ -582,43 +582,40 @@ void main() {
       resolver.dispose();
     });
 
-    test(
-      'returns null supplierUserId when neither broadcaster nor supplier has ID',
-      () async {
-        final _FakeHttpClient httpClient = _FakeHttpClient();
-        httpClient.responseBody = jsonEncode(<String, Object?>{
-          'meta': <String, Object?>{'status': 200, 'errorCode': 'OK'},
-          'data': <String, Object?>{
-            'title': 'No IDs',
-            'broadcaster': <Object?>[
-              <String, Object?>{'name': '名前だけ'},
-            ],
-            'supplier': <String, Object?>{'name': 'テスト配信者'},
-            'rooms': <Object?>[
-              <String, Object?>{
-                'viewUri': 'https://mpn.live.nicovideo.jp/api/view/v4/NoIds',
-              },
-            ],
-          },
-        });
+    test('returns null supplierUserId when neither broadcaster nor supplier has ID', () async {
+      final _FakeHttpClient httpClient = _FakeHttpClient();
+      httpClient.responseBody = jsonEncode(<String, Object?>{
+        'meta': <String, Object?>{'status': 200, 'errorCode': 'OK'},
+        'data': <String, Object?>{
+          'title': 'No IDs',
+          'broadcaster': <Object?>[
+            <String, Object?>{'name': '名前だけ'},
+          ],
+          'supplier': <String, Object?>{'name': 'テスト配信者'},
+          'rooms': <Object?>[
+            <String, Object?>{
+              'viewUri': 'https://mpn.live.nicovideo.jp/api/view/v4/NoIds',
+            },
+          ],
+        },
+      });
 
-        final ProgramInfoResolver resolver = ProgramInfoResolver(
-          httpClient: httpClient,
-        );
+      final ProgramInfoResolver resolver = ProgramInfoResolver(
+        httpClient: httpClient,
+      );
 
-        final ProgramInfo result = await resolver.resolve(
-          lv: 'lv888',
-          userSession: 'session',
-        );
+      final ProgramInfo result = await resolver.resolve(
+        lv: 'lv888',
+        userSession: 'session',
+      );
 
-        expect(result.title, 'No IDs');
-        expect(result.supplierUserId, isNull);
-        // broadcaster[0].name is preferred over supplier.name even without id.
-        expect(result.broadcasterName, '名前だけ');
+      expect(result.title, 'No IDs');
+      expect(result.supplierUserId, isNull);
+      // broadcaster[0].name is preferred over supplier.name even without id.
+      expect(result.broadcasterName, '名前だけ');
 
-        resolver.dispose();
-      },
-    );
+      resolver.dispose();
+    });
 
     test(
       'extracts broadcaster name when id is absent and no supplier exists',

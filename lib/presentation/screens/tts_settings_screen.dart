@@ -817,9 +817,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
         const SizedBox(height: 4),
         Text(
           _buildPerformanceHint(settings),
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.outline,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.outline),
         ),
       ],
     );
@@ -1221,9 +1220,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
               const SizedBox(width: 8),
               Text(
                 '音声データを確認中…',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.outline,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.outline),
               ),
             ],
           ),
@@ -1249,9 +1247,9 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
                           '日本語の音声データが利用できません',
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onErrorContainer,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onErrorContainer,
                                 fontWeight: FontWeight.bold,
                               ),
                         ),
@@ -1289,9 +1287,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
         ] else ...[
           Text(
             '端末の「設定 > システム > 言語と入力 > テキスト読み上げ」で日本語音声データがインストールされている必要があります。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
         ],
         const SizedBox(height: 12),
@@ -1738,9 +1735,8 @@ class _VolumeBoostNote extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: Theme.of(context).colorScheme.outline,
-      ),
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: Theme.of(context).colorScheme.outline),
     );
   }
 }
@@ -1765,9 +1761,8 @@ class _MutedFromCommentScreenIndicator extends StatelessWidget {
           Expanded(
             child: Text(
               'コメント画面でミュート中です',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: hintColor),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: hintColor),
             ),
           ),
         ],

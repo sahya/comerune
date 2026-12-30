@@ -5164,8 +5164,7 @@ void main() {
         expect(
           fakePlatform.getStatusCallCount,
           greaterThan(statusCallsAfterInit),
-          reason:
-              '_speechInitialized must be reset so the re-init path checks status again',
+          reason: '_speechInitialized must be reset so the re-init path checks status again',
         );
       },
     );
@@ -6143,84 +6142,89 @@ void main() {
       },
     );
 
-    testWidgets('didUpdateWidget store swap: listener re-attaches to new store, '
-        'old store no longer triggers submit', (WidgetTester tester) async {
-      // Verify that when the parent rebuilds CommentScreen with a
-      // different TimelineStore, the screen:
-      // (a) removes its listener from the old store, and
-      // (b) adds a listener to the new store.
-      // Without the didUpdateWidget swap in comment_screen.dart, the
-      // screen would keep listening on the old store and miss mutations
-      // on the new one.
-      final _ListenerCountingTimelineStore storeA =
-          _ListenerCountingTimelineStore(capacity: 100);
-      addTearDown(storeA.dispose);
-      final _ListenerCountingTimelineStore storeB =
-          _ListenerCountingTimelineStore(capacity: 100);
-      addTearDown(storeB.dispose);
+    testWidgets(
+      'didUpdateWidget store swap: listener re-attaches to new store, '
+      'old store no longer triggers submit',
+      (WidgetTester tester) async {
+        // Verify that when the parent rebuilds CommentScreen with a
+        // different TimelineStore, the screen:
+        // (a) removes its listener from the old store, and
+        // (b) adds a listener to the new store.
+        // Without the didUpdateWidget swap in comment_screen.dart, the
+        // screen would keep listening on the old store and miss mutations
+        // on the new one.
+        final _ListenerCountingTimelineStore storeA =
+            _ListenerCountingTimelineStore(capacity: 100);
+        addTearDown(storeA.dispose);
+        final _ListenerCountingTimelineStore storeB =
+            _ListenerCountingTimelineStore(capacity: 100);
+        addTearDown(storeB.dispose);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: _StoreSwapHost(store: storeA, speechPlatform: fakePlatform),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(fakePlatform.startCalled, isTrue);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: _StoreSwapHost(store: storeA, speechPlatform: fakePlatform),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(fakePlatform.startCalled, isTrue);
 
-      // storeA has listener; storeB does not yet.
-      expect(
-        storeA.exposedHasListeners,
-        isTrue,
-        reason: 'CommentScreen must subscribe to the initial store.',
-      );
-      expect(
-        storeB.exposedHasListeners,
-        isFalse,
-        reason: 'CommentScreen must not listen to storeB before swap.',
-      );
+        // storeA has listener; storeB does not yet.
+        expect(
+          storeA.exposedHasListeners,
+          isTrue,
+          reason: 'CommentScreen must subscribe to the initial store.',
+        );
+        expect(
+          storeB.exposedHasListeners,
+          isFalse,
+          reason: 'CommentScreen must not listen to storeB before swap.',
+        );
 
-      // Swap the store from storeA to storeB via the host state.
-      final _StoreSwapHostState hostState = tester.state(
-        find.byType(_StoreSwapHost),
-      );
-      hostState.swapStore(storeB);
-      await tester.pumpAndSettle();
+        // Swap the store from storeA to storeB via the host state.
+        final _StoreSwapHostState hostState = tester.state(
+          find.byType(_StoreSwapHost),
+        );
+        hostState.swapStore(storeB);
+        await tester.pumpAndSettle();
 
-      expect(
-        storeA.exposedHasListeners,
-        isFalse,
-        reason:
-            'CommentScreen.didUpdateWidget must remove listener from old store.',
-      );
-      expect(
-        storeB.exposedHasListeners,
-        isTrue,
-        reason: 'CommentScreen.didUpdateWidget must add listener to new store.',
-      );
+        expect(
+          storeA.exposedHasListeners,
+          isFalse,
+          reason: 'CommentScreen.didUpdateWidget must remove listener from old store.',
+        );
+        expect(
+          storeB.exposedHasListeners,
+          isTrue,
+          reason:
+              'CommentScreen.didUpdateWidget must add listener to new store.',
+        );
 
-      // Mutations on storeB now trigger submit; storeA does not.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      await tester.pump();
+        // Mutations on storeB now trigger submit; storeA does not.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
 
-      storeA.add(_chatMessage(id: 'old-store-msg', content: '古い'));
-      await tester.pumpAndSettle();
-      expect(
-        fakePlatform.submittedComments.map((RawComment c) => c.id),
-        isNot(contains('old-store-msg')),
-        reason: 'Old store must no longer trigger submit after swap.',
-      );
+        storeA.add(_chatMessage(id: 'old-store-msg', content: '古い'));
+        await tester.pumpAndSettle();
+        expect(
+          fakePlatform.submittedComments.map((RawComment c) => c.id),
+          isNot(contains('old-store-msg')),
+          reason: 'Old store must no longer trigger submit after swap.',
+        );
 
-      storeB.add(_chatMessage(id: 'new-store-msg', content: '新しい'));
-      await tester.pumpAndSettle();
-      expect(
-        fakePlatform.submittedComments.map((RawComment c) => c.id),
-        contains('new-store-msg'),
-        reason: 'New store must trigger submit after swap.',
-      );
+        storeB.add(_chatMessage(id: 'new-store-msg', content: '新しい'));
+        await tester.pumpAndSettle();
+        expect(
+          fakePlatform.submittedComments.map((RawComment c) => c.id),
+          contains('new-store-msg'),
+          reason: 'New store must trigger submit after swap.',
+        );
 
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-    });
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+      },
+    );
   });
 
   // ---------------------------------------------------------------------------
@@ -6232,35 +6236,108 @@ void main() {
   // unknown types without throwing, without altering `_speechEngineState`,
   // and without mutating `_consecutiveAndroidTtsFailures`.
   // ---------------------------------------------------------------------------
-  group(
-    'CommentScreen backward-compat: unknown SpeechEvent types (Issue #753)',
-    () {
-      late FakeCommentSpeechPlatform fakePlatform;
+  group('CommentScreen backward-compat: unknown SpeechEvent types (Issue #753)', () {
+    late FakeCommentSpeechPlatform fakePlatform;
 
-      setUp(() {
-        fakePlatform = FakeCommentSpeechPlatform();
-        // Start with engine READY so the AppBar speech-status icon is visible
-        // and we can observe any unintended state change.
-        fakePlatform.statusToReturn = const SpeechRuntimeStatus(
-          enabled: true,
-          engineState: 'READY',
-          playerState: 'IDLE',
-          queueSize: 0,
-          currentSpeakerId: 0,
-        );
-      });
+    setUp(() {
+      fakePlatform = FakeCommentSpeechPlatform();
+      // Start with engine READY so the AppBar speech-status icon is visible
+      // and we can observe any unintended state change.
+      fakePlatform.statusToReturn = const SpeechRuntimeStatus(
+        enabled: true,
+        engineState: 'READY',
+        playerState: 'IDLE',
+        queueSize: 0,
+        currentSpeakerId: 0,
+      );
+    });
 
-      tearDown(() {
-        fakePlatform.dispose();
-      });
+    tearDown(() {
+      fakePlatform.dispose();
+    });
 
-      testWidgets('unknown event type (engine_not_ready) is silently ignored', (
-        WidgetTester tester,
-      ) async {
-        // Emit an unknown event type that Kotlin may introduce before Flutter
-        // has added handling for it. The screen must not throw, must not flip
-        // the AppBar icon to error_outline, and must not call
-        // _setSpeechEngineState(error).
+    testWidgets('unknown event type (engine_not_ready) is silently ignored', (
+      WidgetTester tester,
+    ) async {
+      // Emit an unknown event type that Kotlin may introduce before Flutter
+      // has added handling for it. The screen must not throw, must not flip
+      // the AppBar icon to error_outline, and must not call
+      // _setSpeechEngineState(error).
+      await tester.pumpWidget(
+        _buildScreen(
+          speechPlatform: fakePlatform,
+          speechSettings: const SpeechSettings(enabled: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Confirm the icon is visible and NOT in error state before emitting.
+      expect(
+        find.byKey(const Key('speech-status-icon')),
+        findsOneWidget,
+        reason: 'Speech-status icon must be present before the unknown event.',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('speech-status-icon')),
+          matching: find.byIcon(Icons.error_outline),
+        ),
+        findsNothing,
+        reason: 'Icon must not be in error state before the unknown event.',
+      );
+
+      // Emit the unknown event — `engine_not_ready` is not listed in
+      // SpeechEventType and therefore falls through _onSpeechEventInner
+      // without touching any state.
+      fakePlatform.emitEvent(
+        const SpeechEvent(
+          type: 'engine_not_ready',
+          payload: <String, dynamic>{
+            'engineType': 'VOICEVOX',
+            'engineState': 'UNINITIALIZED',
+          },
+        ),
+      );
+      // Drain the broadcast stream listener and let any rebuild settle.
+      await tester.pump();
+      await tester.pump();
+
+      // _speechEngineState must remain unchanged — no error icon.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('speech-status-icon')),
+          matching: find.byIcon(Icons.error_outline),
+        ),
+        findsNothing,
+        reason:
+            'An unknown event type must not flip the AppBar icon to '
+            'error_outline. _speechEngineState must remain unchanged '
+            '(Issue #753).',
+      );
+      // The icon widget itself must still be present — confirming the widget
+      // tree was not disrupted. Note: icon presence alone does not prove
+      // subscription liveness; the companion test below proves that by
+      // verifying a subsequent known event is still delivered.
+      expect(
+        find.byKey(const Key('speech-status-icon')),
+        findsOneWidget,
+        reason:
+            'Speech-status icon must still be present after the unknown '
+            'event — the widget tree must not have been disrupted.',
+      );
+    });
+
+    testWidgets(
+      'subscription stays live: valid engine_state_changed after engine_not_ready is processed',
+      (WidgetTester tester) async {
+        // After an unknown event is silently dropped the subscription must
+        // remain active. This test proves liveness by:
+        //   1. Driving the engine into ERROR via engineStateChanged: ERROR
+        //      (establishes a visible "before" state).
+        //   2. Emitting the unknown engine_not_ready — must NOT clear ERROR.
+        //   3. Emitting engineStateChanged: READY — must clear ERROR,
+        //      proving the subscription was still alive and the event was
+        //      processed (not silently dropped because the sub was torn down).
         await tester.pumpWidget(
           _buildScreen(
             speechPlatform: fakePlatform,
@@ -6269,25 +6346,29 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Confirm the icon is visible and NOT in error state before emitting.
-        expect(
-          find.byKey(const Key('speech-status-icon')),
-          findsOneWidget,
-          reason:
-              'Speech-status icon must be present before the unknown event.',
+        // Step 1: drive the engine into ERROR via the known event type.
+        fakePlatform.emitEvent(
+          const SpeechEvent(
+            type: SpeechEventType.engineStateChanged,
+            payload: <String, dynamic>{'state': 'ERROR'},
+          ),
         );
+        await tester.pump();
+        await tester.pump();
+
+        // Sanity: ERROR icon must be present.
         expect(
           find.descendant(
             of: find.byKey(const Key('speech-status-icon')),
             matching: find.byIcon(Icons.error_outline),
           ),
-          findsNothing,
-          reason: 'Icon must not be in error state before the unknown event.',
+          findsOneWidget,
+          reason:
+              'Sanity: engineStateChanged:ERROR must flip the icon to '
+              'error_outline before the unknown-event step.',
         );
 
-        // Emit the unknown event — `engine_not_ready` is not listed in
-        // SpeechEventType and therefore falls through _onSpeechEventInner
-        // without touching any state.
+        // Step 2: emit the unknown type — must NOT clear the ERROR state.
         fakePlatform.emitEvent(
           const SpeechEvent(
             type: 'engine_not_ready',
@@ -6297,11 +6378,35 @@ void main() {
             },
           ),
         );
-        // Drain the broadcast stream listener and let any rebuild settle.
         await tester.pump();
         await tester.pump();
 
-        // _speechEngineState must remain unchanged — no error icon.
+        // ERROR must still be present — the unknown event must not have
+        // called _setSpeechEngineState with any value.
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('speech-status-icon')),
+            matching: find.byIcon(Icons.error_outline),
+          ),
+          findsOneWidget,
+          reason:
+              'engine_not_ready must leave _speechEngineState=ERROR '
+              'unchanged (Issue #753).',
+        );
+
+        // Step 3: emit a valid engine_state_changed: READY. If the
+        // subscription were torn down this event would be silently dropped
+        // and the ERROR icon would persist. A successful recovery here
+        // proves the subscription is still alive.
+        fakePlatform.emitEvent(
+          const SpeechEvent(
+            type: SpeechEventType.engineStateChanged,
+            payload: <String, dynamic>{'state': 'READY'},
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
         expect(
           find.descendant(
             of: find.byKey(const Key('speech-status-icon')),
@@ -6309,128 +6414,23 @@ void main() {
           ),
           findsNothing,
           reason:
-              'An unknown event type must not flip the AppBar icon to '
-              'error_outline. _speechEngineState must remain unchanged '
-              '(Issue #753).',
+              'engineStateChanged:READY after engine_not_ready (ignored) '
+              'must clear the ERROR icon, proving the subscription was '
+              'still live (Issue #753).',
         );
-        // The icon widget itself must still be present — confirming the widget
-        // tree was not disrupted. Note: icon presence alone does not prove
-        // subscription liveness; the companion test below proves that by
-        // verifying a subsequent known event is still delivered.
+        // The icon widget itself must still be present. Combined with the
+        // error_outline assertion above (READY cleared it), this confirms the
+        // full event sequence was processed — proving subscription liveness.
         expect(
           find.byKey(const Key('speech-status-icon')),
           findsOneWidget,
           reason:
-              'Speech-status icon must still be present after the unknown '
-              'event — the widget tree must not have been disrupted.',
+              'Speech-status icon must still be present after all events — '
+              'the widget tree must remain intact.',
         );
-      });
-
-      testWidgets(
-        'subscription stays live: valid engine_state_changed after engine_not_ready is processed',
-        (WidgetTester tester) async {
-          // After an unknown event is silently dropped the subscription must
-          // remain active. This test proves liveness by:
-          //   1. Driving the engine into ERROR via engineStateChanged: ERROR
-          //      (establishes a visible "before" state).
-          //   2. Emitting the unknown engine_not_ready — must NOT clear ERROR.
-          //   3. Emitting engineStateChanged: READY — must clear ERROR,
-          //      proving the subscription was still alive and the event was
-          //      processed (not silently dropped because the sub was torn down).
-          await tester.pumpWidget(
-            _buildScreen(
-              speechPlatform: fakePlatform,
-              speechSettings: const SpeechSettings(enabled: true),
-            ),
-          );
-          await tester.pumpAndSettle();
-
-          // Step 1: drive the engine into ERROR via the known event type.
-          fakePlatform.emitEvent(
-            const SpeechEvent(
-              type: SpeechEventType.engineStateChanged,
-              payload: <String, dynamic>{'state': 'ERROR'},
-            ),
-          );
-          await tester.pump();
-          await tester.pump();
-
-          // Sanity: ERROR icon must be present.
-          expect(
-            find.descendant(
-              of: find.byKey(const Key('speech-status-icon')),
-              matching: find.byIcon(Icons.error_outline),
-            ),
-            findsOneWidget,
-            reason:
-                'Sanity: engineStateChanged:ERROR must flip the icon to '
-                'error_outline before the unknown-event step.',
-          );
-
-          // Step 2: emit the unknown type — must NOT clear the ERROR state.
-          fakePlatform.emitEvent(
-            const SpeechEvent(
-              type: 'engine_not_ready',
-              payload: <String, dynamic>{
-                'engineType': 'VOICEVOX',
-                'engineState': 'UNINITIALIZED',
-              },
-            ),
-          );
-          await tester.pump();
-          await tester.pump();
-
-          // ERROR must still be present — the unknown event must not have
-          // called _setSpeechEngineState with any value.
-          expect(
-            find.descendant(
-              of: find.byKey(const Key('speech-status-icon')),
-              matching: find.byIcon(Icons.error_outline),
-            ),
-            findsOneWidget,
-            reason:
-                'engine_not_ready must leave _speechEngineState=ERROR '
-                'unchanged (Issue #753).',
-          );
-
-          // Step 3: emit a valid engine_state_changed: READY. If the
-          // subscription were torn down this event would be silently dropped
-          // and the ERROR icon would persist. A successful recovery here
-          // proves the subscription is still alive.
-          fakePlatform.emitEvent(
-            const SpeechEvent(
-              type: SpeechEventType.engineStateChanged,
-              payload: <String, dynamic>{'state': 'READY'},
-            ),
-          );
-          await tester.pump();
-          await tester.pump();
-
-          expect(
-            find.descendant(
-              of: find.byKey(const Key('speech-status-icon')),
-              matching: find.byIcon(Icons.error_outline),
-            ),
-            findsNothing,
-            reason:
-                'engineStateChanged:READY after engine_not_ready (ignored) '
-                'must clear the ERROR icon, proving the subscription was '
-                'still live (Issue #753).',
-          );
-          // The icon widget itself must still be present. Combined with the
-          // error_outline assertion above (READY cleared it), this confirms the
-          // full event sequence was processed — proving subscription liveness.
-          expect(
-            find.byKey(const Key('speech-status-icon')),
-            findsOneWidget,
-            reason:
-                'Speech-status icon must still be present after all events — '
-                'the widget tree must remain intact.',
-          );
-        },
-      );
-    },
-  );
+      },
+    );
+  });
 
   group('CommentScreen teach command save error logging (Issue #840)', () {
     late FakeCommentSpeechPlatform fakePlatform;

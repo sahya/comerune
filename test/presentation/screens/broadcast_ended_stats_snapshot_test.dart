@@ -75,39 +75,36 @@ void main() {
       expect(snapshot.peakMinuteOffset, 3);
     });
 
-    test(
-      'forwards highlight peaks 1-to-1 (no representative comments leaked)',
-      () {
-        final CommentLogStats stats = CommentLogStats(
-          totalComments: 5,
-          uniqueUserCount: 5,
-          duration: const Duration(minutes: 5),
-          peakMinuteLabel: null,
-          peakMinuteCount: 0,
-          commentsPerMinute: const <int, int>{},
-        );
-        final BroadcastEndedStatsSnapshot snapshot =
-            BroadcastEndedStatsSnapshot.buildFromStats(
-              lv: 'lv1',
-              stats: stats,
-              endedAt: DateTime.utc(2026, 5, 1),
-              isBroadcaster: true,
-              highlightPeaks: const <HighlightPeak>[
-                HighlightPeak(
-                  minuteOffset: 1,
-                  label: '開始1分',
-                  commentCount: 3,
-                  representativeComments: <AppMessage>[],
-                ),
-              ],
-            );
-        expect(snapshot.peaks, hasLength(1));
-        expect(snapshot.peaks.first.label, '開始1分');
-        expect(snapshot.peaks.first.commentCount, 3);
-        // Snapshot peak type intentionally has no representative-comments field;
-        // verify by walking the field set.
-        expect(snapshot.peaks.first.minuteOffset, 1);
-      },
-    );
+    test('forwards highlight peaks 1-to-1 (no representative comments leaked)', () {
+      final CommentLogStats stats = CommentLogStats(
+        totalComments: 5,
+        uniqueUserCount: 5,
+        duration: const Duration(minutes: 5),
+        peakMinuteLabel: null,
+        peakMinuteCount: 0,
+        commentsPerMinute: const <int, int>{},
+      );
+      final BroadcastEndedStatsSnapshot snapshot =
+          BroadcastEndedStatsSnapshot.buildFromStats(
+            lv: 'lv1',
+            stats: stats,
+            endedAt: DateTime.utc(2026, 5, 1),
+            isBroadcaster: true,
+            highlightPeaks: const <HighlightPeak>[
+              HighlightPeak(
+                minuteOffset: 1,
+                label: '開始1分',
+                commentCount: 3,
+                representativeComments: <AppMessage>[],
+              ),
+            ],
+          );
+      expect(snapshot.peaks, hasLength(1));
+      expect(snapshot.peaks.first.label, '開始1分');
+      expect(snapshot.peaks.first.commentCount, 3);
+      // Snapshot peak type intentionally has no representative-comments field;
+      // verify by walking the field set.
+      expect(snapshot.peaks.first.minuteOffset, 1);
+    });
   });
 }

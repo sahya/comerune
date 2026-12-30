@@ -38,9 +38,9 @@ void main() {
       await tester.pumpWidget(_buildScreen(supervisor: supervisor));
       await tester.pumpAndSettle();
 
-      final CommentScreenTestAccess access =
-          tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-              as CommentScreenTestAccess;
+      final CommentScreenTestAccess access = tester.state<State<CommentScreen>>(
+        find.byType(CommentScreen),
+      ) as CommentScreenTestAccess;
       access.setBroadcasterForTesting(isBroadcaster: true);
       await tester.pumpAndSettle();
 
@@ -486,23 +486,22 @@ void main() {
           supervisor: _buildStreamingSupervisor(),
           broadcastControlRepository: _NoOpBroadcastControlRepository(),
           broadcastExtensionGuard: BroadcastExtensionGuard(
-            readProgramInfo:
-                ({
-                  required String programId,
-                  required String userSession,
-                }) async => throw StateError('not due'),
+            readProgramInfo: ({
+              required String programId,
+              required String userSession,
+            }) async => throw StateError('not due'),
           ),
           endAt: endAt,
           onAutoExtendSystemMessage: messages.add,
         ),
       );
       await tester.pumpAndSettle();
-      (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
-              as CommentScreenTestAccess)
-          .setBroadcasterForTesting(
-            isBroadcaster: true,
-            userSession: 'session-xyz',
-          );
+      (tester.state<State<CommentScreen>>(
+        find.byType(CommentScreen),
+      ) as CommentScreenTestAccess).setBroadcasterForTesting(
+        isBroadcaster: true,
+        userSession: 'session-xyz',
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
       await tester.pumpAndSettle();

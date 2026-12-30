@@ -155,9 +155,10 @@ void main() {
     'screen (Issue #888)',
     (WidgetTester tester) async {
       final BroadcastExtensionGuard guard = BroadcastExtensionGuard(
-        readProgramInfo:
-            ({required String programId, required String userSession}) async =>
-                throw UnimplementedError(),
+        readProgramInfo: ({
+          required String programId,
+          required String userSession,
+        }) async => throw UnimplementedError(),
       );
       final AutoExtendBackground background = AutoExtendBackground(
         isServiceRunning: ValueNotifier<bool>(false),
@@ -1304,9 +1305,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: SelectScreen(
@@ -2028,41 +2028,38 @@ void main() {
       },
     );
 
-    testWidgets(
-      'forwards vposBaseAtNotifier value to CommentScreen.programInfo.vposBaseAt '
-      '(Issue #465 plumbing)',
-      (WidgetTester tester) async {
-        // Locks the main.dart → SelectScreen → CommentProgramInfo plumbing
-        // chain so a future refactor cannot silently drop vposBaseAt from
-        // the CommentScreen entry point. Without this test, the per-unit
-        // resolver + controller tests would still pass even if the UI
-        // stopped forwarding the value.
-        final DateTime notifierVposBaseAt = DateTime.utc(2026, 1, 1, 10);
-        final ValueNotifier<DateTime?> vposBaseAtNotifier =
-            ValueNotifier<DateTime?>(notifierVposBaseAt);
-        addTearDown(vposBaseAtNotifier.dispose);
+    testWidgets('forwards vposBaseAtNotifier value to CommentScreen.programInfo.vposBaseAt '
+        '(Issue #465 plumbing)', (WidgetTester tester) async {
+      // Locks the main.dart → SelectScreen → CommentProgramInfo plumbing
+      // chain so a future refactor cannot silently drop vposBaseAt from
+      // the CommentScreen entry point. Without this test, the per-unit
+      // resolver + controller tests would still pass even if the UI
+      // stopped forwarding the value.
+      final DateTime notifierVposBaseAt = DateTime.utc(2026, 1, 1, 10);
+      final ValueNotifier<DateTime?> vposBaseAtNotifier =
+          ValueNotifier<DateTime?>(notifierVposBaseAt);
+      addTearDown(vposBaseAtNotifier.dispose);
 
-        await pumpWithFollowPrograms(
-          tester,
-          programs: <FollowProgram>[
-            FollowProgram(
-              programId: 'lv465000001',
-              title: 'vposBaseAt plumbing test',
-              providerName: 'tester',
-            ),
-          ],
-          vposBaseAtNotifier: vposBaseAtNotifier,
-        );
+      await pumpWithFollowPrograms(
+        tester,
+        programs: <FollowProgram>[
+          FollowProgram(
+            programId: 'lv465000001',
+            title: 'vposBaseAt plumbing test',
+            providerName: 'tester',
+          ),
+        ],
+        vposBaseAtNotifier: vposBaseAtNotifier,
+      );
 
-        await tester.tap(find.text('vposBaseAt plumbing test'));
-        await tester.pumpAndSettle();
+      await tester.tap(find.text('vposBaseAt plumbing test'));
+      await tester.pumpAndSettle();
 
-        final CommentScreen commentScreen = tester.widget<CommentScreen>(
-          find.byType(CommentScreen),
-        );
-        expect(commentScreen.programInfo.vposBaseAt, notifierVposBaseAt);
-      },
-    );
+      final CommentScreen commentScreen = tester.widget<CommentScreen>(
+        find.byType(CommentScreen),
+      );
+      expect(commentScreen.programInfo.vposBaseAt, notifierVposBaseAt);
+    });
 
     testWidgets('hides list when programs are empty', (
       WidgetTester tester,
@@ -2688,16 +2685,17 @@ void main() {
               userAttributeStore: userAttributeStore,
               supplierUserIdNotifier: supplierUserIdNotifier,
               broadcasterEmbedResolver: embedResolver,
-              followProgramRepository:
-                  _FakeFollowProgramRepository(<FollowProgram>[
-                    FollowProgram(
-                      programId: 'lv345678901',
-                      title: 'タップ放送',
-                      providerName: '配信者X',
-                      providerUserId: '11111',
-                      status: ProgramStatus.onAir,
-                    ),
-                  ]),
+              followProgramRepository: _FakeFollowProgramRepository(
+                <FollowProgram>[
+                  FollowProgram(
+                    programId: 'lv345678901',
+                    title: 'タップ放送',
+                    providerName: '配信者X',
+                    providerUserId: '11111',
+                    status: ProgramStatus.onAir,
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -4844,108 +4842,96 @@ void _registerIssue697MuteTests() {
       },
     );
 
-    test(
-      'mute path with already-zero current volumes falls back to 1.0 on the pre-mute slot',
-      () {
-        // Defensive parity with the legacy VOICEVOX behaviour: storing 0 in
-        // the pre-mute slot would leave the user silent forever after unmute,
-        // so 1.0 is used instead.
-        final SpeechMuteToggleResult result = computeSpeechMuteToggle(
-          current: AppSettings.defaults.copyWith(
-            voicevoxVolume: 0.0,
-            androidTtsVolume: 0.0,
-          ),
-          currentVoicevoxPreMute: null,
-          currentAndroidTtsPreMute: null,
-        );
+    test('mute path with already-zero current volumes falls back to 1.0 on the pre-mute slot', () {
+      // Defensive parity with the legacy VOICEVOX behaviour: storing 0 in
+      // the pre-mute slot would leave the user silent forever after unmute,
+      // so 1.0 is used instead.
+      final SpeechMuteToggleResult result = computeSpeechMuteToggle(
+        current: AppSettings.defaults.copyWith(
+          voicevoxVolume: 0.0,
+          androidTtsVolume: 0.0,
+        ),
+        currentVoicevoxPreMute: null,
+        currentAndroidTtsPreMute: null,
+      );
 
-        expect(result.updated.voicevoxVolume, 0.0);
-        expect(result.updated.androidTtsVolume, 0.0);
-        expect(result.voicevoxPreMute, 1.0);
-        expect(result.androidTtsPreMute, 1.0);
-      },
-    );
+      expect(result.updated.voicevoxVolume, 0.0);
+      expect(result.updated.androidTtsVolume, 0.0);
+      expect(result.voicevoxPreMute, 1.0);
+      expect(result.androidTtsPreMute, 1.0);
+    });
 
-    test(
-      'unmute path restores both engine volumes from the pre-mute slots and clears them',
-      () {
-        final SpeechMuteToggleResult result = computeSpeechMuteToggle(
-          current: AppSettings.defaults.copyWith(
-            voicevoxVolume: 0.0,
-            androidTtsVolume: 0.0,
-          ),
-          currentVoicevoxPreMute: 1.5,
-          currentAndroidTtsPreMute: 0.8,
-        );
+    test('unmute path restores both engine volumes from the pre-mute slots and clears them', () {
+      final SpeechMuteToggleResult result = computeSpeechMuteToggle(
+        current: AppSettings.defaults.copyWith(
+          voicevoxVolume: 0.0,
+          androidTtsVolume: 0.0,
+        ),
+        currentVoicevoxPreMute: 1.5,
+        currentAndroidTtsPreMute: 0.8,
+      );
 
-        expect(result.updated.voicevoxVolume, 1.5);
-        expect(result.updated.androidTtsVolume, 0.8);
-        expect(result.voicevoxPreMute, isNull);
-        expect(result.androidTtsPreMute, isNull);
-      },
-    );
+      expect(result.updated.voicevoxVolume, 1.5);
+      expect(result.updated.androidTtsVolume, 0.8);
+      expect(result.voicevoxPreMute, isNull);
+      expect(result.androidTtsPreMute, isNull);
+    });
 
-    test(
-      'unmute path falls back to 1.0 when slot is null AND current volume is 0 (post-merge round-2)',
-      () {
-        // Post-merge round-2 review: a partial SharedPreferences write
-        // failure can persist the muted save (current.*Volume = 0.0)
-        // while losing the pre-mute slot for one engine. Without the
-        // `> 0` guard, unmute would restore that engine's volume to 0,
-        // leaving the user silent forever even though they tapped
-        // unmute. This test pins the recovery fallback to 1.0.
-        final SpeechMuteToggleResult result = computeSpeechMuteToggle(
-          current: AppSettings.defaults.copyWith(
-            voicevoxVolume: 0.0,
-            androidTtsVolume: 0.0,
-          ),
-          currentVoicevoxPreMute: 1.5,
-          currentAndroidTtsPreMute: null,
-        );
+    test('unmute path falls back to 1.0 when slot is null AND current volume is 0 (post-merge round-2)', () {
+      // Post-merge round-2 review: a partial SharedPreferences write
+      // failure can persist the muted save (current.*Volume = 0.0)
+      // while losing the pre-mute slot for one engine. Without the
+      // `> 0` guard, unmute would restore that engine's volume to 0,
+      // leaving the user silent forever even though they tapped
+      // unmute. This test pins the recovery fallback to 1.0.
+      final SpeechMuteToggleResult result = computeSpeechMuteToggle(
+        current: AppSettings.defaults.copyWith(
+          voicevoxVolume: 0.0,
+          androidTtsVolume: 0.0,
+        ),
+        currentVoicevoxPreMute: 1.5,
+        currentAndroidTtsPreMute: null,
+      );
 
-        expect(result.updated.voicevoxVolume, 1.5);
-        expect(
-          result.updated.androidTtsVolume,
-          1.0,
-          reason:
-              'When the pre-mute slot is null AND the current volume is '
-              '0 (e.g. after a partial-write + restart), unmute must '
-              'fall back to 1.0 instead of leaving the user silent. '
-              'Mirrors the mute path defence (Issue #697 post-merge '
-              'round-2).',
-        );
-        expect(result.voicevoxPreMute, isNull);
-        expect(result.androidTtsPreMute, isNull);
-      },
-    );
+      expect(result.updated.voicevoxVolume, 1.5);
+      expect(
+        result.updated.androidTtsVolume,
+        1.0,
+        reason:
+            'When the pre-mute slot is null AND the current volume is '
+            '0 (e.g. after a partial-write + restart), unmute must '
+            'fall back to 1.0 instead of leaving the user silent. '
+            'Mirrors the mute path defence (Issue #697 post-merge '
+            'round-2).',
+      );
+      expect(result.voicevoxPreMute, isNull);
+      expect(result.androidTtsPreMute, isNull);
+    });
 
-    test(
-      'unmute path falls back to current volume when only one pre-mute slot is set (legacy upgrade)',
-      () {
-        // Forward-compat with users upgrading from a build that only stored
-        // the VOICEVOX pre-mute slot: the missing Android TTS slot must not
-        // overwrite a good current volume with 0.
-        final SpeechMuteToggleResult result = computeSpeechMuteToggle(
-          current: AppSettings.defaults.copyWith(
-            voicevoxVolume: 0.0,
-            androidTtsVolume: 0.4,
-          ),
-          currentVoicevoxPreMute: 1.2,
-          currentAndroidTtsPreMute: null,
-        );
+    test('unmute path falls back to current volume when only one pre-mute slot is set (legacy upgrade)', () {
+      // Forward-compat with users upgrading from a build that only stored
+      // the VOICEVOX pre-mute slot: the missing Android TTS slot must not
+      // overwrite a good current volume with 0.
+      final SpeechMuteToggleResult result = computeSpeechMuteToggle(
+        current: AppSettings.defaults.copyWith(
+          voicevoxVolume: 0.0,
+          androidTtsVolume: 0.4,
+        ),
+        currentVoicevoxPreMute: 1.2,
+        currentAndroidTtsPreMute: null,
+      );
 
-        expect(result.updated.voicevoxVolume, 1.2);
-        expect(
-          result.updated.androidTtsVolume,
-          0.4,
-          reason:
-              'Missing pre-mute slot must preserve the current value, not '
-              'overwrite it with 0.',
-        );
-        expect(result.voicevoxPreMute, isNull);
-        expect(result.androidTtsPreMute, isNull);
-      },
-    );
+      expect(result.updated.voicevoxVolume, 1.2);
+      expect(
+        result.updated.androidTtsVolume,
+        0.4,
+        reason:
+            'Missing pre-mute slot must preserve the current value, not '
+            'overwrite it with 0.',
+      );
+      expect(result.voicevoxPreMute, isNull);
+      expect(result.androidTtsPreMute, isNull);
+    });
 
     test('unmute is triggered when EITHER pre-mute slot is set', () {
       // Either slot being non-null means "muted". The toggle therefore

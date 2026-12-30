@@ -171,9 +171,8 @@ class _SweetSpotSlider extends StatelessWidget {
                   height: 20,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.25),
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.25),
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),

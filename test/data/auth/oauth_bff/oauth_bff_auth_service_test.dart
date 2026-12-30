@@ -662,140 +662,128 @@ void main() {
       },
     );
 
-    test(
-      'refresh throws OAuthFailure(persistenceFailed) when tokenStore.read throws',
-      () async {
-        final service = _buildService(
-          config: _buildConfig(),
-          stateGenerator: _FakeStateGenerator(const <String>[]),
-          stateStore: _InMemoryStateStore(),
-          tokenStore: _ReadThrowingTokenStore(),
-          httpClient: _alwaysFail(),
-        );
+    test('refresh throws OAuthFailure(persistenceFailed) when tokenStore.read throws', () async {
+      final service = _buildService(
+        config: _buildConfig(),
+        stateGenerator: _FakeStateGenerator(const <String>[]),
+        stateStore: _InMemoryStateStore(),
+        tokenStore: _ReadThrowingTokenStore(),
+        httpClient: _alwaysFail(),
+      );
 
-        expect(
-          () => service.refresh(),
-          throwsA(
-            isA<OAuthFailure>().having(
-              (OAuthFailure f) => f.reason,
-              'reason',
-              OAuthFailureReason.persistenceFailed,
-            ),
+      expect(
+        () => service.refresh(),
+        throwsA(
+          isA<OAuthFailure>().having(
+            (OAuthFailure f) => f.reason,
+            'reason',
+            OAuthFailureReason.persistenceFailed,
           ),
-        );
-      },
-    );
+        ),
+      );
+    });
   });
 
   group('persistence failures', () {
-    test(
-      'startAuthorization throws OAuthFailure(persistenceFailed) when state save throws',
-      () async {
-        final service = _buildService(
-          config: _buildConfig(),
-          stateGenerator: _FakeStateGenerator(<String>['s']),
-          stateStore: _ThrowingStateStore(),
-          tokenStore: InMemoryOAuthTokenStore(),
-          httpClient: _alwaysFail(),
-        );
-        expect(
-          () => service.startAuthorization(),
-          throwsA(
-            isA<OAuthFailure>().having(
-              (OAuthFailure f) => f.reason,
-              'reason',
-              OAuthFailureReason.persistenceFailed,
-            ),
+    test('startAuthorization throws OAuthFailure(persistenceFailed) when state save throws', () async {
+      final service = _buildService(
+        config: _buildConfig(),
+        stateGenerator: _FakeStateGenerator(<String>['s']),
+        stateStore: _ThrowingStateStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
+        httpClient: _alwaysFail(),
+      );
+      expect(
+        () => service.startAuthorization(),
+        throwsA(
+          isA<OAuthFailure>().having(
+            (OAuthFailure f) => f.reason,
+            'reason',
+            OAuthFailureReason.persistenceFailed,
           ),
-        );
-      },
-    );
+        ),
+      );
+    });
 
-    test(
-      'handleCallback returns persistenceFailed when token save throws after a successful exchange',
-      () async {
-        final stateStore = _InMemoryStateStore();
-        await stateStore.save(
-          OAuthAuthorizationState(
-            value: 'GOOD',
-            createdAtMillisSinceEpoch: DateTime.now().millisecondsSinceEpoch,
+    test('handleCallback returns persistenceFailed when token save throws after a successful exchange', () async {
+      final stateStore = _InMemoryStateStore();
+      await stateStore.save(
+        OAuthAuthorizationState(
+          value: 'GOOD',
+          createdAtMillisSinceEpoch: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      final mock = MockClient((http.Request request) async {
+        return http.Response(
+          jsonEncode(<String, Object?>{
+            'access_token': 'AT',
+            'token_type': 'Bearer',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      });
+      final service = _buildService(
+        config: _buildConfig(),
+        stateGenerator: _FakeStateGenerator(const <String>[]),
+        stateStore: stateStore,
+        tokenStore: _ThrowingTokenStore(),
+        httpClient: mock,
+      );
+
+      final outcome = await service.handleCallback(
+        Uri.parse('$_redirectUri?code=c&state=GOOD'),
+      );
+
+      expect(outcome, isA<OAuthCallbackFailure>());
+      expect(
+        (outcome as OAuthCallbackFailure).failure.reason,
+        OAuthFailureReason.persistenceFailed,
+      );
+      // State store is still cleared (no replay risk).
+      expect(await stateStore.read(), isNull);
+    });
+
+    test('refresh throws OAuthFailure(persistenceFailed) when token save throws after refresh', () async {
+      final tokenStore = _SeededThrowingTokenStore(
+        const OAuthTokens(
+          accessToken: 'AT_OLD',
+          tokenType: 'Bearer',
+          expiresInSeconds: 3600,
+          refreshToken: 'RT_OLD',
+        ),
+      );
+      final mock = MockClient((http.Request request) async {
+        return http.Response(
+          jsonEncode(<String, Object?>{
+            'access_token': 'AT_NEW',
+            'token_type': 'Bearer',
+            'expires_in': 3600,
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      });
+      final service = _buildService(
+        config: _buildConfig(),
+        stateGenerator: _FakeStateGenerator(const <String>[]),
+        stateStore: _InMemoryStateStore(),
+        tokenStore: tokenStore,
+        httpClient: mock,
+      );
+
+      expect(
+        () => service.refresh(),
+        throwsA(
+          isA<OAuthFailure>().having(
+            (OAuthFailure f) => f.reason,
+            'reason',
+            OAuthFailureReason.persistenceFailed,
           ),
-        );
-        final mock = MockClient((http.Request request) async {
-          return http.Response(
-            jsonEncode(<String, Object?>{
-              'access_token': 'AT',
-              'token_type': 'Bearer',
-              'expires_in': 3600,
-            }),
-            200,
-            headers: <String, String>{'content-type': 'application/json'},
-          );
-        });
-        final service = _buildService(
-          config: _buildConfig(),
-          stateGenerator: _FakeStateGenerator(const <String>[]),
-          stateStore: stateStore,
-          tokenStore: _ThrowingTokenStore(),
-          httpClient: mock,
-        );
-
-        final outcome = await service.handleCallback(
-          Uri.parse('$_redirectUri?code=c&state=GOOD'),
-        );
-
-        expect(outcome, isA<OAuthCallbackFailure>());
-        expect(
-          (outcome as OAuthCallbackFailure).failure.reason,
-          OAuthFailureReason.persistenceFailed,
-        );
-        // State store is still cleared (no replay risk).
-        expect(await stateStore.read(), isNull);
-      },
-    );
-
-    test(
-      'refresh throws OAuthFailure(persistenceFailed) when token save throws after refresh',
-      () async {
-        final tokenStore = _SeededThrowingTokenStore(
-          const OAuthTokens(
-            accessToken: 'AT_OLD',
-            tokenType: 'Bearer',
-            expiresInSeconds: 3600,
-            refreshToken: 'RT_OLD',
-          ),
-        );
-        final mock = MockClient((http.Request request) async {
-          return http.Response(
-            jsonEncode(<String, Object?>{
-              'access_token': 'AT_NEW',
-              'token_type': 'Bearer',
-              'expires_in': 3600,
-            }),
-            200,
-            headers: <String, String>{'content-type': 'application/json'},
-          );
-        });
-        final service = _buildService(
-          config: _buildConfig(),
-          stateGenerator: _FakeStateGenerator(const <String>[]),
-          stateStore: _InMemoryStateStore(),
-          tokenStore: tokenStore,
-          httpClient: mock,
-        );
-
-        expect(
-          () => service.refresh(),
-          throwsA(
-            isA<OAuthFailure>().having(
-              (OAuthFailure f) => f.reason,
-              'reason',
-              OAuthFailureReason.persistenceFailed,
-            ),
-          ),
-        );
-      },
-    );
+        ),
+      );
+    });
   });
 
   group('dispose', () {
