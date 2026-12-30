@@ -47,6 +47,7 @@ import '../../domain/comment_log/recent_broadcast_stats.dart';
 import '../screens/comment_screen.dart';
 import '../screens/comment_screen_config.dart';
 import '../screens/settings_screen.dart';
+import '../strings/app_strings.dart';
 import '../theme/app_theme.dart';
 
 void _debugLogLazy(String Function() messageBuilder) {
@@ -2226,10 +2227,11 @@ class _LoginStatusBanner extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'ログインすると、投稿やフォロー一覧を使えます',
+                    AppStrings.selectScreen.loginBannerMessage,
                     // The chevron shows that the banner opens something. A
                     // screen reader needs to say what.
-                    semanticsLabel: 'ログインすると、投稿やフォロー一覧を使えます。タップして設定を開く',
+                    semanticsLabel:
+                        AppStrings.selectScreen.loginBannerSemanticsLabel,
                     style: TextStyle(
                       color: colors.loginBannerWarningForeground,
                     ),

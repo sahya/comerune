@@ -124,6 +124,7 @@ abstract final class AppStrings {
   const AppStrings._();
 
   static const SettingsStrings settings = SettingsStrings._();
+  static const SelectScreenStrings selectScreen = SelectScreenStrings._();
   static const BroadcasterNgListStrings broadcasterNgList =
       BroadcasterNgListStrings._();
   static const BroadcasterNgEditStrings broadcasterNgEdit =
@@ -201,6 +202,22 @@ final class AppUpdateStrings {
 
   /// 配布ページを開けなかったときのスナックバー／インライン表示。
   String get launchFailed => '更新ページを開けませんでした';
+}
+
+/// `SelectScreen`（放送一覧）で使用する文字列。
+///
+/// 今はログインの案内だけを置く。ほかの文言は継続課題として段階的に移す。
+final class SelectScreenStrings {
+  const SelectScreenStrings._();
+
+  /// 未ログインのときの案内。
+  ///
+  /// このアプリでできることだけを書く。アプリからフォローはできないので、
+  /// できるように読める書き方をしない。
+  String get loginBannerMessage => 'ログインすると、コメントを投稿できます';
+
+  /// 画面読み上げ用。見た目の文言に、タップで何が開くかを足す。
+  String get loginBannerSemanticsLabel => '$loginBannerMessage。タップして設定を開く';
 }
 
 /// `SettingsScreen` で使用する文字列の集約。
