@@ -448,6 +448,10 @@ class _CommentScreenState extends State<CommentScreen>
   /// Used to freeze the status-bar elapsed timer display.
   DateTime? _endedAt;
 
+  /// Whether [_endedAt] is only when the screen found out, because the program
+  /// had already ended when the user opened it. How long it lasted is unknown.
+  bool _hadEndedWhenOpened = false;
+
   /// Stats captured when the broadcast ends, or when the user opens the stats
   /// of a timeshift. Non-null implies the stats panel is rendered; null means
   /// it is not.
@@ -2456,7 +2460,9 @@ class _CommentScreenState extends State<CommentScreen>
         }
       }
 
-      _debugLogLazy(() => '[CommentScreen] submitComment: $speechText');
+      _debugLogLazy(
+        () => '[CommentScreen] submitComment: ${speechText.length} chars',
+      );
       final RawComment comment = RawComment(
         id: message.id,
         text: speechText,
@@ -2566,7 +2572,7 @@ class _CommentScreenState extends State<CommentScreen>
     _debugLogLazy(
       () =>
           '[CommentScreen] submitBody: type=${message.type}, '
-          'text=${message.content}',
+          '${message.content.length} chars',
     );
     final RawComment comment = RawComment(
       id: message.id,
@@ -3420,7 +3426,11 @@ class _CommentScreenState extends State<CommentScreen>
                   supervisor: widget.connectionSupervisor,
                   debugMode: widget.debugMode,
                   broadcasterUserId: widget.programInfo.broadcasterUserId,
-                  beginAt: widget.programInfo.beginAt,
+                  // Without it, no elapsed time is shown. It would count the
+                  // days since the end of the program as well.
+                  beginAt: _hadEndedWhenOpened
+                      ? null
+                      : widget.programInfo.beginAt,
                   endedAt: _endedAt,
                   themeColors: themeColors,
                   statisticsEnabled: widget.statistics.enabled,
@@ -5628,7 +5638,10 @@ class _CommentScreenState extends State<CommentScreen>
     final bool isEnded =
         status == ConnectionStatus.ended || status == ConnectionStatus.stopped;
     if (isEnded) {
-      _endedAt ??= DateTime.now();
+      if (_endedAt == null) {
+        _endedAt = DateTime.now();
+        _hadEndedWhenOpened = _isOpenedEndedProgram(status);
+      }
       return;
     }
     final DateTime? endedAt = _isReceivingLive ? null : _endedAt;
@@ -5637,6 +5650,7 @@ class _CommentScreenState extends State<CommentScreen>
     }
     setState(() {
       _endedAt = endedAt;
+      _hadEndedWhenOpened = _hadEndedWhenOpened && endedAt != null;
       _pendingStats = null;
       _pendingStatsMessages = const <AppMessage>[];
       _statsPanelExpanded = false;
