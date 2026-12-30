@@ -48,23 +48,6 @@ class _InMemoryStateStore implements OAuthStateStore {
   }
 }
 
-class _InMemoryTokenStore implements OAuthTokenStore {
-  OAuthTokens? _value;
-
-  @override
-  Future<void> save(OAuthTokens tokens) async {
-    _value = tokens;
-  }
-
-  @override
-  Future<OAuthTokens?> read() async => _value;
-
-  @override
-  Future<void> clear() async {
-    _value = null;
-  }
-}
-
 class _ThrowingStateStore implements OAuthStateStore {
   @override
   Future<void> save(OAuthAuthorizationState state) async =>
@@ -181,7 +164,7 @@ void main() {
         config: _buildConfig(clientId: ''),
         stateGenerator: _FakeStateGenerator(<String>['s']),
         stateStore: _InMemoryStateStore(),
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
       );
       expect(
@@ -205,7 +188,7 @@ void main() {
           config: config,
           stateGenerator: _FakeStateGenerator(<String>['STATE-ABC']),
           stateStore: stateStore,
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
           now: () => DateTime.fromMillisecondsSinceEpoch(1714600000000),
         );
@@ -236,7 +219,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: stateStore,
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
       );
 
@@ -262,7 +245,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: stateStore,
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
         );
 
@@ -283,7 +266,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: _InMemoryStateStore(),
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
       );
 
@@ -310,7 +293,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: stateStore,
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
       );
 
@@ -356,7 +339,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: stateStore,
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: mock,
           now: () => fixedNow,
         );
@@ -387,7 +370,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: stateStore,
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
         now: () => fixedNow,
       );
@@ -421,7 +404,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: stateStore,
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
         );
 
@@ -455,7 +438,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: stateStore,
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
         );
 
@@ -481,7 +464,7 @@ void main() {
             createdAtMillisSinceEpoch: DateTime.now().millisecondsSinceEpoch,
           ),
         );
-        final tokenStore = _InMemoryTokenStore();
+        final tokenStore = InMemoryOAuthTokenStore();
         final mock = MockClient((http.Request request) async {
           return http.Response(
             jsonEncode(<String, Object?>{
@@ -538,7 +521,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: stateStore,
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: mock,
       );
 
@@ -663,7 +646,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: _ReadThrowingStateStore(),
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
         );
 
@@ -712,7 +695,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(<String>['s']),
           stateStore: _ThrowingStateStore(),
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: _alwaysFail(),
         );
         expect(
@@ -827,7 +810,7 @@ void main() {
           config: _buildConfig(),
           stateGenerator: _FakeStateGenerator(const <String>[]),
           stateStore: _InMemoryStateStore(),
-          tokenStore: _InMemoryTokenStore(),
+          tokenStore: InMemoryOAuthTokenStore(),
           httpClient: MockClient(
             (http.Request request) async => http.Response('{}', 200),
           ),
@@ -843,7 +826,7 @@ void main() {
 
   group('signOut', () {
     test('deletes the stored tokens and the pending state (#1053)', () async {
-      final _InMemoryTokenStore tokenStore = _InMemoryTokenStore();
+      final InMemoryOAuthTokenStore tokenStore = InMemoryOAuthTokenStore();
       final _InMemoryStateStore stateStore = _InMemoryStateStore();
       final service = _buildService(
         config: _buildConfig(),
@@ -891,7 +874,7 @@ void main() {
         config: _buildConfig(),
         stateGenerator: _FakeStateGenerator(const <String>[]),
         stateStore: _InMemoryStateStore(),
-        tokenStore: _InMemoryTokenStore(),
+        tokenStore: InMemoryOAuthTokenStore(),
         httpClient: _alwaysFail(),
       );
       expect(
@@ -907,7 +890,7 @@ void main() {
     });
 
     test('persists fresh tokens on success', () async {
-      final tokenStore = _InMemoryTokenStore();
+      final tokenStore = InMemoryOAuthTokenStore();
       await tokenStore.save(
         const OAuthTokens(
           accessToken: 'AT_OLD',

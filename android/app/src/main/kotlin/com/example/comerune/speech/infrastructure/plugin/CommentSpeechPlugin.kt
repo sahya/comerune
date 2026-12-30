@@ -110,7 +110,7 @@ class CommentSpeechPlugin :
         // SpeechControllerImpl and applies to both modes.
         // RealAudioFocusController needs API 26 (AudioFocusRequest). On older
         // devices the setting has no effect and speech keeps mixing.
-        val duckingController = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val duckController = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             RealAudioFocusController(
                 context.getSystemService(Context.AUDIO_SERVICE) as AudioManager,
             )
@@ -118,7 +118,7 @@ class CommentSpeechPlugin :
             NoOpAudioFocusController()
         }
         val switchableFocusController = SwitchableAudioFocusController(
-            duckController = duckingController,
+            duckController = duckController,
         )
         audioFocusController = switchableFocusController
         val focusGuard: AudioFocusGuard = AndroidAudioFocusGuard(

@@ -1,7 +1,7 @@
 import 'dart:developer';
 
-/// Decides whether a timeshift notice dialog may be shown, and remembers
-/// which program (lv) already had one, so a reconnect to the same program
+/// Decides whether a notice dialog about the open program may be shown, and
+/// remembers which program (lv) already had one, so a reconnect to the same program
 /// does not show it again (Issue #639).
 ///
 /// One record is shared by both notices shown as a dialog: "unsupported"
@@ -12,7 +12,7 @@ import 'dart:developer';
 /// Knows nothing about the screen: the caller presents the dialog. The
 /// record is made by [tryAcquire] before the caller does so, and stays even
 /// when the caller then finds that it cannot present anything.
-class TimeshiftDialogGate {
+class ProgramNoticeDialogGate {
   String? _shownLv;
   int? _loginStateKey;
 
@@ -35,7 +35,10 @@ class TimeshiftDialogGate {
       return false;
     }
     if (hasStreamedLive) {
-      log('Skipped timeshift dialog (broadcast ended while live)', name: 'App');
+      log(
+        'Skipped program notice dialog (broadcast ended while live)',
+        name: 'App',
+      );
       return false;
     }
     if (_shownLv == lv) {

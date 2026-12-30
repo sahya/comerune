@@ -57,7 +57,7 @@ import 'data/user/file_user_attribute_store.dart';
 import 'data/user/user_attribute_store.dart';
 import 'data/user/user_attribute_store_migrator.dart';
 import 'data/user/user_name_resolver.dart';
-import 'application/timeshift_fetch/timeshift_dialog_gate.dart';
+import 'application/timeshift_fetch/program_notice_dialog_gate.dart';
 import 'application/timeshift_fetch/timeshift_fetch_controller.dart';
 import 'application/timeshift_fetch/timeshift_fetch_starter.dart';
 import 'domain/connection/connection_attempt_time_budget.dart';
@@ -412,7 +412,8 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
   // 「未対応」と「番組が見つからない」のダイアログを出してよいかの判定と、
   // 提示済みの記録。
-  final TimeshiftDialogGate _timeshiftDialogGate = TimeshiftDialogGate();
+  final ProgramNoticeDialogGate _programNoticeDialogGate =
+      ProgramNoticeDialogGate();
   // initState で initialSettings.pastCommentFetchCount.historyCount に
   // 上書きされるため値そのものは一時的なもの。AppSettings.defaults と
   // 整合を取るため 500 を初期値としている。
@@ -779,9 +780,9 @@ class _ComeruneAppState extends State<ComeruneApp> {
   ///
   /// [kTimeshiftFetchEnabled] を `false`（緊急停止）にしたときだけ使う。
   /// 今回の接続でライブとして視聴していた場合は出さない、同じ lv では
-  /// 1 度だけ、などの条件は [_showTimeshiftDialogIfNeeded] を参照。
+  /// 1 度だけ、などの条件は [_showProgramNoticeDialogIfNeeded] を参照。
   void _showTimeshiftUnsupportedDialogIfNeeded() {
-    _showTimeshiftDialogIfNeeded(
+    _showProgramNoticeDialogIfNeeded(
       dialogKey: const Key('timeshift-unsupported-dialog'),
       confirmKey: const Key('timeshift-unsupported-dialog-confirm'),
       title: AppStrings.timeshift.unsupportedDialogTitle,
@@ -793,11 +794,11 @@ class _ComeruneAppState extends State<ComeruneApp> {
   /// Issue #1069: 番組情報と視聴ページがどちらも 404（その ID の番組が
   /// 無い）のときに、理由を案内する。
   ///
-  /// 同じ lv では 1 度だけ、などの条件は [_showTimeshiftDialogIfNeeded] と
+  /// 同じ lv では 1 度だけ、などの条件は [_showProgramNoticeDialogIfNeeded] と
   /// 共通にする（番組が無ければタイムシフトの案内は出ないため、提示済みの
   /// 記録を共有しても重ならない）。
   void _showProgramNotFoundDialogIfNeeded() {
-    _showTimeshiftDialogIfNeeded(
+    _showProgramNoticeDialogIfNeeded(
       dialogKey: const Key('program-not-found-dialog'),
       confirmKey: const Key('program-not-found-dialog-confirm'),
       title: AppStrings.connection.programNotFoundDialogTitle,
@@ -806,24 +807,24 @@ class _ComeruneAppState extends State<ComeruneApp> {
     );
   }
 
-  /// タイムシフトの案内ダイアログを出す共通の本体。
+  /// 番組の案内ダイアログを出す共通の本体。
   /// [_showTimeshiftUnsupportedDialogIfNeeded]、
   /// [_showProgramNotFoundDialogIfNeeded] から呼ばれる。
   ///
-  /// 出してよいかの判定と「提示済み」の記録は [TimeshiftDialogGate] が行う
+  /// 出してよいかの判定と「提示済み」の記録は [ProgramNoticeDialogGate] が行う
   /// （出さない条件もそちらを参照）。
   ///
   /// Navigator がまだ使えないときも出さない。このときは lv を「提示済み」と
   /// して記録したうえで、内部構造を露出しないログだけ残して抜ける
   /// （`AGENTS.md` の「Optional Reference Two-Stage Fallback」方針）。
-  void _showTimeshiftDialogIfNeeded({
+  void _showProgramNoticeDialogIfNeeded({
     required Key dialogKey,
     required Key confirmKey,
     required String title,
     required String body,
     required String confirmLabel,
   }) {
-    if (!_timeshiftDialogGate.tryAcquire(
+    if (!_programNoticeDialogGate.tryAcquire(
       lv: _currentLv,
       hasStreamedLive: _connectionSupervisor.hasStreamedSinceConnectionStart,
     )) {
@@ -832,7 +833,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
 
     final NavigatorState? navigator = _navigatorKey.currentState;
     if (navigator == null || !navigator.mounted) {
-      log('Skipped timeshift dialog (no navigator yet)', name: 'App');
+      log('Skipped program notice dialog (no navigator yet)', name: 'App');
       return;
     }
 
@@ -857,7 +858,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
         },
       ).catchError((Object error, StackTrace stackTrace) {
         log(
-          'Failed to present timeshift dialog',
+          'Failed to present program notice dialog',
           name: 'App',
           error: error,
           stackTrace: stackTrace,
@@ -932,7 +933,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
     unawaited(_timeshiftFetchStarter.onProgramChanged(lv));
     // 異なる lv へ切り替わったタイミングでタイムシフト関連ダイアログの
     // 提示履歴をリセットし、次回の検出で再度ユーザに案内できるようにする。
-    _timeshiftDialogGate.onProgramChanged(lv);
+    _programNoticeDialogGate.onProgramChanged(lv);
     // Issue #1064: 開き直すあいだに番組が終わっていることがあるため、
     // 「終了番組ではない」と分かった記録は、番組を開くたびに忘れる。
     _programInfoResolver.forgetWatchPageChecks();
@@ -954,13 +955,13 @@ class _ComeruneAppState extends State<ComeruneApp> {
     // （ライブコメントは TimelineStore が新規と判定したときだけ数えるため。
     // Issue #1034）。そのため _SelectScreen 側の lv 切り替え時の clear と
     // 一緒に行う。同じ lv への手動再接続では、どちらも行わない。
-    await _forgetTimeshiftDialogIfLoginChanged();
+    await _forgetProgramNoticeIfLoginChanged();
   }
 
   /// Issue #1064: ログイン状態（user_session）が前回の接続準備から変わって
-  /// いたら、タイムシフトの案内を出した lv の記録を消す。読み込みに失敗した
+  /// いたら、番組の案内を出した lv の記録を消す。読み込みに失敗した
   /// ときは何もしない（記録が残るだけで、接続は続けられる）。
-  Future<void> _forgetTimeshiftDialogIfLoginChanged() async {
+  Future<void> _forgetProgramNoticeIfLoginChanged() async {
     // user_session の値そのものは渡さず、ハッシュだけを渡す。
     final int sessionKey;
     try {
@@ -969,7 +970,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
       log('Failed to read the login state: ${error.runtimeType}', name: 'App');
       return;
     }
-    _timeshiftDialogGate.onLoginStateChecked(sessionKey);
+    _programNoticeDialogGate.onLoginStateChecked(sessionKey);
   }
 
   @override

@@ -630,15 +630,19 @@ void main() {
       expect(supervisor.lastErrorDetail, isNot(contains('audience_token')));
     });
 
-    test('strips query, fragment and user info from recordError detail', () {
+    test('strips query, fragment and user info from the error detail', () {
       final ConnectionSupervisor supervisor = ConnectionSupervisor();
       addTearDown(supervisor.dispose);
 
-      supervisor.recordError(
-        ConnectionErrorCode.ndgrStreamFailed,
-        errorDetail:
-            'failed: wss://user:pass@example.com/ws/dummy'
-            '?key=dummy-value#frag (closed)',
+      expect(supervisor.startConnection(), isTrue);
+      expect(
+        supervisor.fail(
+          ConnectionErrorCode.ndgrStreamFailed,
+          errorDetail:
+              'failed: wss://user:pass@example.com/ws/dummy'
+              '?key=dummy-value#frag (closed)',
+        ),
+        isTrue,
       );
 
       expect(

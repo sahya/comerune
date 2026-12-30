@@ -10,6 +10,8 @@ import 'package:comerune/data/auth/oauth_bff/oauth_state_generator.dart';
 import 'package:comerune/data/auth/oauth_bff/oauth_state_store.dart';
 import 'package:comerune/data/auth/oauth_bff/oauth_token_store.dart';
 
+import '../../helpers/in_memory_oauth_token_store.dart';
+
 class _FakeStateGenerator implements OAuthStateGenerator {
   _FakeStateGenerator(this._value);
   final String _value;
@@ -26,19 +28,6 @@ class _InMemoryStateStore implements OAuthStateStore {
 
   @override
   Future<OAuthAuthorizationState?> read() async => _v;
-
-  @override
-  Future<void> clear() async => _v = null;
-}
-
-class _InMemoryTokenStore implements OAuthTokenStore {
-  OAuthTokens? _v;
-
-  @override
-  Future<void> save(OAuthTokens tokens) async => _v = tokens;
-
-  @override
-  Future<OAuthTokens?> read() async => _v;
 
   @override
   Future<void> clear() async => _v = null;
@@ -78,7 +67,7 @@ OAuthAuthController _build({
     config: config,
     stateGenerator: _FakeStateGenerator('STATE-X'),
     stateStore: stateStore ?? _InMemoryStateStore(),
-    tokenStore: tokenStore ?? _InMemoryTokenStore(),
+    tokenStore: tokenStore ?? InMemoryOAuthTokenStore(),
     bffClient: OAuthBffClient(
       tokenEndpoint: config.bffTokenEndpoint,
       httpClient: MockClient((_) async => throw StateError('no http')),
@@ -176,7 +165,7 @@ void main() {
 
   group('signOut', () {
     test('deletes the stored tokens and clears the outcome (#1053)', () async {
-      final _InMemoryTokenStore tokenStore = _InMemoryTokenStore();
+      final InMemoryOAuthTokenStore tokenStore = InMemoryOAuthTokenStore();
       final c = _build(
         config: _config(),
         stateStore: _ThrowingStateStore(),
