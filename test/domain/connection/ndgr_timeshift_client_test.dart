@@ -1101,41 +1101,43 @@ void main() {
       _expectAllCommentsOnce(client, progress);
     });
 
-    test('reads a previous segment again after a stop halfway', () async {
-      final _InterruptedProgram program = await _InterruptedProgram.start(
-        interruptedPath: '/previous1',
-        interrupt: _sendAndKeepOpen,
-      );
-      int readCount = 0;
-      final Completer<void> firstRead = Completer<void>();
-      final NdgrTimeshiftClient client = NdgrTimeshiftClient(
-        // Called once for each comment that is read.
-        now: () {
-          readCount += 1;
-          if (!firstRead.isCompleted) {
-            firstRead.complete();
-          }
-          return DateTime.utc(2026);
-        },
-      );
-      addTearDown(client.dispose);
-      final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
-
-      final Future<void> fetch = client.fetchPastComments(program.viewUri);
-      await firstRead.future;
-      await client.stop();
-      await fetch.timeout(const Duration(seconds: 2));
-      expect(readCount, 1, reason: 'stopped after one comment');
-      expect(client.hasMore, isTrue);
-
-      await client.fetchMore(count: 500);
-
-      _expectAllCommentsOnce(client, progress);
-    });
-
     // Without a length, a response cut off by stop() ends like a complete
     // one, so only the client knows that the rest is missing.
     for (final bool isChunked in <bool>[true, false]) {
+      test('reads a previous segment again after a stop halfway '
+          '(chunked: $isChunked)', () async {
+        final _InterruptedProgram program = await _InterruptedProgram.start(
+          interruptedPath: '/previous1',
+          interrupt: (HttpRequest request, List<int> firstComment) =>
+              _sendAndKeepOpen(request, firstComment, isChunked: isChunked),
+        );
+        int readCount = 0;
+        final Completer<void> firstRead = Completer<void>();
+        final NdgrTimeshiftClient client = NdgrTimeshiftClient(
+          // Called once for each comment that is read.
+          now: () {
+            readCount += 1;
+            if (!firstRead.isCompleted) {
+              firstRead.complete();
+            }
+            return DateTime.utc(2026);
+          },
+        );
+        addTearDown(client.dispose);
+        final List<NdgrTimeshiftEvent> progress = _recordProgress(client);
+
+        final Future<void> fetch = client.fetchPastComments(program.viewUri);
+        await firstRead.future;
+        await client.stop();
+        await fetch.timeout(const Duration(seconds: 2));
+        expect(readCount, 1, reason: 'stopped after one comment');
+        expect(client.hasMore, isTrue);
+
+        await client.fetchMore(count: 500);
+
+        _expectAllCommentsOnce(client, progress);
+      });
+
       test('reads a backward segment again after a stop halfway '
           '(chunked: $isChunked)', () async {
         final Completer<void> partSent = Completer<void>();
