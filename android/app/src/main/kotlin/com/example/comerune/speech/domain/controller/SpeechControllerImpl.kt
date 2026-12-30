@@ -70,6 +70,7 @@ class SpeechControllerImpl(
 
     private data class PrefetchState(
         val commentId: String,
+        val volumeScale: Float,
         val wavResult: WavSynthesisResult
     )
 
@@ -636,7 +637,7 @@ class SpeechControllerImpl(
         }
 
         if (prefetchNextItem != null) {
-            collectPrefetch(prefetchNextItem)
+            collectPrefetch(prefetchNextItem, settings)
         }
 
         if (playResult.isFailure) {
@@ -731,7 +732,7 @@ class SpeechControllerImpl(
         // in startPrefetch() to ensure the WAV is associated with the correct
         // commentId even if the queue was modified during chunk playback.
         if (prefetchNextItem != null) {
-            collectPrefetch(prefetchNextItem)
+            collectPrefetch(prefetchNextItem, settings)
         }
 
         eventEmitter.emit(SpeechEvents.speechCompleted(commentId))
@@ -746,7 +747,12 @@ class SpeechControllerImpl(
         settings: SpeechSettings
     ): WavSynthesisResult? {
         val cached = prefetched
-        if (cached != null && cached.commentId == item.commentId) {
+        // The volume is baked into the WAV. After the user turned it down, the
+        // next comment must not come out at the old, possibly tripled, volume.
+        if (cached != null &&
+            cached.commentId == item.commentId &&
+            cached.volumeScale == settings.volumeScale
+        ) {
             prefetched = null
             return cached.wavResult
         }
@@ -798,15 +804,19 @@ class SpeechControllerImpl(
 
     /**
      * Awaits the in-flight prefetch job and stores the result for the next
-     * [processItem] call.
+     * [processItem] call. [settings] must be the ones given to [startPrefetch].
      */
-    private suspend fun collectPrefetch(nextItem: SpeechQueueItem) {
+    private suspend fun collectPrefetch(
+        nextItem: SpeechQueueItem,
+        settings: SpeechSettings
+    ) {
         val currentPrefetchJob = activePrefetchJob ?: return
         try {
             val result = currentPrefetchJob.await()
             if (result != null && result.isSuccess) {
                 prefetched = PrefetchState(
                     commentId = nextItem.commentId,
+                    volumeScale = settings.volumeScale,
                     wavResult = result.getOrThrow()
                 )
             }

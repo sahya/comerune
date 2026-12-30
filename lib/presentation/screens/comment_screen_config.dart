@@ -170,9 +170,7 @@ class CommentCallbacks {
   /// after the toggle. The composition root is responsible for
   /// persisting this via [SettingsStore.save].
   ///
-  /// PR1 範囲では Switch 状態の永続化のみ。Timer 動作は Issue #876
-  /// で配線される（このコールバックを subscribe する controller を
-  /// 経由する形になる予定）。
+  /// 自動延長そのものは [CommentScreen] が動かすので、ここでは保存だけでよい。
   final void Function(bool enabled)? onAutoExtendBroadcastChanged;
 
   /// Issue #876: invoked when the broadcast's scheduled end time is

@@ -66,10 +66,16 @@ internal interface TextToSpeechAdapter {
      */
     fun setSpeechAudioAttributes(profile: SpeechAudioAttributesProfile): Int
 
+    /**
+     * @param volume 0.0 to 1.0, the range the platform accepts.
+     * @param audioSessionId session to play in, or `null` to let the platform
+     *   choose one.
+     */
     fun speak(
         text: String,
         queueMode: Int,
-        params: Bundle?,
+        volume: Float,
+        audioSessionId: Int?,
         utteranceId: String,
     ): Int
 
@@ -124,9 +130,18 @@ private class RealTextToSpeechAdapter(
     override fun speak(
         text: String,
         queueMode: Int,
-        params: Bundle?,
+        volume: Float,
+        audioSessionId: Int?,
         utteranceId: String,
-    ): Int = tts.speak(text, queueMode, params, utteranceId)
+    ): Int {
+        val params = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
+            if (audioSessionId != null) {
+                putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId)
+            }
+        }
+        return tts.speak(text, queueMode, params, utteranceId)
+    }
 
     override fun stop(): Int = tts.stop()
 

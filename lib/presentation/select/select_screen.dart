@@ -1669,9 +1669,6 @@ class _SelectScreenState extends State<SelectScreen>
   /// Switch を切り替えたときに呼ばれる。`_settingsNotifier` を更新して
   /// 再ビルド時に同じ値が再注入されるようにし、`SettingsStore.save` で
   /// 次回起動でも復元できるようにする（`_onSortOrderChanged` と同じ流儀）。
-  ///
-  /// Timer 動作の有効化は #876 (PR2) で行う。本 PR では Switch の
-  /// ON/OFF 状態を永続化するだけで、API 呼出は走らない。
   void _onAutoExtendBroadcastChanged(bool enabled) {
     final AppSettings current = _settingsNotifier.value;
     if (current.autoExtendBroadcastEnabled == enabled) {
