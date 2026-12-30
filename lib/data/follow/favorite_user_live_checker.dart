@@ -415,8 +415,10 @@ class FavoriteUserLiveChecker {
     } on FormatException catch (e) {
       appErrorLog(
         name: 'FavoriteUserLiveChecker',
-        message: 'Error parsing broadcast history for user $maskedUserId',
-        error: e,
+        // Only the type: the text can hold a part of the response.
+        message:
+            'Error parsing broadcast history for user $maskedUserId: '
+            '${e.runtimeType}',
       );
     }
     return const _CheckResult.failure();
