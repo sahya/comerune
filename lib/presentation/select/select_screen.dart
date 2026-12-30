@@ -1840,6 +1840,7 @@ class _SelectScreenState extends State<SelectScreen>
     _programRefreshGeneration += 1;
     setState(() {
       _followPrograms = const <FollowProgram>[];
+      _myProgram = null;
     });
   }
 

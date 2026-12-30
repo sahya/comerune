@@ -2180,10 +2180,19 @@ void main() {
           }
 
           // The regular refresh still runs.
-          repository.programs = <FollowProgram>[program('次の更新の番組')];
+          repository.requestedSessions.clear();
+          repository.programs = <FollowProgram>[
+            if (login.isNotEmpty) program('次の更新の番組'),
+          ];
           await tester.pump(const Duration(seconds: 65));
           await tester.pump();
-          expect(find.text('次の更新の番組'), findsOneWidget);
+          expect(repository.requestedSessions, isNotEmpty);
+          expect(
+            find.text('次の更新の番組'),
+            login.isEmpty ? findsNothing : findsOneWidget,
+          );
+          // An empty list is asked for again after 1 and 2 seconds.
+          await tester.pump(const Duration(seconds: 4));
         });
       }
 
@@ -4636,6 +4645,58 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         });
       }
+
+      testWidgets('keeps the planned extension after the broadcaster logged in '
+          'again, while the list is slow', (WidgetTester tester) async {
+        final InMemoryUserSessionStore sessionStore =
+            InMemoryUserSessionStore();
+        final _ExtensionLoginRecorder recorder = _ExtensionLoginRecorder();
+        Duration timeLeft = const Duration(minutes: 30);
+        final (
+          _FakeMyProgramRepository list,
+          _FakeMyProgramRepository screen,
+        ) = await open(
+          tester,
+          sessionStore: sessionStore,
+          broadcastControlRepository: recorder,
+          timeLeft: () => timeLeft,
+        );
+        // The login change takes away the end time that the list gave.
+        list.program = started.copyWith(
+          endAt: DateTime.now().add(const Duration(minutes: 20)),
+        );
+        screen.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        final Finder plan = find.textContaining('ごろに 30 分延長します');
+        await openMenu(tester);
+        final String? planned = tester.widget<Text>(plan).data;
+
+        list.answerAfter = Completer<void>().future;
+        await tester.tap(find.byKey(const Key('settings-button')));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final VoidCallback onLoginChanged = tester
+            .widget<SettingsScreen>(find.byType(SettingsScreen))
+            .onLoginChanged!;
+        await sessionStore.clear();
+        onLoginChanged();
+        await tester.pump();
+        await sessionStore.save('test_session');
+        onLoginChanged();
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        await openMenu(tester);
+        expect(tester.widget<Text>(plan).data, planned);
+        timeLeft = const Duration(minutes: 1);
+        await tester.pump(const Duration(minutes: 29));
+        await tester.pump();
+        expect(recorder.logins.toSet(), <String>{'test_session'});
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
     });
 
     testWidgets('own broadcast section appears above follow list', (
@@ -4842,6 +4903,47 @@ void main() {
       expect(find.text('あなたの放送'), findsNothing);
       // Follow programs should still display despite the error.
       expect(find.text('フォロー放送'), findsOneWidget);
+    });
+
+    testWidgets('a login change removes the own broadcast at once', (
+      WidgetTester tester,
+    ) async {
+      final _FakeMyProgramRepository repository = await pumpWithMyProgram(
+        tester,
+        myProgram: FollowProgram(
+          programId: 'lv100',
+          title: '前の自分の放送',
+          providerName: '自分',
+          isOwnBroadcast: true,
+        ),
+      );
+      // Flush follow-program retry timers.
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('前の自分の放送'), findsOneWidget);
+
+      final Completer<void> newAnswer = Completer<void>();
+      repository.answerAfter = newAnswer.future;
+      await tester.tap(find.byKey(const Key('select_screen_settings_button')));
+      await tester.pumpAndSettle();
+      final SettingsScreen settings = tester.widget(
+        find.byType(SettingsScreen),
+      );
+      await settings.userSessionStore!.save('other_session');
+      settings.onLoginChanged!();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('あなたの放送'), findsNothing);
+
+      repository.program = FollowProgram(
+        programId: 'lv101',
+        title: '新しい自分の放送',
+        providerName: '自分',
+        isOwnBroadcast: true,
+      );
+      newAnswer.complete();
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('前の自分の放送'), findsNothing);
+      expect(find.text('新しい自分の放送'), findsOneWidget);
     });
 
     testWidgets('an earlier refresh that answers late does not replace the '
