@@ -4069,6 +4069,53 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
 
+      testWidgets('keeps the planned extension when the read-aloud settings '
+          'change', (WidgetTester tester) async {
+        int reads = 0;
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester, onReadProgramInfo: () => reads += 1);
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump(const Duration(seconds: 6));
+        final Finder plan = find.textContaining('ごろに 30 分延長します');
+        await openMenu(tester);
+        expect(plan, findsOneWidget);
+        final String? planned = tester.widget<Text>(plan).data;
+        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.pump(const Duration(seconds: 1));
+        final (int, int, int) before = (
+          reads,
+          list.fetchCallCount,
+          screen.fetchCallCount,
+        );
+
+        final SettingsStore store = tester
+            .widget<SelectScreen>(
+              find.byType(SelectScreen, skipOffstage: false),
+            )
+            .settingsStore!;
+        await store.save((await store.load()).copyWith(voicevoxSpeed: 1.5));
+        final CommentScreen comments = tester.widget(
+          find.byType(CommentScreen),
+        );
+        await comments.callbacks.onSpeechSettingsClosed!();
+        await tester.pump();
+
+        expect(
+          tester
+              .widget<CommentScreen>(find.byType(CommentScreen))
+              .speechConfig
+              .speechSettings
+              .speedScale,
+          1.5,
+        );
+        expect((reads, list.fetchCallCount, screen.fetchCallCount), before);
+        await openMenu(tester);
+        expect(tester.widget<Text>(plan).data, planned);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
       testWidgets('follows the login that changes in the settings', (
         WidgetTester tester,
       ) async {
