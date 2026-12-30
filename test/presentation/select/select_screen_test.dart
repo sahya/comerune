@@ -23,6 +23,8 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
+import 'package:comerune/presentation/widgets/comment_input_bar.dart';
+import 'package:comerune/presentation/screens/settings_screen.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
@@ -3477,6 +3479,7 @@ void main() {
       /// what the list reads and what the comment screen reads.
       Future<(_FakeMyProgramRepository, _FakeMyProgramRepository)> open(
         WidgetTester tester, {
+        InMemoryUserSessionStore? sessionStore,
         AutoExtendBackground? autoExtendBackground,
         VoidCallback? onReadProgramInfo,
       }) async {
@@ -3484,7 +3487,7 @@ void main() {
           prefs: InMemorySharedPreferences(),
         );
         final InMemoryUserSessionStore userSessionStore =
-            InMemoryUserSessionStore();
+            sessionStore ?? InMemoryUserSessionStore();
         await userSessionStore.save('test_session');
         await settingsStore.save(
           AppSettings.defaults.copyWith(autoExtendBroadcastEnabled: true),
@@ -3640,6 +3643,80 @@ void main() {
         // Watching for a long time asks nothing more than the list does.
         await tester.pump(const Duration(minutes: 30));
         expect(screen.fetchCallCount, 1);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('follows the login that changes in the settings', (
+        WidgetTester tester,
+      ) async {
+        final InMemoryUserSessionStore sessionStore =
+            InMemoryUserSessionStore();
+        final (_FakeMyProgramRepository list, _FakeMyProgramRepository screen) =
+            await open(tester, sessionStore: sessionStore);
+        list.program = started;
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump();
+        final Finder postButton = find.byType(CommentPostFab);
+
+        // The list is slow to answer, which must not delay the screen.
+        Completer<void> listAnswer = Completer<void>();
+        list
+          ..programSession = 'test_session'
+          ..answerAfter = listAnswer.future;
+        Future<void> changeLoginInSettings(
+          Future<void> Function() change,
+        ) async {
+          await openMenu(tester);
+          await tester.tap(find.byKey(const Key('settings-button')));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(SettingsScreen), findsOneWidget);
+          await change();
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(SettingsScreen), findsNothing);
+        }
+
+        Future<void> expectEndButton(Matcher matcher) async {
+          await openMenu(tester);
+          expect(endButton, matcher);
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        // The same login: the server is not asked again.
+        await changeLoginInSettings(() async {});
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsOneWidget);
+        expect(screen.fetchCallCount, 1);
+
+        // Another login does not get what the previous one could do.
+        await changeLoginInSettings(() => sessionStore.save('other_session'));
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsNothing);
+        expect(screen.fetchCallCount, 2);
+
+        // Nor does an answer for the previous one that comes only now.
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 1));
+        await expectEndButton(findsNothing);
+        listAnswer = Completer<void>();
+        list.answerAfter = listAnswer.future;
+
+        await changeLoginInSettings(sessionStore.clear);
+        expect(postButton, findsNothing);
+        await expectEndButton(findsNothing);
+
+        // The screen cannot tell whose program it is, but the list can.
+        screen.shouldThrow = true;
+        await changeLoginInSettings(() => sessionStore.save('test_session'));
+        expect(postButton, findsOneWidget);
+        await expectEndButton(findsNothing);
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 4));
+        await expectEndButton(findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -3867,13 +3944,23 @@ class _FakeMyProgramRepository extends MyProgramRepository {
   /// When true, [fetchOwnProgram] throws an exception instead of returning.
   bool shouldThrow = false;
 
+  /// When non-null, only this login has [program].
+  String? programSession;
+
+  /// When non-null, [fetchOwnProgram] waits for it before it answers.
+  Future<void>? answerAfter;
+
   @override
   Future<FollowProgram?> fetchOwnProgram({required String userSession}) async {
     fetchCallCount++;
+    await answerAfter;
     if (shouldThrow) {
       throw Exception('Simulated API error');
     }
     if (nullResponseCount != null && fetchCallCount <= nullResponseCount!) {
+      return null;
+    }
+    if (programSession != null && userSession != programSession) {
       return null;
     }
     return program;
