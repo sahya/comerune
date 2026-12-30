@@ -1137,7 +1137,8 @@ class _SelectScreenState extends State<SelectScreen>
     }
     // Reject the result when the user has switched to a different lv in
     // the meantime — applying it would mis-key user attributes for the
-    // newly-connected broadcaster.
+    // newly-connected broadcaster. The same lv opened again has its own
+    // result.
     if (_lastConnectedLv != lv || _connectGeneration != generation) {
       return;
     }

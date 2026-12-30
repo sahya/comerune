@@ -2413,7 +2413,7 @@ void main() {
       },
     );
 
-    group('embed result that arrives while a connection is being prepared', () {
+    group('embed result around the preparation of a connection', () {
       late Completer<void> embedGate;
       Completer<void>? prepareGate;
 
