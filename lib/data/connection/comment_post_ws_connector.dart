@@ -13,8 +13,8 @@ import 'watch_page_web_socket_url_resolver.dart';
 /// Every network step is bounded by [CommentPostTimeBudget], so the network
 /// part of a post takes at most [CommentPostTimeBudget.total]:
 ///
-/// 1. disposing the previous client
-/// 2. fetching the watch page for the authenticated WebSocket URL
+/// 1. fetching the watch page for the authenticated WebSocket URL
+/// 2. disposing the previous client
 /// 3. opening the WebSocket
 /// 4. waiting for `postCommentResult`
 ///
@@ -61,12 +61,14 @@ class CommentPostWsConnector {
   final Duration _responseTimeout;
 
   /// Posts [text] through [current] when it is connected with the stored
-  /// session. Otherwise disposes [current], opens a new comment-only client
-  /// and posts through it.
+  /// session. Otherwise opens a new comment-only client in place of
+  /// [current], disposes [current] and posts through the new one.
   ///
   /// Returns [CommentPostErrorCode.unauthorized] without sending anything
   /// when no session is stored, or when the server gave [current] a guest
-  /// URL, which it does when the stored session has expired.
+  /// URL, which it does when the stored session has expired. Nothing is sent
+  /// either when the stored session cannot be read
+  /// ([CommentPostErrorCode.networkError]).
   ///
   /// [adoptClient] receives the new client before it connects, so the
   /// caller can keep it as its active client (and dispose it on
@@ -144,15 +146,6 @@ class CommentPostWsConnector {
     required SessionWsClient? previous,
     required FutureOr<void> Function(SessionWsClient client) adoptClient,
   }) async {
-    if (previous != null) {
-      // A half-open socket can make close() slow; never let it stall the
-      // post. A late close has no user-visible effect.
-      await previous.dispose().timeout(
-        _disposePreviousTimeout,
-        onTimeout: () {},
-      );
-    }
-
     // `null` on any failure, including the fetch deadline; the client
     // then connects with cookie auth instead.
     final WatchPageWebSocketUrlResult result = await _watchPageResolver.resolve(
@@ -185,6 +178,17 @@ class CommentPostWsConnector {
       disconnectOnPostTimeout: true,
     );
     await adoptClient(client);
+    if (previous != null) {
+      // Only after the caller has replaced it: [previous] may be the
+      // connection for watching, and its end would start a reconnect.
+      //
+      // A half-open socket can make close() slow; never let it stall the
+      // post. A late close has no user-visible effect.
+      await previous.dispose().timeout(
+        _disposePreviousTimeout,
+        onTimeout: () {},
+      );
+    }
     await client.connect();
     return client;
   }

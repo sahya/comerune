@@ -152,6 +152,7 @@ void main() {
       late List<Uri?> timeshifts;
       late List<String> titles;
       late String storedSession;
+      late List<FakeSessionWsChannel> postChannels;
       late int pageReads;
       late String lv;
 
@@ -159,6 +160,7 @@ void main() {
         opened = <(Uri, Map<String, String>)>[];
         timeshifts = <Uri?>[];
         titles = <String>[];
+        postChannels = <FakeSessionWsChannel>[];
         pageReads = 0;
         lv = 'lv123456789';
       });
@@ -175,6 +177,11 @@ void main() {
           programInfoResolver: programInfo,
           commentPostConnector: CommentPostWsConnector(
             userSessionProvider: () async => storedSession,
+            httpClientFactory: () => throw const SocketException('offline'),
+            channelFactory: (_, _) {
+              postChannels.add(respondingSessionWsChannel());
+              return postChannels.last;
+            },
           ),
           sessionChannelFactory: (Uri uri, Map<String, String> headers) {
             opened.add((uri, headers));
@@ -283,6 +290,35 @@ void main() {
         storedSession = '';
         expect((await post()).errorCode, CommentPostErrorCode.unauthorized);
         expect(sentPosts(), 1);
+        expect(postChannels, isEmpty);
+      });
+
+      test('a post after logging in replaces the guest connection for '
+          'watching, without reporting it as lost', () async {
+        final FakeSessionWsChannel guest = channelWithEndpoint();
+        final SessionWsClient adapter = build(
+          _FailingProgramInfoResolver(
+            ProgramInfoResolveException('401', statusCode: 401),
+          ),
+          () => WatchPageWebSocketUrlResult.resolved(pageUrl),
+          open: (_) => guest,
+        );
+        final List<SessionWsEventType> events = <SessionWsEventType>[];
+        adapter.events.listen((SessionWsEvent event) => events.add(event.type));
+        await adapter.connectAndResolveEndpoints();
+
+        storedSession = 'session-value';
+        final CommentPostResult result = await adapter.postComment(
+          text: 'hello',
+          vpos: 0,
+          isAnonymous: false,
+        );
+        await pumpEventQueue();
+
+        expect(result.success, isTrue);
+        expect(postChannels, hasLength(1));
+        expect(guest.closeCount, 1);
+        expect(events, isEmpty);
       });
 
       test('uses the page that the program info lookup has read', () async {
