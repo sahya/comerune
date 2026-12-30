@@ -2274,7 +2274,8 @@ class _CombinedProgramList extends StatelessWidget {
   final List<FollowProgram> followPrograms;
   final Map<String, FollowProgram> favoriteOnAirMap;
 
-  /// `null` until the login state is known, or when there is no login.
+  /// `false` when logged out. `null` until the state is known, or when there
+  /// is no session store.
   final bool? isLoggedIn;
   final bool enabled;
   final void Function(FollowProgram program) onFollowTap;
