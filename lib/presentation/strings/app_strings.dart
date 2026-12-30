@@ -486,18 +486,17 @@ final class NgWordListStrings {
 final class ConnectionStrings {
   const ConnectionStrings._();
 
-  /// 番組につながらなかったとき。理由の細かい違いは利用者の操作に関係しない
-  /// ので、デバッグモードのエラーコードでだけ見分ける。
-  String get connectFailed => '接続できませんでした';
-
-  /// つながったあと、コメントを受け取れなかったとき。
-  String get receiveFailed => 'コメントを受信できませんでした';
+  /// 番組につながらないか、コメントを受け取れなくなったとき。理由の細かい違いは
+  /// 利用者の操作に関係しないので、デバッグモードのエラーコードでだけ見分ける。
+  ///
+  /// [connectionFailureGuidance] と合わせて、4 秒で読み終えられる長さにする。
+  String get connectFailed => '接続できません';
 
   /// 通信の失敗かもしれないときの、次にすること。
   ///
-  /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ書き方にする。
-  /// 次の操作だけが違い、放送中は再接続ボタンを案内する。
-  String get connectionFailureGuidance => '通信状況を確認してから、再接続ボタンを押してください。';
+  /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ言葉で始める。
+  /// 次の操作だけが違い、放送中は再接続をすすめる。
+  String get connectionFailureGuidance => '通信状況を確認して再接続してください。';
 
   /// 通信のせいとは限らないが、再接続ボタンで回復し得るときの誘導文
   /// （末尾に連結して使用する）。
@@ -517,7 +516,7 @@ final class ConnectionStrings {
 
   /// ログインしなくても見られる番組でも起こり得るので、「ログインが必要です」
   /// とは言い切らない。
-  String get loginRequired => receiveFailed;
+  String get loginRequired => 'コメントを受信できませんでした';
   String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';

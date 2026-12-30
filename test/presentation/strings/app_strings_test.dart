@@ -124,12 +124,22 @@ void main() {
     });
 
     test('通信の失敗の案内は、終了番組の案内と同じ言葉で始まる', () {
-      const String check = '通信状況を確認してから、';
+      const String check = '通信状況を確認して';
       expect(
         AppStrings.connection.connectionFailureGuidance,
-        '$check再接続ボタンを押してください。',
+        '${check}再接続してください。',
       );
       expect(AppStrings.timeshift.unavailableFailedBody, startsWith(check));
+    });
+
+    test('通信の失敗の案内は、4 秒で読み終えられる長さにする', () {
+      // 1 秒に 7 文字（1 分に 420 文字）を目安にする。
+      expect(
+        '${AppStrings.connection.connectFailed} '
+                '${AppStrings.connection.connectionFailureGuidance}'
+            .length,
+        lessThanOrEqualTo(4 * 7),
+      );
     });
 
     test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
