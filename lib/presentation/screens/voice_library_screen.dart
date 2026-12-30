@@ -179,8 +179,6 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
 
   Future<void> _onDownload(VoicevoxModelInfo model) async {
     // Show terms dialog before every download.
-    final AppSettings settings = await widget.settingsStore.load();
-    if (!mounted) return;
     final accepted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -188,10 +186,12 @@ class _VoiceLibraryScreenState extends State<VoiceLibraryScreen> {
     );
     if (accepted != true) return;
     // Persist acceptance for compatibility with existing settings schema.
-    if (!settings.voicevoxTermsAccepted) {
-      final updated = settings.copyWith(voicevoxTermsAccepted: true);
-      await saveSettings(widget.settingsStore, updated);
-    }
+    await updateSettings(
+      widget.settingsStore,
+      (AppSettings current) => current.voicevoxTermsAccepted
+          ? current
+          : current.copyWith(voicevoxTermsAccepted: true),
+    );
     try {
       _debugLogLazy(
         () =>

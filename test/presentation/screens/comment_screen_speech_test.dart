@@ -6493,7 +6493,7 @@ void main() {
         );
 
         final String joined = printed.join('\n');
-        expect(joined, isNot(contains('saveSettings: SettingsStore.save')));
+        expect(joined, isNot(contains('updateSettings: ')));
         expect(
           joined,
           isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),
@@ -6567,7 +6567,7 @@ void main() {
 
         final String joined = printed.join('\n');
         // Helper-level log must be present (single source of truth).
-        expect(joined, contains('saveSettings: SettingsStore.save FAILED'));
+        expect(joined, contains('updateSettings: save FAILED'));
         // Outer CommentScreen log must NOT be present — that is the
         // pre-#840 double-log that this PR removes.
         expect(
@@ -6578,8 +6578,7 @@ void main() {
         // future caller adding a second log.
         final int helperHits = printed
             .where(
-              (String line) =>
-                  line.contains('saveSettings: SettingsStore.save FAILED'),
+              (String line) => line.contains('updateSettings: save FAILED'),
             )
             .length;
         expect(helperHits, 1);
@@ -6605,61 +6604,57 @@ void main() {
       },
     );
 
-    testWidgets(
-      'load failure still falls through to the outer CommentScreen catch '
-      '(regression guard for the unchanged load error path)',
-      (WidgetTester tester) async {
-        // Option C must NOT remove the outer try/catch — load() failures
-        // still need to be logged via _errorLog. This regression guard
-        // ensures the outer logger keeps working for non-save failures.
-        final RecordingSettingsStore settingsStore = RecordingSettingsStore(
-          loadError: StateError('load failure'),
+    testWidgets('load failure is logged once via SettingsSaveHelper', (
+      WidgetTester tester,
+    ) async {
+      final RecordingSettingsStore settingsStore = RecordingSettingsStore(
+        loadError: StateError('load failure'),
+      );
+
+      final List<AppSettings> changedRulesPayloads = <AppSettings>[];
+
+      final List<AppMessage> messages = <AppMessage>[
+        _chatMessage(id: 'msg-1', content: '最初'),
+      ];
+
+      final List<String> printed = <String>[];
+      await withCapturedDebugPrint(printed, () async {
+        await tester.pumpWidget(
+          _buildScreen(
+            speechPlatform: fakePlatform,
+            speechSettings: const SpeechSettings(enabled: true),
+            messages: messages,
+            slashPrefixSkipEnabled: false,
+            settingsStore: settingsStore,
+            broadcasterUserId: 'broadcaster-1',
+            onDictionaryRulesChanged: changedRulesPayloads.add,
+          ),
         );
+        await tester.pumpAndSettle();
 
-        final List<AppSettings> changedRulesPayloads = <AppSettings>[];
+        final _SpeechTestHostState host = tester.state(
+          find.byType(_SpeechTestHost),
+        );
+        host.addMessage(
+          _chatMessage(
+            id: 'msg-2',
+            content: '/teach パターン よみがな',
+            userId: 'broadcaster-1',
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
 
-        final List<AppMessage> messages = <AppMessage>[
-          _chatMessage(id: 'msg-1', content: '最初'),
-        ];
+      expect(settingsStore.loadCallCount, 1);
+      expect(changedRulesPayloads, isEmpty);
 
-        final List<String> printed = <String>[];
-        await withCapturedDebugPrint(printed, () async {
-          await tester.pumpWidget(
-            _buildScreen(
-              speechPlatform: fakePlatform,
-              speechSettings: const SpeechSettings(enabled: true),
-              messages: messages,
-              slashPrefixSkipEnabled: false,
-              settingsStore: settingsStore,
-              broadcasterUserId: 'broadcaster-1',
-              onDictionaryRulesChanged: changedRulesPayloads.add,
-            ),
-          );
-          await tester.pumpAndSettle();
-
-          final _SpeechTestHostState host = tester.state(
-            find.byType(_SpeechTestHost),
-          );
-          host.addMessage(
-            _chatMessage(
-              id: 'msg-2',
-              content: '/teach パターン よみがな',
-              userId: 'broadcaster-1',
-            ),
-          );
-          await tester.pumpAndSettle();
-        });
-
-        expect(settingsStore.loadCallCount, 1);
-        expect(changedRulesPayloads, isEmpty);
-
-        final String joined = printed.join('\n');
-        // Outer CommentScreen logger still surfaces non-save failures.
-        expect(joined, contains('[CommentScreen] _handleTeachCommand FAILED'));
-        // Helper-level log must NOT appear because save was never reached.
-        expect(joined, isNot(contains('saveSettings: SettingsStore.save')));
-      },
-    );
+      final String joined = printed.join('\n');
+      expect(joined, contains('updateSettings: load FAILED'));
+      expect(
+        joined,
+        isNot(contains('[CommentScreen] _handleTeachCommand FAILED')),
+      );
+    });
   });
 }
 

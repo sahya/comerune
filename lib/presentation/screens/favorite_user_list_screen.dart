@@ -100,9 +100,10 @@ class _FavoriteUserListScreenState extends State<FavoriteUserListScreen> {
       return;
     }
 
-    final AppSettings current = await widget.settingsStore.load();
-    final AppSettings updated = current.addFavoriteUserId(userId);
-    await saveSettings(widget.settingsStore, updated);
+    final AppSettings updated = await updateSettings(
+      widget.settingsStore,
+      (AppSettings current) => current.addFavoriteUserId(userId),
+    );
 
     if (!mounted) {
       return;
@@ -135,9 +136,10 @@ class _FavoriteUserListScreenState extends State<FavoriteUserListScreen> {
       return;
     }
 
-    final AppSettings current = await widget.settingsStore.load();
-    final AppSettings updated = current.removeFavoriteUserId(userId);
-    await saveSettings(widget.settingsStore, updated);
+    final AppSettings updated = await updateSettings(
+      widget.settingsStore,
+      (AppSettings current) => current.removeFavoriteUserId(userId),
+    );
 
     if (!mounted) {
       return;

@@ -3,9 +3,9 @@ import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 
+import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../domain/models/app_settings.dart';
-import '../widgets/settings_widgets.dart';
 
 /// Mixin that provides common settings load/save logic for settings screens.
 ///
@@ -116,18 +116,27 @@ mixin SettingsScreenMixin<T extends StatefulWidget> on State<T> {
     _hasChanges = true;
   }
 
-  /// Updates [settings] in state and saves asynchronously.
+  /// Applies [change] to [settings] in state and saves it asynchronously.
   ///
   /// Also sets [hasChanges] to `true` so callers can detect modifications.
-  void updateAndSave(AppSettings next) {
+  void updateAndSave(SettingsChange change) {
     markChanged();
     setState(() {
-      settings = next;
+      settings = change(settings!);
     });
-    unawaited(saveSettings(next));
+    unawaited(saveChange(change));
   }
 
-  /// Persists [next] to [settingsStore].
-  Future<void> saveSettings(AppSettings next) =>
-      saveSettingsToStore(settingsStore, next);
+  /// Applies [change] to the stored settings, which may have changed since
+  /// this screen loaded them (see [updateSettings]).
+  ///
+  /// Completes with the saved settings, or `null` when saving failed. The
+  /// failure is already logged.
+  Future<AppSettings?> saveChange(SettingsChange change) async {
+    try {
+      return await updateSettings(settingsStore, change);
+    } on Object {
+      return null;
+    }
+  }
 }
