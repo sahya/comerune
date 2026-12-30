@@ -1224,8 +1224,8 @@ void main() {
     await pumpAt(const Size(360, 800), 1);
     expect(tester.getSize(message).height, lessThan(28));
 
-    // A narrow screen with 28 px text: more than one line, and nothing is cut off
-    // (an overflow fails the test).
+    // A narrow screen with 28 px text: more than one line, and nothing is cut
+    // off (an overflow fails the test).
     await pumpAt(const Size(320, 800), 2);
     expect(tester.getSize(message).height, greaterThan(56));
   });
