@@ -156,10 +156,10 @@ class SpeechControllerImpl(
         // instead of looking ready until several comments have failed.
         // `started` is set first so that a stop() arriving meanwhile wins.
         if (settingsRepository.get().engineType == EngineType.ANDROID_TTS) {
-            val reconnected = ttsSpeaker?.initialize()
-            if (reconnected?.isFailure == true) {
+            val reconnectResult = ttsSpeaker?.initialize()
+            if (reconnectResult?.isFailure == true) {
                 started = false
-                return reconnected
+                return reconnectResult
             }
         }
         startWorkerIfNeeded()

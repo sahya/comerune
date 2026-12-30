@@ -18,15 +18,15 @@ object DownloadedAssetGuard {
     private const val BUFFER_SIZE = 8192
 
     /**
-     * Verify that [file] has the SHA-256 digest [expectedSha256Hex]
+     * Verify that [file] has the SHA-256 digest [expectedSha256]
      * (64 hex characters, case-insensitive).
      *
      * @throws IOException when the digest does not match, when the expected
      *   value is not a well-formed SHA-256 hex string, or when the file
      *   cannot be read. The message stays generic on purpose.
      */
-    fun verifySha256(file: File, expectedSha256Hex: String) {
-        val expected = parseSha256Hex(expectedSha256Hex)
+    fun verifySha256(file: File, expectedSha256: String) {
+        val expected = parseSha256Hex(expectedSha256)
             ?: throw IOException("Integrity check is not configured correctly")
         val actual = sha256Of(file)
         if (!MessageDigest.isEqual(actual, expected)) {

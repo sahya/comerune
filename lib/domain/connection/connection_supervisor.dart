@@ -648,12 +648,6 @@ class ConnectionSupervisor extends ChangeNotifier {
     }
   }
 
-  void recordError(ConnectionErrorCode errorCode, {String? errorDetail}) {
-    _lastError = errorCode;
-    _lastErrorDetail = _normalizeErrorDetail(errorDetail);
-    notifyListeners();
-  }
-
   @override
   void dispose() {
     _attemptGeneration += 1;
@@ -1118,7 +1112,7 @@ class ConnectionSupervisor extends ChangeNotifier {
             return false;
           }
           _lastError = failure.errorCode;
-          _lastErrorDetail = _normalizeErrorDetail(failure.errorDetail);
+          _lastErrorDetail = _sanitizeErrorDetail(failure.errorDetail);
           if (_status != ConnectionStatus.reconnecting) {
             _transitionTo(
               ConnectionStatus.reconnecting,
@@ -1275,7 +1269,7 @@ class ConnectionSupervisor extends ChangeNotifier {
 
     if (errorCode != null) {
       _lastError = errorCode;
-      _lastErrorDetail = _normalizeErrorDetail(errorDetail);
+      _lastErrorDetail = _sanitizeErrorDetail(errorDetail);
     }
 
     final ConnectionStatus previous = _status;
@@ -1290,8 +1284,9 @@ class ConnectionSupervisor extends ChangeNotifier {
     return true;
   }
 
-  /// URLs are stored without their query, fragment and user info.
-  static String? _normalizeErrorDetail(String? errorDetail) {
+  /// Removes the query, fragment and user info of URLs, which can hold
+  /// secrets. The result is shown on the screen in the debug mode.
+  static String? _sanitizeErrorDetail(String? errorDetail) {
     if (errorDetail == null) {
       return null;
     }

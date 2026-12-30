@@ -1,12 +1,12 @@
-import 'package:comerune/application/timeshift_fetch/timeshift_dialog_gate.dart';
+import 'package:comerune/application/timeshift_fetch/program_notice_dialog_gate.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('TimeshiftDialogGate', () {
-    late TimeshiftDialogGate gate;
+  group('ProgramNoticeDialogGate', () {
+    late ProgramNoticeDialogGate gate;
 
     setUp(() {
-      gate = TimeshiftDialogGate();
+      gate = ProgramNoticeDialogGate();
     });
 
     bool tryAcquire(String lv, {bool hasStreamedLive = false}) =>
