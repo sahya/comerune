@@ -3578,8 +3578,10 @@ void main() {
         final Finder postButton = find.byType(CommentPostFab);
 
         // The list is slow to answer, which must not delay the screen.
-        final Completer<void> listAnswer = Completer<void>();
-        list.answerAfter = listAnswer.future;
+        Completer<void> listAnswer = Completer<void>();
+        list
+          ..programSession = 'test_session'
+          ..answerAfter = listAnswer.future;
         Future<void> changeLoginInSettings(
           Future<void> Function() change,
         ) async {
@@ -3614,6 +3616,13 @@ void main() {
         await expectEndButton(findsNothing);
         expect(screen.fetchCallCount, 2);
 
+        // Nor does an answer for the previous one that comes only now.
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 1));
+        await expectEndButton(findsNothing);
+        listAnswer = Completer<void>();
+        list.answerAfter = listAnswer.future;
+
         await changeLoginInSettings(sessionStore.clear);
         expect(postButton, findsNothing);
         await expectEndButton(findsNothing);
@@ -3624,7 +3633,7 @@ void main() {
         expect(postButton, findsOneWidget);
         await expectEndButton(findsNothing);
         listAnswer.complete();
-        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 4));
         await expectEndButton(findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -3853,6 +3862,9 @@ class _FakeMyProgramRepository extends MyProgramRepository {
   /// When true, [fetchOwnProgram] throws an exception instead of returning.
   bool shouldThrow = false;
 
+  /// When non-null, only this login has [program].
+  String? programSession;
+
   /// When non-null, [fetchOwnProgram] waits for it before it answers.
   Future<void>? answerAfter;
 
@@ -3864,6 +3876,9 @@ class _FakeMyProgramRepository extends MyProgramRepository {
       throw Exception('Simulated API error');
     }
     if (nullResponseCount != null && fetchCallCount <= nullResponseCount!) {
+      return null;
+    }
+    if (programSession != null && userSession != programSession) {
       return null;
     }
     return program;

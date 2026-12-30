@@ -1963,7 +1963,10 @@ class _SelectScreenState extends State<SelectScreen>
         }
       }
 
-      if (!mounted) {
+      // The login may have changed in the settings meanwhile, and the refresh
+      // after that reads the program of the new one.
+      final bool isLoginOfNow = await _loadUserSession() == userSession;
+      if (!mounted || !isLoginOfNow) {
         return;
       }
 
