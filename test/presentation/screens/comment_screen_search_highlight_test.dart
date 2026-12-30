@@ -4,15 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/utils/search_normalizer.dart';
-import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/comment_row.dart';
+import 'package:comerune/presentation/widgets/pinned_comments_section.dart';
 
 /// Issue #471: comment-body keyword highlighting.
 ///
 /// Verifies that when a search query is active the matched substring is
 /// rendered with `secondaryContainer` background, while the rest of the
 /// body keeps the base style. Tests pump a single row through
-/// [CommentRowHarness] so we exercise the production rendering helper
+/// [CommentRow] so we exercise the production rendering helper
 /// without spinning up the full screen.
 void main() {
   final AppThemeColors themeColors = AppTheme.colorsFor(AppThemeMode.light);
@@ -98,7 +99,7 @@ void main() {
     ) async {
       final Color highlight = await pumpAndCaptureHighlightColor(
         tester,
-        CommentRowHarness(
+        CommentRow(
           message: buildMessage(content: 'hello world'),
           themeColors: themeColors,
           fontSize: 14,
@@ -121,7 +122,7 @@ void main() {
       (WidgetTester tester) async {
         final Color highlight = await pumpAndCaptureHighlightColor(
           tester,
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: 'Hello World'),
             themeColors: themeColors,
             fontSize: 14,
@@ -143,7 +144,7 @@ void main() {
     ) async {
       final Color highlight = await pumpAndCaptureHighlightColor(
         tester,
-        CommentRowHarness(
+        CommentRow(
           message: buildMessage(content: 'ab AB ab cd ab'),
           themeColors: themeColors,
           fontSize: 14,
@@ -177,7 +178,7 @@ void main() {
 
         final Color highlight = await pumpAndCaptureHighlightColor(
           tester,
-          CommentRowHarness(
+          CommentRow(
             message: buildMessage(content: content),
             themeColors: themeColors,
             fontSize: 14,
@@ -248,7 +249,7 @@ void main() {
       // Render once with a query active so we know highlights exist...
       Color highlight = await pumpAndCaptureHighlightColor(
         tester,
-        CommentRowHarness(
+        CommentRow(
           message: buildMessage(content: 'Hello World'),
           themeColors: themeColors,
           fontSize: 14,
@@ -265,7 +266,7 @@ void main() {
       // "クリアで装飾が消える".
       highlight = await pumpAndCaptureHighlightColor(
         tester,
-        CommentRowHarness(
+        CommentRow(
           message: buildMessage(content: 'Hello World'),
           themeColors: themeColors,
           fontSize: 14,
@@ -281,7 +282,7 @@ void main() {
       (WidgetTester tester) async {
         final Color highlight = await pumpAndCaptureHighlightColor(
           tester,
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: 'Hello pinned World'),
             themeColors: themeColors,
             fontSize: 14,
@@ -302,7 +303,7 @@ void main() {
     ) async {
       final Color highlight = await pumpAndCaptureHighlightColor(
         tester,
-        PinnedCommentRowHarness(
+        PinnedCommentRow(
           message: buildMessage(content: 'Hello pinned World'),
           themeColors: themeColors,
           fontSize: 14,
@@ -323,7 +324,7 @@ void main() {
       (WidgetTester tester) async {
         final Color highlight = await pumpAndCaptureHighlightColor(
           tester,
-          PinnedCommentRowHarness(
+          PinnedCommentRow(
             message: buildMessage(content: 'Hello pinned World'),
             themeColors: themeColors,
             fontSize: 14,
