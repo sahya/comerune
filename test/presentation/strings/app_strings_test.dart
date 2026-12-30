@@ -463,6 +463,10 @@ void main() {
         AppStrings.dictionaryRules.alreadyChangedSnackBar('abc'),
         '「abc」は先に変更されていたため、操作できませんでした。一覧を更新しました',
       );
+      expect(
+        AppStrings.dictionaryRules.addedInsteadSnackBar('abc'),
+        '「abc」は先に変更されていたため、新しいルールとして追加しました',
+      );
     });
   });
 }

@@ -987,4 +987,8 @@ final class DictionaryRulesStrings {
   /// 特定できなかったときの SnackBar 文言（Issue #1166）。
   String alreadyChangedSnackBar(String pattern) =>
       '「$pattern」は先に変更されていたため、操作できませんでした。一覧を更新しました';
+
+  /// 同じ理由で、編集した内容を新しい項目として残したときの SnackBar 文言。
+  String addedInsteadSnackBar(String pattern) =>
+      '「$pattern」は先に変更されていたため、新しいルールとして追加しました';
 }

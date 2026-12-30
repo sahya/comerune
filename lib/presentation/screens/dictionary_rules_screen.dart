@@ -196,9 +196,11 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
+    bool isFound = false;
     await _changeRules((List<ReplaceRule> rules) {
       final int i = _findRule(rules, shown, index);
       if (i >= 0) {
+        isFound = true;
         rules[i] = result;
       } else {
         // Removed or replaced in the meantime. What the user entered must not
@@ -206,6 +208,14 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
         rules.add(result);
       }
     });
+
+    if (!mounted || isFound) {
+      return;
+    }
+
+    _showSnackBar(
+      AppStrings.dictionaryRules.addedInsteadSnackBar(rule.pattern),
+    );
   }
 
   @override

@@ -583,6 +583,10 @@ void main() {
             readingB,
             ReplaceRule(pattern: 'abc', replacement: '入力した読み'),
           ]);
+          expect(
+            find.text('「abc」は先に変更されていたため、新しいルールとして追加しました'),
+            findsOneWidget,
+          );
         });
 
         testWidgets('deleting a replaced reading deletes nothing', (
