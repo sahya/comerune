@@ -702,9 +702,9 @@ class _CommentScreenState extends State<CommentScreen>
   /// Remains empty when the caller passes a pre-populated flat
   /// `contentFilter.presetNgWords` (legacy path) or when the asset failed
   /// to load. The matcher falls back to treating flat preset words as
-  /// `blockSpeechOnly` with no subcategory in that case, which keeps the
-  /// v1 behavior (matched comments are both silenced and hidden because
-  /// [NgDisplayPreferences] defaults to "allow nothing" in #613).
+  /// `blockSpeechOnly` with no subcategory in that case, so matched
+  /// comments are both silenced and hidden: no display toggle covers a word
+  /// without a subcategory.
   List<NgPresetCategory> _effectivePresetCategories =
       const <NgPresetCategory>[];
 
@@ -4529,19 +4529,16 @@ class _CommentScreenState extends State<CommentScreen>
   /// Decides whether [message] should be rendered in the comment list.
   ///
   /// Responsibilities (combined here by design):
-  ///   * Type-based visibility: system broadcast-ended messages always show,
-  ///     and gift / nicoad messages bypass the NG user / NG word filters so
-  ///     they are never accidentally silenced by a matching NG word (e.g. an
-  ///     advertiser name). Their visual emphasis (shaded background + leading
-  ///     icon) is controlled separately by
+  ///   * Type-based visibility: each type has its own toggle, except chat and
+  ///     notification. Gift / nicoad messages that are shown bypass the NG user
+  ///     and NG word filters so they are never accidentally silenced by a
+  ///     matching NG word (e.g. an advertiser name). Their visual emphasis
+  ///     (shaded background + leading icon) is controlled separately by
   ///     `contentFilter.emphasizeGiftNicoadComment` at render time.
   ///   * NG user / NG word filtering for chat / operator / notification.
   ///
-  /// NOTE: `AppMessageType.gift` / `.nicoad` are not produced by the current
-  /// normalizer pipeline. This branch exists so that when a future protobuf
-  /// or legacy path starts emitting those types, gift / nicoad events cannot
-  /// be hidden by NG filters. See also `_shouldIncludeInStatsAndLogs`, which
-  /// keeps them out of stats and saved comment logs.
+  /// See also `_shouldIncludeInStatsAndLogs` and `_messagesForLog`, which keep
+  /// gift / nicoad out of stats and saved comment logs.
   bool _shouldDisplayMessage(AppMessage message) {
     // Type-based visibility toggles.  Operator / system / emotion share
     // the same toggle semantics with [_processNgProtectionNotifications]
@@ -4575,9 +4572,8 @@ class _CommentScreenState extends State<CommentScreen>
     }
 
     // gift / nicoad bypass NG user / NG word filters so that important
-    // monetization events are not accidentally hidden. Issue #108 is a
-    // single "emphasize ON/OFF" toggle; a dedicated show/hide toggle is
-    // intentionally out of scope.
+    // monetization events are not accidentally hidden. The user hides them
+    // with their own toggles above.
     //
     // TODO(follow-up): 将来 protobuf/legacy 由来の AppMessageType が user payload
     // によって偽装される攻撃面を想定し、NG バイパス条件に「type の由来保証」
@@ -6153,23 +6149,6 @@ class _CommentScreenState extends State<CommentScreen>
         .toList(growable: false);
   }
 
-  /// Returns the messages to write to the auto-saved comment log file.
-  ///
-  /// Diverges from [_messagesForStatsAndLogs] (Issue #614):
-  ///   * preset-NG-matched comments are **kept** with their content
-  ///     prefixed by a `[filtered:<displaySubcategory>]` tag, instead of
-  ///     being silently dropped from the log.
-  ///   * user-defined NG word matches and NG users are still excluded
-  ///     because those are user-driven blocks (not preset display
-  ///     categories) and the tagging spec only covers the four preset
-  ///     display subcategories.
-  ///   * gift / nicoad and the system "broadcast ended" affordance row
-  ///     are still excluded — the writer contract for the former and the
-  ///     UI-only nature of the latter both predate this change.
-  ///
-  /// The stats path keeps using [_messagesForStatsAndLogs] so that this
-  /// log-only behavior change does not bleed into the in-app statistics
-  /// counts.
   @override
   List<AppMessage> messagesForLogForTesting() => _messagesForLog();
 
@@ -6194,6 +6173,24 @@ class _CommentScreenState extends State<CommentScreen>
     _evaluateAutoExtendController();
   }
 
+  /// Returns the messages to write to the comment log file, whether it is saved
+  /// automatically or by hand.
+  ///
+  /// Diverges from [_messagesForStatsAndLogs] (Issue #614):
+  ///   * preset-NG-matched comments are **kept** with their content
+  ///     prefixed by a `[filtered:<displaySubcategory>]` tag, instead of
+  ///     being silently dropped from the log.
+  ///   * user-defined NG word matches and NG users are still excluded
+  ///     because those are user-driven blocks (not preset display
+  ///     categories) and the tagging spec only covers the four preset
+  ///     display subcategories.
+  ///   * gift / nicoad and the system "broadcast ended" affordance row
+  ///     are still excluded — the writer contract for the former and the
+  ///     UI-only nature of the latter both predate this change.
+  ///
+  /// The stats path keeps using [_messagesForStatsAndLogs] so that this
+  /// log-only behavior change does not bleed into the in-app statistics
+  /// counts.
   List<AppMessage> _messagesForLog() {
     final List<AppMessage> out = <AppMessage>[];
     for (final AppMessage message in widget.messages) {
@@ -6268,21 +6265,20 @@ class _CommentScreenState extends State<CommentScreen>
     return List<AppMessage>.unmodifiable(out);
   }
 
-  /// Decides whether [message] contributes to in-app statistics and to the
-  /// saved / shared comment log file.
+  /// Decides whether [message] contributes to in-app statistics.
   ///
-  /// This is a stats/log-only predicate that is intentionally independent
+  /// The saved / shared comment log file has its own rules ([_messagesForLog]):
+  /// it keeps the matches of the preset NG words, with a tag.
+  ///
+  /// This is a stats-only predicate that is intentionally independent
   /// from [_shouldDisplayMessage] so that UI-facing display rules cannot
-  /// accidentally leak into stats / persisted logs.
+  /// accidentally leak into stats.
   ///
   /// Evaluation order (the order is load-bearing — see notes below):
   ///   1. the notices of the app itself are excluded (they are UI
   ///      affordances, not real comments). Those about the automatic extension
-  ///      do go into the saved log, which has its own rules
-  ///      ([_messagesForLog]).
-  ///   2. gift / nicoad messages are excluded to preserve the documented
-  ///      contract of `CommentLogWriter` ("Callers are responsible for
-  ///      filtering messages, e.g. excluding gift / nicoad types").
+  ///      do go into the saved log.
+  ///   2. gift / nicoad messages are excluded, as they are from the saved log.
   ///   3. NG user messages are excluded.
   ///   4. NG word messages are excluded (this is stricter than
   ///      `CommentLogStats._filterDisplayable`, which does not look at NG
@@ -6291,10 +6287,9 @@ class _CommentScreenState extends State<CommentScreen>
   ///
   /// Difference from `CommentLogStats._filterDisplayable`:
   ///   * `_filterDisplayable` does NOT consult the NG word list.
-  ///   * This predicate additionally excludes NG word matches so that the
-  ///     saved comment log / shared log file never contains content the
-  ///     user has explicitly filtered out. Intentional divergence; the
-  ///     stats sheet uses its own path and does not rely on this method.
+  ///   * This predicate additionally excludes NG word matches. Intentional
+  ///     divergence; the stats sheet uses its own path and does not rely on
+  ///     this method.
   ///
   /// NOTE: changing step order changes behaviour (e.g. swapping steps 1 and
   /// 2 would not change results, but swapping step 2 with steps 3–4 would
@@ -6305,9 +6300,8 @@ class _CommentScreenState extends State<CommentScreen>
     if (message.isAppNotice) {
       return false;
     }
-    // Step 2: gift / nicoad are never persisted, matching CommentLogWriter's
-    // contract. Evaluated before NG checks so that the decision does not
-    // depend on NG configuration.
+    // Step 2: gift / nicoad do not count as comments. Evaluated before NG
+    // checks so that the decision does not depend on NG configuration.
     if (message.type == AppMessageType.gift ||
         message.type == AppMessageType.nicoad) {
       return false;
@@ -6318,7 +6312,7 @@ class _CommentScreenState extends State<CommentScreen>
       return false;
     }
     // Step 4: NG word. Stricter than `_filterDisplayable`, which does not
-    // consider NG words; log / stats use this predicate directly.
+    // consider NG words; the stats use this predicate directly.
     if (_containsNgWord(message.content)) {
       return false;
     }

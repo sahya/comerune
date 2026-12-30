@@ -8,9 +8,8 @@ import '../normalizers/ng_word_text_normalizer.dart';
 ///
 /// The defaults are deliberately conservative (all `false`): when a toggle is
 /// `false` the corresponding subcategory is still hidden from the comment
-/// list, which preserves the v1 behavior where preset NG words never surface
-/// in the UI. Issue #614 will wire these flags to the real `AppSettings`
-/// value; in #613 the matcher just receives the default instance.
+/// list. The user changes them in the settings (`AppSettings.showViolentComment`
+/// and the others).
 class NgDisplayPreferences {
   final bool allowViolence;
   final bool allowSexual;

@@ -105,15 +105,17 @@ enum AppMessageType {
   /// `MessageTypeVisibilityConfig.showEmotion`.
   emotion,
 
-  /// Gift (ギフト) message. Reserved for future NDGR protobuf support;
-  /// currently not emitted by the normalizer pipeline. Always visible and
-  /// bypasses NG filters so an advertiser/sponsor name cannot accidentally
-  /// silence them.
+  /// Gift (ギフト) message. Bypasses NG filters so an advertiser/sponsor name
+  /// cannot accidentally silence them.
+  ///
+  /// Visibility in the list is controlled by
+  /// `MessageTypeVisibilityConfig.showGiftComment`.
   gift,
 
-  /// Nico-ad (ニコニ広告) message. Reserved for future NDGR protobuf
-  /// support; currently not emitted by the normalizer pipeline. Always
-  /// visible and bypasses NG filters.
+  /// Nico-ad (ニコニ広告) message. Bypasses NG filters in the list, as gifts do.
+  ///
+  /// Visibility in the list is controlled by
+  /// `MessageTypeVisibilityConfig.showNicoadComment`.
   nicoad,
 }
 
