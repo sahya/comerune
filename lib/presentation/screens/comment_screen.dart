@@ -4819,14 +4819,13 @@ class _CommentScreenState extends State<CommentScreen>
 
   String _failedMessage(ConnectionErrorCode? errorCode) {
     switch (errorCode) {
-      case ConnectionErrorCode.ndgrStreamFailed:
-      case ConnectionErrorCode.legacyWsFailed:
-        return AppStrings.connection.receiveFailed;
       case ConnectionErrorCode.lvParseFailed:
         return '放送IDが見つかりません';
       case ConnectionErrorCode.sessionWsConnectFailed:
       case ConnectionErrorCode.sessionWsTimeout:
       case ConnectionErrorCode.endpointResolveFailed:
+      case ConnectionErrorCode.ndgrStreamFailed:
+      case ConnectionErrorCode.legacyWsFailed:
       case ConnectionErrorCode.speechVoicevoxFailed:
       case ConnectionErrorCode.userStopped:
       case null:
