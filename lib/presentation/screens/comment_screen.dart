@@ -1947,29 +1947,32 @@ class _CommentScreenState extends State<CommentScreen>
               ? null
               : SnackBarAction(
                   label: '設定を開く',
-                  onPressed: () {
-                    if (!mounted) return;
-                    Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => TtsSettingsScreen(
-                          settingsStore: settingsStore,
-                          platform: widget.speechConfig.speechPlatform,
-                          // `initialSettings: null` causes the screen
-                          // to load fresh from `settingsStore` on
-                          // mount — preferred here because the user
-                          // came in from an ERROR notification and may
-                          // have edited persisted state outside the
-                          // current session.
-                          androidTtsAvailability:
-                              widget.speechConfig.androidTtsAvailability,
-                        ),
-                      ),
-                    );
-                  },
+                  onPressed: () =>
+                      unawaited(_openSpeechSettings(settingsStore)),
                 ),
         ),
       );
     });
+  }
+
+  /// Opens the read-aloud settings, and lets the host pick up what changed.
+  Future<void> _openSpeechSettings(SettingsStore settingsStore) async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TtsSettingsScreen(
+          settingsStore: settingsStore,
+          platform: widget.speechConfig.speechPlatform,
+          // `initialSettings: null` causes the screen to load fresh from
+          // `settingsStore` on mount — preferred here because the user came
+          // in from an ERROR notification and may have edited persisted
+          // state outside the current session.
+          androidTtsAvailability: widget.speechConfig.androidTtsAvailability,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await widget.callbacks.onSpeechSettingsClosed?.call();
   }
 
   /// Issue #713 (UX-2): retry handler wired to the AppBar speech icon
