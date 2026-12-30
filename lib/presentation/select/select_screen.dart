@@ -894,6 +894,9 @@ class _SelectScreenState extends State<SelectScreen>
             onOpenSettings: widget.settingsStore == null
                 ? null
                 : () => _openSettings(routeContext, widget.userSessionStore),
+            // Only the settings: the login, the programs and the nicknames
+            // cannot change in the read-aloud settings.
+            onSpeechSettingsClosed: _reloadSettingsFromStore,
             onToggleNgUser: _toggleNgUser,
             onUserColorChanged: widget.userAttributeStore != null
                 ? _onUserColorChanged
