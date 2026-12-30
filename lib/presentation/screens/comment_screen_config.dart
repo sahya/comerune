@@ -523,9 +523,6 @@ class CommentSpeechConfig {
   /// When true, emotion notifications are read aloud by TTS. Defaults to
   /// false. Same filters as [readOperatorComment]; independent of
   /// [MessageTypeVisibilityConfig.showEmotion].
-  ///
-  /// Only one emotion is handed to the speech engine at a time; the ones
-  /// that arrive meanwhile are dropped, so a burst cannot hold up chat.
   final bool readEmotion;
 
   /// When true, gift messages are read aloud by TTS. Defaults to false.
