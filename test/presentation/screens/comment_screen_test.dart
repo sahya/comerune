@@ -944,6 +944,47 @@ void main() {
       );
     });
 
+    for (final double scale in <double>[1.0, 1.15, 1.3, 2.0]) {
+      testWidgets('menu labels wrap instead of overflowing at text scale '
+          '$scale', (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            messages: const <AppMessage>[],
+            commentLogWriter: _FakeCommentLogWriter(),
+            onOpenSettings: () async {},
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        for (final (String key, String label) in <(String, String)>[
+          ('comment-search-button', 'コメントを検索'),
+          ('save-comment-log-button', 'コメントログを保存'),
+          ('settings-button', '設定'),
+        ]) {
+          final Finder item = find.byKey(Key(key));
+          final Finder text = find.descendant(
+            of: item,
+            matching: find.text(label),
+          );
+          final Rect itemRect = tester.getRect(item);
+          final Rect textRect = tester.getRect(text);
+          expect(textRect.right, lessThanOrEqualTo(itemRect.right));
+          expect(textRect.top, greaterThanOrEqualTo(itemRect.top));
+          expect(textRect.bottom, lessThanOrEqualTo(itemRect.bottom));
+        }
+      });
+    }
+
     testWidgets('wakelock is released 45 seconds after ENDED', (
       WidgetTester tester,
     ) async {
@@ -7155,6 +7196,46 @@ void main() {
         expect(elapsedFinder, findsOneWidget);
       },
     );
+
+    testWidgets('reconnecting to a program that ended keeps the elapsed time '
+        'at the end until live comments arrive', (WidgetTester tester) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      final Finder elapsed = find.byKey(const Key('status-elapsed'));
+      Future<void> pumpWithBeginAt(DateTime beginAt) => tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: const <AppMessage>[],
+          beginAt: beginAt,
+        ),
+      );
+      await pumpWithBeginAt(DateTime.now());
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+
+      // With a start after the end, the label is hidden for as long as it
+      // counts to the end, and shown when it counts to the current time.
+      final DateTime afterEnd = DateTime.now().add(
+        const Duration(milliseconds: 1),
+      );
+      while (!DateTime.now().isAfter(afterEnd)) {}
+      await pumpWithBeginAt(afterEnd);
+      expect(elapsed, findsNothing);
+
+      // Still ended.
+      expect(supervisor.startConnection(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsNothing);
+      expect(supervisor.endBroadcast(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsNothing);
+
+      // Live again.
+      expect(supervisor.startConnection(), isTrue);
+      expect(supervisor.onSessionWsConnected(), isTrue);
+      expect(supervisor.onNdgrEndpointResolved(), isTrue);
+      await tester.pump();
+      expect(elapsed, findsOneWidget);
+    });
 
     group('NG protection notification', () {
       testWidgets(

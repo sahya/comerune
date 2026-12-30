@@ -1947,29 +1947,32 @@ class _CommentScreenState extends State<CommentScreen>
               ? null
               : SnackBarAction(
                   label: '設定を開く',
-                  onPressed: () {
-                    if (!mounted) return;
-                    Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => TtsSettingsScreen(
-                          settingsStore: settingsStore,
-                          platform: widget.speechConfig.speechPlatform,
-                          // `initialSettings: null` causes the screen
-                          // to load fresh from `settingsStore` on
-                          // mount — preferred here because the user
-                          // came in from an ERROR notification and may
-                          // have edited persisted state outside the
-                          // current session.
-                          androidTtsAvailability:
-                              widget.speechConfig.androidTtsAvailability,
-                        ),
-                      ),
-                    );
-                  },
+                  onPressed: () =>
+                      unawaited(_openSpeechSettings(settingsStore)),
                 ),
         ),
       );
     });
+  }
+
+  /// Opens the read-aloud settings, and lets the host pick up what changed.
+  Future<void> _openSpeechSettings(SettingsStore settingsStore) async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => TtsSettingsScreen(
+          settingsStore: settingsStore,
+          platform: widget.speechConfig.speechPlatform,
+          // `initialSettings: null` causes the screen to load fresh from
+          // `settingsStore` on mount — preferred here because the user came
+          // in from an ERROR notification and may have edited persisted
+          // state outside the current session.
+          androidTtsAvailability: widget.speechConfig.androidTtsAvailability,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await widget.callbacks.onSpeechSettingsClosed?.call();
   }
 
   /// Issue #713 (UX-2): retry handler wired to the AppBar speech icon
@@ -6045,8 +6048,9 @@ class _CommentScreenState extends State<CommentScreen>
   }
 
   /// Records the time at which the broadcast entered an ended / stopped
-  /// state, and clears it when the user reconnects (so the status-bar
-  /// timer resumes ticking for the new session).
+  /// state, and clears it when live comments arrive again (so the status-bar
+  /// timer resumes ticking for the new session). Reconnecting alone does not
+  /// clear it, because the broadcast may still turn out to have ended.
   ///
   /// Clearing is wrapped in [setState] so the panel widget is removed in
   /// the same frame rather than relying on a sibling listener to rebuild.
@@ -6057,11 +6061,12 @@ class _CommentScreenState extends State<CommentScreen>
       _endedAt ??= DateTime.now();
       return;
     }
-    if (_endedAt == null && _pendingStats == null) {
+    final DateTime? endedAt = _isReceivingLive ? null : _endedAt;
+    if (endedAt == _endedAt && _pendingStats == null) {
       return;
     }
     setState(() {
-      _endedAt = null;
+      _endedAt = endedAt;
       _pendingStats = null;
       _pendingStatsMessages = const <AppMessage>[];
       _statsPanelExpanded = false;
@@ -6838,7 +6843,9 @@ class _OverflowMenuRow extends StatelessWidget {
               children: <Widget>[
                 Icon(icon, color: effectiveColor),
                 const SizedBox(width: 12),
-                Text(label, style: TextStyle(color: effectiveColor)),
+                Expanded(
+                  child: Text(label, style: TextStyle(color: effectiveColor)),
+                ),
               ],
             ),
           ),

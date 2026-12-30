@@ -78,6 +78,60 @@ void main() {
       expect(find.text('つぎへ'), findsNothing);
     });
 
+    for (final double scale in <double>[1.0, 1.15, 1.3, 2.0]) {
+      testWidgets('every page can be read to the end at text scale $scale', (
+        WidgetTester tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await showDialog(tester);
+        for (final (String title, String lastLine) in <(String, String)>[
+          ('comerune へようこそ', 'まずは簡単にご紹介させてください。'),
+          ('リアルタイムでコメントを表示', 'コメントの統計やログ保存も。'),
+          ('コメントを声で届ける', 'ニックネームの読み上げにも対応。'),
+          ('準備完了！', 'あなたの配信を応援しています！'),
+        ]) {
+          expect(tester.takeException(), isNull, reason: title);
+          final Rect page = tester.getRect(find.byType(PageView));
+          expect(
+            tester.getRect(find.text(title)).top,
+            greaterThanOrEqualTo(page.top),
+            reason: title,
+          );
+          final Finder body = find.textContaining(lastLine);
+          await tester.drag(find.byType(PageView), const Offset(0, -2000));
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(body).bottom,
+            lessThanOrEqualTo(page.bottom),
+            reason: title,
+          );
+
+          final Finder next = find.text('つぎへ');
+          if (next.evaluate().isNotEmpty) {
+            await tester.tap(next);
+            await tester.pumpAndSettle();
+          }
+        }
+
+        await tester.tap(find.text('はじめる'));
+        await tester.pumpAndSettle();
+        expect(store.isCompleted(), isTrue);
+      });
+    }
+
+    testWidgets('keeps its height at the standard text size', (
+      WidgetTester tester,
+    ) async {
+      await showDialog(tester);
+
+      expect(tester.getSize(find.byType(PageView)).height, 340);
+    });
+
     testWidgets('completes onboarding and closes dialog on start button tap', (
       WidgetTester tester,
     ) async {

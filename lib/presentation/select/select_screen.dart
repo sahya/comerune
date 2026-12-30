@@ -860,9 +860,11 @@ class _SelectScreenState extends State<SelectScreen>
             cachedBroadcasterName ??
             widget.broadcasterNameNotifier?.value ??
             _followBroadcasterName;
+        // A reconnect clears the notifier until programinfo answers, but
+        // `_currentBroadcasterId` still has the ID.
         final String? broadcasterIconUrl =
             _followBroadcasterIconUrl ??
-            _buildIconUrlFromUserId(supplierUserId);
+            _buildIconUrlFromUserId(supplierUserId ?? _currentBroadcasterId);
         final DateTime? beginAt = _resolveCommentBeginAt();
 
         return CommentScreen(
@@ -894,6 +896,9 @@ class _SelectScreenState extends State<SelectScreen>
             onOpenSettings: widget.settingsStore == null
                 ? null
                 : () => _openSettings(routeContext, widget.userSessionStore),
+            // Only the settings: the login, the programs and the nicknames
+            // cannot change in the read-aloud settings.
+            onSpeechSettingsClosed: _reloadSettingsFromStore,
             onToggleNgUser: _toggleNgUser,
             onUserColorChanged: widget.userAttributeStore != null
                 ? _onUserColorChanged

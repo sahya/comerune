@@ -16,6 +16,7 @@ import 'package:comerune/domain/connection/session_ws_client.dart'
     show SessionWsChannel;
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/main.dart';
+import 'package:comerune/presentation/select/select_screen.dart';
 
 import 'helpers/fake_session_ws_channel.dart';
 import 'helpers/in_memory_shared_preferences.dart';
@@ -91,6 +92,80 @@ void main() {
 
     // Flush follow-program fetch retry timers.
     await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('ComeruneApp keeps the program info while reconnecting to the '
+      'same program, and clears it for any other opening', (
+    WidgetTester tester,
+  ) async {
+    final InMemorySharedPreferences prefs = InMemorySharedPreferences();
+    final OnboardingStore onboardingStore = SharedPreferencesOnboardingStore(
+      prefs: prefs,
+    );
+    await onboardingStore.markCompleted();
+    await tester.pumpWidget(
+      ComeruneApp(
+        settingsStore: SharedPreferencesSettingsStore(prefs: prefs),
+        initialSettings: AppSettings.defaults,
+        userSessionStore: InMemoryUserSessionStore(),
+        onboardingStore: onboardingStore,
+        oauthAuthController: buildTestOAuthAuthController(),
+      ),
+    );
+    // Flush follow-program fetch retry timers.
+    await tester.pump(const Duration(seconds: 4));
+
+    final SelectScreen host = tester.widget<SelectScreen>(
+      find.byType(SelectScreen),
+    );
+    final DateTime beginAt = DateTime.utc(2026, 1, 1, 12, 0, 30);
+    final DateTime vposBaseAt = DateTime.utc(2026, 1, 1, 12);
+    Future<void> prepare(String lv) =>
+        host.onPrepareConnection!(lv, AppSettings.defaults);
+    void resolveProgramInfo() {
+      host.programTitleNotifier!.value = 'Title';
+      host.broadcasterNameNotifier!.value = 'Broadcaster';
+      host.supplierUserIdNotifier!.value = '1';
+      host.beginAtNotifier!.value = beginAt;
+      host.vposBaseAtNotifier!.value = vposBaseAt;
+    }
+
+    List<Object?> shown() => <Object?>[
+      host.programTitleNotifier!.value,
+      host.broadcasterNameNotifier!.value,
+      host.beginAtNotifier!.value,
+      host.vposBaseAtNotifier!.value,
+    ];
+    final List<Object?> kept = <Object?>[
+      'Title',
+      'Broadcaster',
+      beginAt,
+      vposBaseAt,
+    ];
+    const List<Object?> cleared = <Object?>[null, null, null, null];
+
+    await prepare('lv1');
+    resolveProgramInfo();
+    for (int reconnect = 1; reconnect <= 2; reconnect += 1) {
+      await prepare('lv1');
+      expect(shown(), kept, reason: 'reconnect $reconnect');
+      // SelectScreen loads the nicknames and colors when the ID arrives, so
+      // it has to arrive again.
+      expect(host.supplierUserIdNotifier!.value, isNull);
+    }
+
+    // Cleared at once, not after the preparation.
+    final Future<void> switching = prepare('lv2');
+    expect(shown(), cleared, reason: 'another program');
+    expect(host.supplierUserIdNotifier!.value, isNull);
+    await switching;
+
+    // The program may have ended since the user left it.
+    resolveProgramInfo();
+    await host.onUserStopped!();
+    await prepare('lv2');
+    expect(shown(), cleared, reason: 'the same program opened again');
+    expect(host.supplierUserIdNotifier!.value, isNull);
   });
 
   group('session WebSocket adapter', () {
