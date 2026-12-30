@@ -224,7 +224,11 @@ class CommentPostController {
       _cachedBroadcasterSession = userSession;
       return BroadcasterCheckOutcome.broadcaster;
     } on Exception catch (e) {
-      appDebugLog('[CommentPostController] ensureBroadcasterStatus failed: $e');
+      appDebugLogLazy(
+        () =>
+            '[CommentPostController] ensureBroadcasterStatus failed: '
+            '${e.runtimeType}',
+      );
       return BroadcasterCheckOutcome.unknown;
     }
   }

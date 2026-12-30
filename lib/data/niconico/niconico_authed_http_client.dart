@@ -158,8 +158,8 @@ abstract class NiconicoAuthedHttpClient {
           }
         }
       }
-    } on FormatException catch (e) {
-      appDebugLogLazy(() => '[$logName] $operationName body is not JSON: $e');
+    } on FormatException {
+      appDebugLogLazy(() => '[$logName] $operationName body is not JSON');
     }
 
     errorCode ??= httpStatusToErrorCode(statusCode);
@@ -229,8 +229,9 @@ abstract class NiconicoAuthedHttpClient {
   /// descriptors, or partial request payloads).
   @protected
   String handleException(Exception e, String operationName, String logName) {
-    appErrorLog(name: logName, message: 'Error in $operationName', error: e);
-    return e.runtimeType.toString();
+    final String errorType = e.runtimeType.toString();
+    appErrorLog(name: logName, message: 'Error in $operationName: $errorType');
+    return errorType;
   }
 
   /// Closes the underlying [HttpClient].

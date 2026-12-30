@@ -560,9 +560,14 @@ class _SelectScreenState extends State<SelectScreen>
     setState(() {});
   }
 
+  /// Adds the row that says when the broadcast ended.
+  ///
+  /// Not for a program that had already ended when it was opened: the row
+  /// would show the time it was opened as the time it ended.
   void _addBroadcastEndedNotification() {
     final TimelineStore? store = widget.timelineStore;
-    if (store == null) {
+    if (store == null ||
+        !widget.connectionSupervisor.hasStreamedSinceConnectionStart) {
       return;
     }
     final String? lv = _lastConnectedLv;

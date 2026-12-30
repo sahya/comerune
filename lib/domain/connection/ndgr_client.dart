@@ -171,13 +171,13 @@ class NdgrClient {
       if (_isStopped) {
         return;
       }
+      // Only the type: the text can hold the URL.
       developer.log(
         'NDGR client connect failed',
         name: 'NdgrClient',
-        error: error,
+        error: error.runtimeType,
         stackTrace: stackTrace,
       );
-      // Only the type: the text can hold the URL.
       appErrorLog(
         name: 'NdgrClient',
         message:
@@ -422,7 +422,7 @@ class NdgrClient {
           developer.log(
             'Failed to decode NDGR ChunkedEntry frame. Skip frame.',
             name: 'NdgrClient',
-            error: error,
+            error: error.runtimeType,
             stackTrace: stackTrace,
           );
         }
@@ -456,7 +456,7 @@ class NdgrClient {
           developer.log(
             'Failed to decode NDGR ChunkedMessage frame. Skip frame.',
             name: 'NdgrClient',
-            error: error,
+            error: error.runtimeType,
             stackTrace: stackTrace,
           );
         }

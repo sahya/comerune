@@ -385,7 +385,11 @@ void main() {
               find.descendant(of: totalRow, matching: find.byType(Text)),
             )
             .toList();
-        expect(totalRowTexts.last.data, '1');
+        expect(totalRowTexts.map((Text text) => text.data), <String>[
+          '総コメント数',
+          '1',
+          'ギフト・ニコニ広告・NG を除く',
+        ]);
       },
     );
 
@@ -750,6 +754,39 @@ void main() {
       await tester.tap(find.byKey(const Key('reconnect-button')));
       await tester.pumpAndSettle();
       expect(reconnectCalls, 1);
+    });
+
+    testWidgets('the reconnect button does not cover the last comment', (
+      WidgetTester tester,
+    ) async {
+      final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+      await tester.pumpWidget(
+        _buildScreen(
+          supervisor: supervisor,
+          messages: List<AppMessage>.generate(
+            40,
+            (int index) => _message(
+              id: 'row-$index',
+              type: AppMessageType.chat,
+              content: 'comment-$index',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final Finder last = find.textContaining('comment-39');
+      final double withoutButton = tester.getRect(last).bottom;
+
+      expect(
+        supervisor.fail(ConnectionErrorCode.endpointResolveFailed),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      final double buttonTop = tester
+          .getRect(find.byKey(const Key('reconnect-button')))
+          .top;
+      expect(withoutButton, greaterThan(buttonTop));
+      expect(tester.getRect(last).bottom, lessThanOrEqualTo(buttonTop));
     });
 
     testWidgets('hides reconnect button on an ended program opened as a '
@@ -6060,6 +6097,33 @@ void main() {
         expect(
           tester.getRect(latestButton).bottom,
           tester.getRect(postButton).top - 12,
+        );
+      });
+
+      testWidgets('do not cover the last comment', (WidgetTester tester) async {
+        _showNavigationBar(tester);
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await pumpWithButtons(tester, supervisor);
+        double lastCommentBottom() =>
+            tester.getRect(find.textContaining('comment-39')).bottom;
+
+        await tester.tap(latestButton);
+        await tester.pumpAndSettle();
+        expect(latestButton, findsNothing);
+        expect(
+          lastCommentBottom(),
+          lessThanOrEqualTo(tester.getRect(postButton).top),
+        );
+
+        // The gap goes away with the button, and comes back with it.
+        await tester.tap(postButton);
+        await tester.pumpAndSettle();
+        expect(postButton, findsNothing);
+        await tester.tap(find.byKey(const Key('comment-post-close-button')));
+        await tester.pumpAndSettle();
+        expect(
+          lastCommentBottom(),
+          lessThanOrEqualTo(tester.getRect(postButton).top),
         );
       });
 

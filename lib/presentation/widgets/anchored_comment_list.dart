@@ -141,12 +141,16 @@ class AnchoredCommentList extends StatelessWidget {
     required this.itemBuilder,
     required this.anchorKey,
     this.anchorIndex = 0,
+    this.bottomGap = 0,
   });
 
   final ScrollController controller;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
   final int anchorIndex;
+
+  /// Empty space below the last row, in addition to the screen padding.
+  final double bottomGap;
 
   /// Stands for the rows laid out so far. Laying out a list starts from the
   /// rows it already has and goes through every row up to the new position. A
@@ -226,7 +230,7 @@ class AnchoredCommentList extends StatelessWidget {
             key: anchorKey,
             padding: EdgeInsets.only(
               top: anchorIndex > 0 ? 0 : padding.top,
-              bottom: padding.bottom,
+              bottom: padding.bottom + bottomGap,
             ),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
