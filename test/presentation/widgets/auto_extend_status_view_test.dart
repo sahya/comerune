@@ -67,18 +67,24 @@ void main() {
     testWidgets('explains the switch while it is OFF', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(
-        _wrap(
-          AutoExtendMenuStatus(
-            isSwitchedOn: false,
-            status: statusOf(AutoExtendPhase.off),
-            background: AutoExtendBackgroundState.notificationsOff,
+      // Also in the moment before the status follows the switch.
+      for (final AutoExtendPhase phase in <AutoExtendPhase>[
+        AutoExtendPhase.off,
+        AutoExtendPhase.scheduled,
+      ]) {
+        await tester.pumpWidget(
+          _wrap(
+            AutoExtendMenuStatus(
+              isSwitchedOn: false,
+              status: statusOf(phase),
+              background: AutoExtendBackgroundState.notificationsOff,
+            ),
           ),
-        ),
-      );
-      expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
-      expect(find.byType(Text), findsOneWidget);
-      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+        );
+        expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
+        expect(find.byType(Text), findsOneWidget);
+        expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+      }
     });
 
     testWidgets('tells when it cannot go on in the background', (

@@ -535,18 +535,14 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
-      // Read out together with the switch.
+      // Read out together with the switch, its name first.
       expect(
         tester.getSemantics(toggle),
         isSemantics(hasToggledState: true, isToggled: true),
       );
       expect(
         tester.getSemantics(toggle).getSemanticsData().label,
-        allOf(
-          startsWith('自動延長'),
-          contains('終了の約5分前に30分延長'),
-          contains('この画面の表示中だけ動きます'),
-        ),
+        '自動延長\n終了の約5分前に30分延長\nこの画面の表示中だけ動きます',
       );
       // The user switched it ON just now, so the comment list does not tell.
       expect(messages, isEmpty);

@@ -72,7 +72,7 @@ class OverflowMenuRow extends StatelessWidget {
 /// - [Tooltip] でタッチ長押し / ホバー時にラベルを表示する。
 /// - [ExcludeSemantics] で内部の [Text] / [Switch] の Semantics 重複を
 ///   防ぐ（外側の `Semantics.label` を一次情報源とする）。
-/// - [subtitle] は独立したノードにしてから結合し、ラベルの後に読ませる。
+/// - [subtitle] は、外側の `Semantics.label` に続けて読まれる。
 class OverflowMenuToggleRow extends StatelessWidget {
   const OverflowMenuToggleRow({
     required this.label,
@@ -105,7 +105,7 @@ class OverflowMenuToggleRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     ExcludeSemantics(child: Text(label)),
-                    Semantics(container: true, child: subtitle),
+                    subtitle,
                   ],
                 ),
               ),
