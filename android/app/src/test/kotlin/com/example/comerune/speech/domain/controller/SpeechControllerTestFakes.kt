@@ -44,6 +44,7 @@ open class FakeEngine : VoicevoxEngine {
     val wavHeader: ByteArray = "RIFF".toByteArray(Charsets.US_ASCII) + ByteArray(40)
     val synthesizeCount = AtomicInteger(0)
     val synthesizedTexts = CopyOnWriteArrayList<String>()
+    val synthesizedVolumes = CopyOnWriteArrayList<Float>()
     var throwOnSynthesize = false
     var failOnEvenCalls = false
     /** When set to N > 0, the N-th call to synthesize() will throw. */
@@ -82,6 +83,7 @@ open class FakeEngine : VoicevoxEngine {
         if (failOnEvenCalls && callNumber % 2 == 0) {
             throw RuntimeException("Simulated synthesis failure on call #$callNumber")
         }
+        synthesizedVolumes.add(request.volumeScale)
         synthesizedTexts.add(request.text)
         return Result.success(
             WavSynthesisResult(

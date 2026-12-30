@@ -37,6 +37,7 @@ import com.example.comerune.speech.infrastructure.player.AndroidAudioFocusGuard
 import com.example.comerune.speech.infrastructure.player.AndroidTtsSpeaker
 import com.example.comerune.speech.infrastructure.player.DefaultTextToSpeechFactory
 import com.example.comerune.speech.infrastructure.player.HandlerDelayedRunner
+import com.example.comerune.speech.infrastructure.player.LoudnessEnhancerBooster
 import com.example.comerune.speech.infrastructure.player.NoOpAudioFocusController
 import com.example.comerune.speech.infrastructure.player.RealAudioFocusController
 import com.example.comerune.speech.infrastructure.player.SwitchableAudioFocusController
@@ -132,6 +133,9 @@ class CommentSpeechPlugin :
         val ttsSpeaker = AndroidTtsSpeaker(
             factory = DefaultTextToSpeechFactory(context),
             audioFocusGuard = focusGuard,
+            loudnessBooster = LoudnessEnhancerBooster(
+                context.getSystemService(Context.AUDIO_SERVICE) as AudioManager,
+            ),
         )
         androidTtsSpeaker = ttsSpeaker
 

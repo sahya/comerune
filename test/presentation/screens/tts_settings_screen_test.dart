@@ -570,6 +570,52 @@ void main() {
       expect(loaded.voicevoxVolume, 0.8);
     });
 
+    for (final (SpeechEngine engine, String prefix) in <(SpeechEngine, String)>[
+      (SpeechEngine.voicevox, 'voicevox'),
+      (SpeechEngine.androidTts, 'android-tts'),
+    ]) {
+      testWidgets('$prefix volume goes up to 3.0 and notes distortion', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore settingsStore =
+            SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
+        await settingsStore.save(
+          AppSettings.defaults.copyWith(speechEngine: engine),
+        );
+        await tester.pumpWidget(_buildScreen(settingsStore));
+        await tester.pumpAndSettle();
+
+        final Key sliderKey = Key('$prefix-volume-slider');
+        await scrollToKeyInList(tester, _listKey, sliderKey);
+        final Finder slider = find.descendant(
+          of: find.byKey(sliderKey),
+          matching: find.byType(Slider),
+        );
+        final Finder note = find.byKey(
+          Key('$prefix-volume-boost-note'),
+          skipOffstage: false,
+        );
+        expect(tester.widget<Slider>(slider).max, 3.0);
+
+        tester.widget<Slider>(slider).onChanged!(1.0);
+        await tester.pump();
+        expect(note, findsNothing);
+
+        tester.widget<Slider>(slider).onChanged!(3.0);
+        await tester.pump();
+        expect(note, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        final AppSettings loaded = await settingsStore.load();
+        expect(
+          engine == SpeechEngine.voicevox
+              ? loaded.voicevoxVolume
+              : loaded.androidTtsVolume,
+          3.0,
+        );
+      });
+    }
+
     testWidgets('VOICEVOX style dropdown energetic persists values', (
       WidgetTester tester,
     ) async {

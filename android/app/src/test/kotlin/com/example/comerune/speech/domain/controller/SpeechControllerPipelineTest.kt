@@ -4,6 +4,7 @@ import com.example.comerune.speech.domain.queue.InMemorySpeechQueueManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -114,6 +115,32 @@ class SpeechControllerPipelineTest {
             "Second item should complete successfully",
             completedEvents.isNotEmpty()
         )
+    }
+
+    @Test
+    fun `prefetch is synthesized again when the volume changes during playback`() = runBlocking {
+        settings.save(settings.get().copy(volumeScale = 3f))
+        controller.initialize()
+
+        val latch = CountDownLatch(1)
+        player.playLatch = latch
+        // Queue both before starting, so that "first" is there to prefetch
+        // when "zero" begins to play. "zero" is held in playback.
+        controller.submitComment(rawComment("0", "zero"))
+        controller.submitComment(rawComment("1", "first"))
+        controller.start()
+        waitForSynthesis("first", times = 1)
+
+        controller.updateSettings(settings.get().copy(volumeScale = 1f))
+        player.playLatch = null
+        latch.countDown()
+        waitForSynthesis("first", times = 2)
+
+        assertEquals(1f, engine.synthesizedVolumes.last())
+    }
+
+    private suspend fun waitForSynthesis(text: String, times: Int) = withTimeout(2000) {
+        while (engine.synthesizedTexts.count { it == text } < times) delay(5)
     }
 
     @Test
