@@ -161,7 +161,7 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
 
     final Completer<reconnect.SessionEndpoints> endpoints =
         Completer<reconnect.SessionEndpoints>();
-    await _startSessionClient(
+    await _prepareSessionClient(
       lv: lv,
       userSession: userSession,
       webSocketUrl: webSocketUrl,
@@ -170,21 +170,15 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
     try {
       return await endpoints.future;
     } on reconnect.SessionWsConnectException catch (error) {
-      // With a URL, the page lets this user watch, so the failure is not
-      // about the login or the right to watch.
       final reconnect.SessionWsConnectFailureKind? permanentFailureKind =
-          webSocketUrl == null
-          ? programInfoFailure?.permanentFailureKind
-          : null;
-      // What the server said on the WebSocket is newer than what programinfo
-      // answered, so it wins.
-      if (permanentFailureKind == null ||
-          error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded ||
-          error.kind ==
-              reconnect.SessionWsConnectFailureKind.unknownDisconnectReason) {
+          _permanentFailureKindFor(
+            error,
+            programInfoFailure: programInfoFailure,
+            webSocketUrl: webSocketUrl,
+          );
+      if (permanentFailureKind == null) {
         rethrow;
       }
-      // Reported instead of the fallback's own failure (Issue #1035).
       throw reconnect.SessionWsConnectException(
         permanentFailureKind,
         cause: error.cause,
@@ -373,7 +367,7 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
   /// Makes a new client the active one, and has it answer through [endpoints].
   /// The caller connects it. A `null` [webSocketUrl] uses the URL that has
   /// only the program ID.
-  session_impl.SessionWsClient _startSessionClient({
+  session_impl.SessionWsClient _prepareSessionClient({
     required String lv,
     required String userSession,
     required Uri? webSocketUrl,
@@ -409,6 +403,28 @@ class SessionWsClientAdapter implements reconnect.SessionWsClient {
       },
     );
     return client;
+  }
+
+  /// Why programinfo refused, to report instead of [error], the WebSocket's own
+  /// failure (Issue #1035). `null` when [error] tells more.
+  reconnect.SessionWsConnectFailureKind? _permanentFailureKindFor(
+    reconnect.SessionWsConnectException error, {
+    required ProgramInfoResolveException? programInfoFailure,
+    required Uri? webSocketUrl,
+  }) {
+    // With a URL, the page lets this user watch, so the failure is not about
+    // the login or the right to watch.
+    if (webSocketUrl != null) {
+      return null;
+    }
+    // What the server said on the WebSocket is newer than what programinfo
+    // answered, so it wins.
+    if (error.kind == reconnect.SessionWsConnectFailureKind.broadcastEnded ||
+        error.kind ==
+            reconnect.SessionWsConnectFailureKind.unknownDisconnectReason) {
+      return null;
+    }
+    return programInfoFailure?.permanentFailureKind;
   }
 
   @override

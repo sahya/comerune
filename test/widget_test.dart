@@ -862,17 +862,15 @@ void main() {
       late Future<String> Function() readSession;
       late Future<WatchPageWebSocketUrlResult> Function() readPage;
 
-      WatchPageWebSocketUrlResult pageOf({
-        bool programEnded = false,
-        String? title = 'Page Title',
-      }) => WatchPageWebSocketUrlResult.resolved(
-        pageUrl,
-        programEnded: programEnded,
-        programTitle: title,
-        broadcasterName: 'Page Broadcaster',
-        beginAt: beginAt,
-        vposBaseAt: vposBaseAt,
-      );
+      WatchPageWebSocketUrlResult pageOf({bool programEnded = false}) =>
+          WatchPageWebSocketUrlResult.resolved(
+            pageUrl,
+            programEnded: programEnded,
+            programTitle: 'Page Title',
+            broadcasterName: 'Page Broadcaster',
+            beginAt: beginAt,
+            vposBaseAt: vposBaseAt,
+          );
 
       setUp(() {
         steps = <String>[];
@@ -896,8 +894,22 @@ void main() {
             commentPostConnector: CommentPostWsConnector(
               userSessionProvider: () async => '',
             ),
-            sessionChannelFactory: (Uri uri, _) {
-              steps.add(uri == pageUrl ? 'open page URL' : 'open ID-only URL');
+            sessionChannelFactory: (Uri uri, Map<String, String> headers) {
+              final String url = uri == pageUrl ? 'page URL' : 'ID-only URL';
+              final String login = switch (headers) {
+                {
+                  'Cookie': 'user_session=session-value',
+                  'X-Niconico-Session': 'session-value',
+                } =>
+                  'with the login',
+                _
+                    when headers.keys.any(
+                      <String>{'Cookie', 'X-Niconico-Session'}.contains,
+                    ) =>
+                  'with other login headers',
+                _ => 'without a login',
+              };
+              steps.add('open $url $login');
               return channel;
             },
             watchPageLookup:
@@ -1092,7 +1104,7 @@ void main() {
             'programinfo',
             ...notices,
             ...pageNotices,
-            'open page URL',
+            'open page URL with the login',
           ]);
         }
       });
@@ -1236,12 +1248,20 @@ void main() {
           for (final (
                 WatchPageWebSocketUrlResult page,
                 SessionWsConnectFailureKind expected,
+                String lastStep,
               )
-              in <(WatchPageWebSocketUrlResult, SessionWsConnectFailureKind)>[
-                (pageOf(), kind),
+              in <
+                (
+                  WatchPageWebSocketUrlResult,
+                  SessionWsConnectFailureKind,
+                  String,
+                )
+              >[
+                (pageOf(), kind, 'open page URL with the login'),
                 (
                   const WatchPageWebSocketUrlResult.unavailable(),
                   SessionWsConnectFailureKind.loginRequired,
+                  'open ID-only URL without a login',
                 ),
               ]) {
             channel = FakeSessionWsChannel();
@@ -1254,6 +1274,7 @@ void main() {
             final String reason = '${entry.key}, page ${page.status.name}';
             expect(failure?.kind, expected, reason: reason);
             expect(failure?.cause, cause, reason: reason);
+            expect(steps.last, lastStep, reason: reason);
           }
         }
       });
@@ -1327,7 +1348,7 @@ void main() {
           ),
         );
         await pumpEventQueue();
-        expect(steps.last, 'open page URL');
+        expect(steps.last, 'open page URL with the login');
         expect(channel.closeCount, 0);
 
         await adapter.disconnect();
