@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 
 import '../../app_logging.dart';
+import '../connection/watch_page_web_socket_url_resolver.dart';
 import '../follow/program_parser.dart' as program_parser;
 import 'niconico_authed_http_client.dart';
 
@@ -58,12 +59,17 @@ class BroadcasterEmbedResolver {
   /// must be at least as long as [connectionTimeout]; the default of
   /// 5 s connect / 8 s overall reserves ~3 s for the body read of a
   /// ~300 KB document, which is sufficient even on slow mobile networks.
+  ///
+  /// [userAgent] defaults to a desktop one, which gets the page with the
+  /// embedded data directly. A mobile one is redirected to the mobile site,
+  /// which has no embedded data, and gets back to that page only because
+  /// `dart:io` does not carry the User-Agent over to a redirect.
   BroadcasterEmbedResolver({
     HttpClient? httpClient,
     HttpClient Function()? httpClientFactory,
     Duration connectionTimeout = const Duration(seconds: 5),
     Duration requestTimeout = const Duration(seconds: 8),
-    String userAgent = NiconicoAuthedHttpClient.defaultUserAgent,
+    String userAgent = WatchPageWebSocketUrlResolver.desktopUserAgent,
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new,
        _connectionTimeout = connectionTimeout,
        _requestTimeout = requestTimeout,
