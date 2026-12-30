@@ -2773,7 +2773,7 @@ void main() {
         // Regression guard: after a successful retry, the ERROR icon from
         // the previous failure must NOT linger. Once `start()` completes the
         // screen transitions engineState ERROR → READY and isStarted=true,
-        // which in `_SpeechStatusIcon` should render the `volume_up` icon
+        // which in `SpeechStatusIcon` should render the `volume_up` icon
         // (not `error_outline`). Without this assertion a future change
         // that forgets to clear `_speechEngineState` on successful init
         // would leave the user with a stale ERROR icon even though speech
@@ -3711,7 +3711,7 @@ void main() {
         // Debug aid for failure investigations: print the actual icon under
         // the AppBar status key. Helps the next reader see immediately why
         // the assertion failed without re-deriving it from the priority
-        // logic in `_SpeechStatusIcon`.
+        // logic in `SpeechStatusIcon`.
         final Iterable<Icon> icons = tester
             .widgetList<Icon>(
               find.descendant(
