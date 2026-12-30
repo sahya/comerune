@@ -409,6 +409,7 @@ class _ComeruneAppState extends State<ComeruneApp> {
   /// The program opened last, until the user leaves it. Preparing the same one
   /// again is a reconnect, with the comment screen still showing its info.
   String? _openedLv;
+
   // 「未対応」と「番組が見つからない」のダイアログを出してよいかの判定と、
   // 提示済みの記録。
   final TimeshiftDialogGate _timeshiftDialogGate = TimeshiftDialogGate();
