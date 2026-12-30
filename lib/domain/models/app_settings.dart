@@ -671,7 +671,7 @@ class AppSettings {
   /// Android標準TTS の音高。0.5〜2.0、デフォ���ト 1.0。
   final double androidTtsPitch;
 
-  /// Android標準TTS の音量。0.0〜1.0、デフォルト 1.0。
+  /// Android標準TTS の音量。0.0〜3.0、デフォルト 1.0。
   final double androidTtsVolume;
 
   /// 配信が `ended` になった後も、最大 30 秒間は読み上げキューを継続させる

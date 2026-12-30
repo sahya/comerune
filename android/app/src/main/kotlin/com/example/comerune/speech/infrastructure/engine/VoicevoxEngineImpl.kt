@@ -75,6 +75,13 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
         }
 
         /**
+         * The part of [volumeScale] that [applyParametersToAudioQuery] leaves
+         * out: the volume itself above 1.0, otherwise 1.0 (nothing to add).
+         */
+        internal fun gainAboveQueryVolume(volumeScale: Float): Float =
+            sanitize(volumeScale, 1f).coerceAtLeast(1f)
+
+        /**
          * Return [fallback] when [value] is NaN or infinite.
          *
          * Fallback values must match the defaults in [SpeechSettings].
@@ -650,7 +657,7 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
             "Synthesis from AudioQuery returned null (text length=${request.text.length})"
         )
         // The query already carries the volume up to 1.0; add only the rest.
-        return applyVolumeToWav(wav, request.volumeScale.coerceAtLeast(1f))
+        return applyVolumeToWav(wav, gainAboveQueryVolume(request.volumeScale))
     }
 
     /**

@@ -135,4 +135,13 @@ class ApplyVolumeToWavTest {
         val samples = readSamples(result)
         assertEquals(15000, samples[0].toInt()) // clamped to 3.0 × 5000
     }
+
+    @Test
+    fun `AudioQuery synthesis gets only the gain its query left out`() {
+        assertEquals(1f, VoicevoxEngineImpl.gainAboveQueryVolume(0f))
+        assertEquals(1f, VoicevoxEngineImpl.gainAboveQueryVolume(1f))
+        assertEquals(3f, VoicevoxEngineImpl.gainAboveQueryVolume(3f))
+        // Not silence: the query falls back to a default volume for NaN.
+        assertEquals(1f, VoicevoxEngineImpl.gainAboveQueryVolume(Float.NaN))
+    }
 }
