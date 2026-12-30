@@ -693,9 +693,9 @@ class _CommentScreenState extends State<CommentScreen>
   /// Remains empty when the caller passes a pre-populated flat
   /// `contentFilter.presetNgWords` (legacy path) or when the asset failed
   /// to load. The matcher falls back to treating flat preset words as
-  /// `blockSpeechOnly` with no subcategory in that case, which keeps the
-  /// v1 behavior (matched comments are both silenced and hidden because
-  /// [NgDisplayPreferences] defaults to "allow nothing" in #613).
+  /// `blockSpeechOnly` with no subcategory in that case, so matched
+  /// comments are both silenced and hidden: no display toggle covers a word
+  /// without a subcategory.
   List<NgPresetCategory> _effectivePresetCategories =
       const <NgPresetCategory>[];
 
