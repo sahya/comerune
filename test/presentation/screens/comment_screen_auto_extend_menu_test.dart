@@ -470,6 +470,10 @@ void main() {
         );
         expect(label.right, lessThanOrEqualTo(switchRect.left));
         expect(
+          tester.getRect(find.text('終了の約5分前に30分延長')).right,
+          lessThanOrEqualTo(switchRect.left),
+        );
+        expect(
           switchRect.right,
           lessThanOrEqualTo(tester.getRect(toggle).right),
         );
@@ -510,8 +514,8 @@ void main() {
       );
       expect(find.text('終了の約5分前に30分延長'), findsOneWidget);
       expect(find.text('この画面の表示中だけ動きます'), findsNothing);
-      // Indented like the name of the switch, on one line, and centered with
-      // the switch.
+      // Starts where the names of the items start, and the switch is centered
+      // beside the two lines.
       final Rect name = tester.getRect(find.text('自動延長'));
       final Finder description = find.text('終了の約5分前に30分延長');
       expect(tester.getRect(description).left, name.left);

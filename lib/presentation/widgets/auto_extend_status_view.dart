@@ -44,7 +44,8 @@ class AutoExtendMenuStatus extends StatelessWidget {
       ],
     );
     final (IconData? icon, String text) = _describe();
-    final String? limit = isSwitchedOn
+    // Says nothing about the background when no extension will come anyway.
+    final String? limit = isSwitchedOn && (status?.isPending ?? false)
         ? AppStrings.autoExtendBroadcast.backgroundLimit(background)
         : null;
     return Column(

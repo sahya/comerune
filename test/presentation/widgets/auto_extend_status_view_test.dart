@@ -109,6 +109,38 @@ void main() {
         );
       }
     });
+
+    testWidgets('tells about the background only while an extension may come', (
+      WidgetTester tester,
+    ) async {
+      const Set<AutoExtendPhase> pending = <AutoExtendPhase>{
+        AutoExtendPhase.endTimeUnknown,
+        AutoExtendPhase.scheduled,
+        AutoExtendPhase.checking,
+        AutoExtendPhase.confirming,
+      };
+      for (final AutoExtendPhase phase in AutoExtendPhase.values) {
+        await tester.pumpWidget(
+          _wrap(
+            AutoExtendMenuStatus(
+              isSwitchedOn: true,
+              status: statusOf(phase),
+              background: AutoExtendBackgroundState.unavailable,
+            ),
+          ),
+        );
+        expect(
+          find.text(expected[phase]!.$1),
+          findsOneWidget,
+          reason: phase.name,
+        );
+        expect(
+          find.text('この画面の表示中だけ動きます'),
+          pending.contains(phase) ? findsOneWidget : findsNothing,
+          reason: phase.name,
+        );
+      }
+    });
   });
 
   group('AutoExtendProblemNotice', () {
