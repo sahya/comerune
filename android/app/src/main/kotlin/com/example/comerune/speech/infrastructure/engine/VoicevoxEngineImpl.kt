@@ -3,6 +3,7 @@ package com.example.comerune.speech.infrastructure.engine
 import android.content.Context
 import android.util.Log
 import com.example.comerune.speech.domain.engine.VoicevoxEngine
+import com.example.comerune.speech.domain.model.MAX_SPEECH_VOLUME
 import com.example.comerune.speech.domain.model.SpeechRequest
 import com.example.comerune.speech.domain.model.SynthesisMode
 import com.example.comerune.speech.domain.model.TtsEngineState
@@ -21,6 +22,8 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * Real implementation of [VoicevoxEngine] backed by VOICEVOX Core 0.16.2 via JNI.
@@ -39,6 +42,11 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
         private const val OPEN_JTALK_DICT_DIR_NAME = "open_jtalk_dic_utf_8-1.11"
         private const val VVM_DIR_NAME = "voicevox_models"
 
+        private const val FULL_SCALE = 32767f
+
+        /** Level, relative to full scale, above which [softLimit] acts. */
+        private const val SOFT_LIMIT_START = 0.75f
+
         /**
          * Apply speech parameters to an AudioQuery JSON string.
          *
@@ -55,7 +63,12 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
             json.put("speedScale", sanitize(request.speedScale, 1.15f).toDouble())
             json.put("pitchScale", sanitize(request.pitchScale, 0.0f).toDouble())
             json.put("intonationScale", sanitize(request.intonationScale, 1.0f).toDouble())
-            json.put("volumeScale", sanitize(request.volumeScale, 0.7f).toDouble())
+            // Anything above 1.0 is applied afterwards by [applyVolumeToWav]:
+            // the engine would cut the peaks off flat, which sounds harsh.
+            json.put(
+                "volumeScale",
+                sanitize(request.volumeScale, 0.7f).coerceAtMost(1f).toDouble()
+            )
             json.put("prePhonemeLength", sanitize(request.prePhonemeLength, 0.1f).toDouble())
             json.put("postPhonemeLength", sanitize(request.postPhonemeLength, 0.1f).toDouble())
             return json.toString()
@@ -73,14 +86,15 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
          * Apply [volumeScale] to the PCM samples in a 16-bit WAV byte array.
          *
          * Scans for the "data" chunk, then multiplies each 16-bit little-endian
-         * sample by [volumeScale], clamping to [-32768, 32767].
+         * sample by [volumeScale] (0 to [MAX_SPEECH_VOLUME]). Above 1.0 the
+         * peaks are rounded off by [softLimit] so they stay within 16 bits.
          *
          * Returns the original [wavBytes] unmodified if volumeScale is
          * effectively 1.0, or if the WAV format cannot be parsed.
          */
         internal fun applyVolumeToWav(wavBytes: ByteArray, volumeScale: Float): ByteArray {
             if (wavBytes.size < 44) return wavBytes
-            val clamped = volumeScale.coerceIn(0f, 2f)
+            val clamped = volumeScale.coerceIn(0f, MAX_SPEECH_VOLUME)
             if ((clamped - 1.0f).let { it > -0.001f && it < 0.001f }) return wavBytes
 
             val dataOffset = findDataChunkOffset(wavBytes) ?: return wavBytes
@@ -91,12 +105,33 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
                 val lo = result[i].toInt() and 0xFF
                 val hi = result[i + 1].toInt()
                 val sample = (hi shl 8) or lo
-                val scaled = (sample * clamped).toInt().coerceIn(-32768, 32767)
+                val amplified =
+                    if (clamped > 1f) softLimit(sample * clamped, clamped) else sample * clamped
+                val scaled = amplified.toInt().coerceIn(-32768, 32767)
                 result[i] = (scaled and 0xFF).toByte()
                 result[i + 1] = ((scaled shr 8) and 0xFF).toByte()
                 i += 2
             }
             return result
+        }
+
+        /**
+         * Rounds off an [amplified] sample instead of cutting it off at the
+         * 16-bit limit, which would add harsh distortion.
+         *
+         * Samples up to [SOFT_LIMIT_START] are left as they are. Above it the
+         * curve flattens so that a full-scale input multiplied by [gain] lands
+         * exactly on full scale. As [gain] approaches 1.0 the curve becomes a
+         * straight line, so raising the volume never makes a sample quieter.
+         */
+        private fun softLimit(amplified: Float, gain: Float): Float {
+            val level = abs(amplified) / FULL_SCALE
+            if (level <= SOFT_LIMIT_START) return amplified
+            val room = 1f - SOFT_LIMIT_START
+            val over = (level - SOFT_LIMIT_START) / room
+            val maxOver = (gain - SOFT_LIMIT_START) / room
+            val limited = over * (1f + over / (maxOver * maxOver)) / (1f + over)
+            return (SOFT_LIMIT_START + room * limited) * FULL_SCALE * sign(amplified)
         }
 
         private fun findDataChunkOffset(wavBytes: ByteArray): Int? {
@@ -608,12 +643,14 @@ class VoicevoxEngineImpl(private val context: Context) : VoicevoxEngine {
             request
         )
 
-        return NativeVoicevoxBridge.nativeSynthesis(
+        val wav = NativeVoicevoxBridge.nativeSynthesis(
             audioQueryJson = modifiedJson,
             speakerId = request.speakerId
         ) ?: throw RuntimeException(
             "Synthesis from AudioQuery returned null (text length=${request.text.length})"
         )
+        // The query already carries the volume up to 1.0; add only the rest.
+        return applyVolumeToWav(wav, request.volumeScale.coerceAtLeast(1f))
     }
 
     /**

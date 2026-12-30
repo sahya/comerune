@@ -655,7 +655,9 @@ VOICEVOX の `/audio_query` で生成されるクエリのパラメータを調�
 | 話速 | `Slider` + 数値表示 | 「話速」 | `1.0` | 0.5〜2.0 | VOICEVOX `audio_query.speedScale` |
 | 音高 | `Slider` + 数値表示 | 「音高」 | `0.0` | -0.15〜0.15 | VOICEVOX `audio_query.pitchScale` |
 | 抑揚 | `Slider` + 数値表示 | 「抑揚」 | `1.0` | 0.0〜2.0 | VOICEVOX `audio_query.intonationScale` |
-| 音量 | `Slider` + 数値表示 | 「音量」 | `1.0` | 0.0〜2.0 | VOICEVOX `audio_query.volumeScale` |
+| 音量 | `Slider` + 数値表示 | 「音量」 | `1.0` | 0.0〜3.0 | 1.0 までは VOICEVOX `audio_query.volumeScale`。1.0 を超える分は合成後の音声に掛け、頭打ちで音が割れるのを抑える |
+
+音量は、Android 標準の読み上げでも 0.0〜3.0（既定 1.0）とする。1.0 を超える分は端末の音量増幅の機能を使い、使えない端末では 1.0 で読み上げる。1.0 より大きくしたときは、音が割れることがあると、スライダーの下に表示する。
 
 ##### 話者選択について
 

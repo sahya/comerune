@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1038,6 +1039,77 @@ class AndroidTtsSpeakerTest {
         assertTrue("clamped timeout must allow normal onDone to succeed", result.isSuccess)
     }
 
+    // ----------------------------------------------------------------------
+    // Volume above the platform maximum (1.0)
+    // ----------------------------------------------------------------------
+
+    private class FakeLoudnessBooster(private val sessionId: Int?) : SpeechLoudnessBooster {
+        val requestedVolumes = mutableListOf<Float>()
+        var releaseCount = 0
+
+        override fun sessionFor(volume: Float): Int? {
+            requestedVolumes.add(volume)
+            return if (volume > 1f) sessionId else null
+        }
+
+        override fun release() {
+            releaseCount++
+        }
+    }
+
+    private suspend fun speakAt(
+        speaker: AndroidTtsSpeaker,
+        factory: FakeTextToSpeechFactory,
+        listener: UtteranceProgressListener,
+        volume: Float,
+        utteranceId: String,
+    ): FakeTextToSpeechAdapter.SpeakInvocation = coroutineScope {
+        speaker.setVolume(volume)
+        val speaking = async { speaker.speak("本文", utteranceId) }
+        awaitSpeakRecorded(factory, utteranceId)
+        listener.onDone(utteranceId)
+        assertTrue(speaking.await().isSuccess)
+        factory.createdEngines.first().speakInvocations.last()
+    }
+
+    @Test
+    fun `volume above 1_0 is spoken at full volume in the boosted session`() = runBlocking {
+        val booster = FakeLoudnessBooster(sessionId = 42)
+        val (speaker, factory, listener) = readySpeaker(booster)
+
+        val boosted = speakAt(speaker, factory, listener, volume = 3f, utteranceId = "a")
+        assertEquals(1f, boosted.volume)
+        assertEquals(42, boosted.audioSessionId)
+
+        // Out-of-range settings are limited to 3.0, and lowering the volume
+        // goes back to plain playback.
+        speakAt(speaker, factory, listener, volume = 9f, utteranceId = "b")
+        val normal = speakAt(speaker, factory, listener, volume = 0.4f, utteranceId = "c")
+        assertEquals(0.4f, normal.volume)
+        assertNull(normal.audioSessionId)
+        assertEquals(listOf(3f, 3f, 0.4f), booster.requestedVolumes)
+
+        speaker.release()
+        assertEquals(1, booster.releaseCount)
+    }
+
+    @Test
+    fun `volume above 1_0 is still spoken when the device cannot amplify`() = runBlocking {
+        val (speaker, factory, listener) = readySpeaker(FakeLoudnessBooster(sessionId = null))
+
+        val spoken = speakAt(speaker, factory, listener, volume = 3f, utteranceId = "a")
+
+        assertEquals(1f, spoken.volume)
+        assertNull(spoken.audioSessionId)
+    }
+
+    @Test
+    fun `volume converts to gain in millibels`() {
+        assertEquals(0, volumeToGainMillibels(1f))
+        assertEquals(602, volumeToGainMillibels(2f))
+        assertEquals(954, volumeToGainMillibels(3f))
+    }
+
     @Test
     fun `initialize after release constructs a fresh engine`() = runBlocking {
         val factory = FakeTextToSpeechFactory()
@@ -1242,10 +1314,10 @@ private suspend fun waitUntil(
  * can drive the [UtteranceProgressListener] directly. Used by the issue
  * #737 stale-callback tests.
  */
-private suspend fun readySpeaker():
+private suspend fun readySpeaker(loudnessBooster: SpeechLoudnessBooster? = null):
     Triple<AndroidTtsSpeaker, FakeTextToSpeechFactory, UtteranceProgressListener> {
     val factory = FakeTextToSpeechFactory()
-    val speaker = AndroidTtsSpeaker(factory)
+    val speaker = AndroidTtsSpeaker(factory, loudnessBooster = loudnessBooster)
 
     coroutineScope {
         val initJob = launch { speaker.initialize() }

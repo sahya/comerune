@@ -3,6 +3,7 @@ package com.example.comerune.speech.infrastructure.engine
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -66,12 +67,42 @@ class ApplyVolumeToWavTest {
     }
 
     @Test
-    fun `volumeScale 2_0 clamps to 32767`() {
-        val wav = buildWav(shortArrayOf(20000, -20000))
-        val result = VoicevoxEngineImpl.applyVolumeToWav(wav, 2.0f)
-        val samples = readSamples(result)
-        assertEquals(32767, samples[0].toInt()) // 40000 clamped
-        assertEquals(-32768, samples[1].toInt()) // -40000 clamped
+    fun `volumeScale 3_0 triples samples that stay clear of the limit`() {
+        val wav = buildWav(shortArrayOf(5000, -5000))
+        val samples = readSamples(VoicevoxEngineImpl.applyVolumeToWav(wav, 3.0f))
+        assertEquals(15000, samples[0].toInt())
+        assertEquals(-15000, samples[1].toInt())
+    }
+
+    @Test
+    fun `peaks beyond the limit are rounded off instead of cut flat`() {
+        val wav = buildWav(shortArrayOf(12000, 16000, 24000, 32767, -12000, -32768))
+        val samples = readSamples(VoicevoxEngineImpl.applyVolumeToWav(wav, 3.0f))
+        // Louder input still gives louder output: no flat top.
+        assertTrue(samples[0] < samples[1])
+        assertTrue(samples[1] < samples[2])
+        assertTrue(samples[2] < samples[3])
+        assertEquals(32767, samples[3].toInt())
+        assertEquals(-samples[0].toInt(), samples[4].toInt())
+        assertEquals(-32768.0, samples[5].toDouble(), 1.0)
+    }
+
+    @Test
+    fun `raising the volume above 1_0 never makes a sample quieter`() {
+        val input = ShortArray(33) { (it * 1024).coerceAtMost(32767).toShort() }
+        var previous = input
+        for (volume in listOf(1.01f, 1.1f, 1.5f, 2.0f, 2.5f, 3.0f)) {
+            val current =
+                readSamples(VoicevoxEngineImpl.applyVolumeToWav(buildWav(input), volume))
+            for (i in input.indices) {
+                assertTrue(
+                    "volume=$volume sample=${input[i]}: ${previous[i]} -> ${current[i]}",
+                    // 1 allows for rounding.
+                    current[i] >= previous[i] - 1,
+                )
+            }
+            previous = current
+        }
     }
 
     @Test
@@ -98,10 +129,10 @@ class ApplyVolumeToWavTest {
     }
 
     @Test
-    fun `volumeScale above 2 is clamped to 2`() {
-        val wav = buildWav(shortArrayOf(10000))
+    fun `volumeScale above 3 is clamped to 3`() {
+        val wav = buildWav(shortArrayOf(5000))
         val result = VoicevoxEngineImpl.applyVolumeToWav(wav, 5.0f)
         val samples = readSamples(result)
-        assertEquals(20000, samples[0].toInt()) // clamped to 2.0 × 10000
+        assertEquals(15000, samples[0].toInt()) // clamped to 3.0 × 5000
     }
 }
