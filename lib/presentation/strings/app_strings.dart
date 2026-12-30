@@ -486,22 +486,23 @@ final class NgWordListStrings {
 final class ConnectionStrings {
   const ConnectionStrings._();
 
-  /// 番組につながらなかったとき。理由の細かい違いは利用者の操作に関係しない
-  /// ので、デバッグモードのエラーコードでだけ見分ける。
-  String get connectFailed => '接続できませんでした';
-
-  /// つながったあと、コメントを受け取れなかったとき。
-  String get receiveFailed => 'コメントを受信できませんでした';
+  /// 番組につながらないか、コメントを受け取れなくなったとき。理由の細かい違いは
+  /// 利用者の操作に関係しないので、デバッグモードのエラーコードでだけ見分ける。
+  /// 視聴中に切れたときも、つなぎ直しを繰り返したあとに出るので、「切れました」で
+  /// はなく、今つながらないことを伝える。
+  ///
+  /// [connectionFailureGuidance] と合わせて、4 秒で読み終えられる長さにする。
+  String get connectFailed => '接続できません';
 
   /// 通信の失敗かもしれないときの、次にすること。
   ///
-  /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ書き方にする。
-  /// 次の操作だけが違い、放送中は再接続ボタンを案内する。
-  String get connectionFailureGuidance => '通信状況を確認してから、再接続ボタンを押してください。';
+  /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ言葉で始める。
+  /// 次の操作だけが違い、放送中は再接続をすすめる。
+  String get connectionFailureGuidance => '通信状況を確認して、再接続してください。';
 
   /// 通信のせいとは限らないが、再接続ボタンで回復し得るときの誘導文
   /// （末尾に連結して使用する）。
-  String get retryGuidance => '再接続ボタンで再試行できます。';
+  String get retryGuidance => '再接続ボタンで再開できます。';
 
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
   String get nonRetryableNotice => '再接続しても解消しません。';
@@ -517,17 +518,21 @@ final class ConnectionStrings {
 
   /// ログインしなくても見られる番組でも起こり得るので、「ログインが必要です」
   /// とは言い切らない。
-  String get loginRequired => receiveFailed;
+  String get loginRequired => 'コメントを受信できませんでした';
   String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
 
   /// サーバーが、アプリの知らない理由で接続を切ったとき（Issue #1037）。
   /// 自動では再接続しないが、手動ではできるので、[retryGuidance] を添える。
-  String get unknownDisconnectReason => 'サーバーから切断されました（理由不明）';
+  /// 合わせて 4 秒で読み終えられる長さにするため、理由が分からないことは
+  /// 書かない。利用者が次にすることは変わらない。
+  String get unknownDisconnectReason => 'サーバーから切断されました';
 
-  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。
-  String get unknownDisconnectReasonSpeech => 'サーバーから切断されました。再接続ボタンで再開できます。';
+  /// 上の切断を、画面を見ずに読み上げを聞いている人に伝える音声。同じ出来事だと
+  /// 分かるように、画面と同じ言葉にする。
+  String get unknownDisconnectReasonSpeech =>
+      '$unknownDisconnectReason。$retryGuidance';
 
   /// 番組が見つからないときのダイアログのタイトル。
   ///
@@ -642,7 +647,7 @@ final class TimeshiftStrings {
 
   /// 通信・解析・タイムアウトで取得できないとき。
   String get unavailableFailedTitle => 'コメントを取得できませんでした';
-  String get unavailableFailedBody => '通信状況を確認してから、番組を開き直してください。';
+  String get unavailableFailedBody => '通信状況を確認して、番組を開き直してください。';
 
   /// タイムシフト未対応ダイアログのタイトル。
   ///

@@ -433,6 +433,49 @@ void main() {
       },
     );
 
+    for (final double scale in <double>[1.0, 1.15, 1.3, 2.0]) {
+      testWidgets('broadcaster entries do not overflow at text scale $scale', (
+        WidgetTester tester,
+      ) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            broadcastControlRepository: _NoOpBroadcastControlRepository(),
+            autoExtendBroadcastEnabled: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        (tester.state<State<CommentScreen>>(find.byType(CommentScreen))
+                as CommentScreenTestAccess)
+            .setBroadcasterForTesting(isBroadcaster: true);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final Finder toggle = find.byKey(
+          const Key('auto-extend-broadcast-toggle'),
+        );
+        final Rect label = tester.getRect(
+          find.descendant(of: toggle, matching: find.text('自動延長')),
+        );
+        final Rect switchRect = tester.getRect(
+          find.descendant(of: toggle, matching: find.byType(Switch)),
+        );
+        expect(label.right, lessThanOrEqualTo(switchRect.left));
+        expect(
+          switchRect.right,
+          lessThanOrEqualTo(tester.getRect(toggle).right),
+        );
+      });
+    }
+
     testWidgets('tells below the switch what will happen (Issue #888)', (
       WidgetTester tester,
     ) async {

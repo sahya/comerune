@@ -119,17 +119,40 @@ void main() {
     test('再試行誘導文と非再試行案内文が既定ロケールで固定される', () {
       // Issue #639 cause 3: UI が isRetryable に応じて切り替える案内文。
       // バイト完全一致を維持し、既存 Snackbar のリグレッションを防ぐ。
-      expect(AppStrings.connection.retryGuidance, '再接続ボタンで再試行できます。');
+      expect(AppStrings.connection.retryGuidance, '再接続ボタンで再開できます。');
       expect(AppStrings.connection.nonRetryableNotice, '再接続しても解消しません。');
     });
 
     test('通信の失敗の案内は、終了番組の案内と同じ言葉で始まる', () {
-      const String check = '通信状況を確認してから、';
+      const String check = '通信状況を確認して、';
       expect(
         AppStrings.connection.connectionFailureGuidance,
-        '$check再接続ボタンを押してください。',
+        '${check}再接続してください。',
       );
       expect(AppStrings.timeshift.unavailableFailedBody, startsWith(check));
+    });
+
+    test('理由の分からない切断は、画面と読み上げで同じ言葉を使う', () {
+      expect(
+        AppStrings.connection.unknownDisconnectReasonSpeech,
+        'サーバーから切断されました。再接続ボタンで再開できます。',
+      );
+    });
+
+    test('4 秒だけ出す案内は、その間に読み終えられる長さにする', () {
+      // 1 秒に 7 文字（1 分に 420 文字）を目安にする。
+      for (final (String reason, String guidance) in <(String, String)>[
+        (
+          AppStrings.connection.connectFailed,
+          AppStrings.connection.connectionFailureGuidance,
+        ),
+        (
+          AppStrings.connection.unknownDisconnectReason,
+          AppStrings.connection.retryGuidance,
+        ),
+      ]) {
+        expect('$reason $guidance'.length, lessThanOrEqualTo(4 * 7));
+      }
     });
 
     test('初回接続を再試行している間の文言が、回数つきで固定される（Issue #1035）', () {
@@ -174,7 +197,7 @@ void main() {
       expect(AppStrings.timeshift.unavailableFailedTitle, 'コメントを取得できませんでした');
       expect(
         AppStrings.timeshift.unavailableFailedBody,
-        '通信状況を確認してから、番組を開き直してください。',
+        '通信状況を確認して、番組を開き直してください。',
       );
       // 「再試行」ボタンを連想させる語は使わない（Issue #639）。この案内が
       // 出る終了番組では再接続ボタンも出さない（Issue #646）ため、次の操作は

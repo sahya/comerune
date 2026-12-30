@@ -116,7 +116,7 @@ extension ConnectionErrorCodeExtension on ConnectionErrorCode {
 
   /// 再接続ボタンでの再試行に意味があるかを示す分類フラグ。
   ///
-  /// UI はこの値に基づき「再接続ボタンで再試行できます」という誘導表示を
+  /// UI はこの値に基づき、再接続をすすめる案内を出すかどうかを
   /// 切り替える（Issue #639 cause 3）。[ConnectionSupervisor] は、初回接続の
   /// 失敗を自動でやり直すかどうかと、アプリに戻ったときに自動でつなぎ直すか
   /// どうかも、この値で決める（Issue #1035, #1039）。

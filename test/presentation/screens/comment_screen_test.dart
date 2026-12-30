@@ -944,6 +944,47 @@ void main() {
       );
     });
 
+    for (final double scale in <double>[1.0, 1.15, 1.3, 2.0]) {
+      testWidgets('menu labels wrap instead of overflowing at text scale '
+          '$scale', (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await tester.pumpWidget(
+          _buildScreen(
+            supervisor: _buildStreamingSupervisor(),
+            messages: const <AppMessage>[],
+            commentLogWriter: _FakeCommentLogWriter(),
+            onOpenSettings: () async {},
+          ),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('appbar-overflow-menu')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        for (final (String key, String label) in <(String, String)>[
+          ('comment-search-button', 'コメントを検索'),
+          ('save-comment-log-button', 'コメントログを保存'),
+          ('settings-button', '設定'),
+        ]) {
+          final Finder item = find.byKey(Key(key));
+          final Finder text = find.descendant(
+            of: item,
+            matching: find.text(label),
+          );
+          final Rect itemRect = tester.getRect(item);
+          final Rect textRect = tester.getRect(text);
+          expect(textRect.right, lessThanOrEqualTo(itemRect.right));
+          expect(textRect.top, greaterThanOrEqualTo(itemRect.top));
+          expect(textRect.bottom, lessThanOrEqualTo(itemRect.bottom));
+        }
+      });
+    }
+
     testWidgets('wakelock is released 45 seconds after ENDED', (
       WidgetTester tester,
     ) async {
@@ -1493,10 +1534,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(
-        find.text('接続できませんでした 通信状況を確認してから、再接続ボタンを押してください。'),
-        findsOneWidget,
-      );
+      expect(find.text('接続できません 通信状況を確認して、再接続してください。'), findsOneWidget);
     });
 
     for (final (ConnectionErrorCode code, String message, int seconds)
@@ -1520,24 +1558,16 @@ void main() {
           // The notice covers the reconnect button that it asks to press.
           (
             ConnectionErrorCode.unknownDisconnectReason,
-            'サーバーから切断されました（理由不明） 再接続ボタンで再試行できます。',
+            'サーバーから切断されました 再接続ボタンで再開できます。',
             4,
           ),
           for (final ConnectionErrorCode code in <ConnectionErrorCode>[
             ConnectionErrorCode.sessionWsConnectFailed,
             ConnectionErrorCode.sessionWsTimeout,
-          ])
-            (code, '接続できませんでした 通信状況を確認してから、再接続ボタンを押してください。', 4),
-          for (final ConnectionErrorCode code in <ConnectionErrorCode>[
             ConnectionErrorCode.ndgrStreamFailed,
             ConnectionErrorCode.legacyWsFailed,
           ])
-            (
-              code,
-              'コメントを受信できませんでした '
-                  '通信状況を確認してから、再接続ボタンを押してください。',
-              4,
-            ),
+            (code, '接続できません 通信状況を確認して、再接続してください。', 4),
         ]) {
       testWidgets('${code.code} says why and what to do for $seconds seconds '
           '(#1035, #1037)', (WidgetTester tester) async {
@@ -1556,15 +1586,15 @@ void main() {
       });
     }
 
-    testWidgets('the longest failure notice is not cut off on a narrow screen '
+    testWidgets('the failure notice is not cut off on a narrow screen '
         'with large text', (WidgetTester tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       for (final (double textScale, double maxHeight) in <(double, double)>[
-        // Three lines of 14 px text (20 px high each).
-        (1, 62),
+        // Two lines of 14 px text (20 px high each).
+        (1, 42),
         (2, 640),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = textScale;
@@ -1584,9 +1614,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
 
-        final Rect text = tester.getRect(
-          find.textContaining('コメントを受信できませんでした'),
-        );
+        final Rect text = tester.getRect(find.textContaining('接続できません'));
         expect(text.top, greaterThanOrEqualTo(0));
         expect(text.bottom, lessThanOrEqualTo(640));
         expect(text.height, lessThanOrEqualTo(maxHeight));
@@ -1856,7 +1884,7 @@ void main() {
           whileAway: () =>
               supervisor.fail(ConnectionErrorCode.unknownDisconnectReason),
         );
-        expect(find.textContaining('再接続ボタンで再試行できます。'), findsOneWidget);
+        expect(find.textContaining('再接続ボタンで再開できます。'), findsOneWidget);
         await leaveAndReturn(tester);
         expect(reconnectCalls, 0);
         expect(supervisor.status, ConnectionStatus.failed);
@@ -1928,7 +1956,7 @@ void main() {
 
         expect(reconnectCalls, 1);
         expect(logWriter.saveCallCount, 1);
-        expect(find.textContaining('接続できませんでした'), findsOneWidget);
+        expect(find.textContaining('接続できません'), findsOneWidget);
 
         // Comments received after a successful reconnect are saved as usual.
         await leaveAndReturn(tester);
