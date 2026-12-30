@@ -2286,6 +2286,27 @@ void main() {
         expect(oldProgram, findsNothing);
         expect(newProgram, findsOneWidget);
       });
+
+      testWidgets('the regular refresh goes on when the latest one never '
+          'answers', (WidgetTester tester) async {
+        await open(tester);
+        final Completer<void> lateAnswer = Completer<void>();
+        repository.answerAfter = lateAnswer.future;
+        await tester.pump(const Duration(seconds: 65));
+        repository.answerAfter = Completer<void>().future;
+        await openSettings(tester);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        lateAnswer.complete();
+        await tester.pump();
+
+        repository
+          ..answerAfter = null
+          ..programs = <FollowProgram>[program('新しい一覧の番組')];
+        await tester.pump(const Duration(seconds: 65));
+        await tester.pump();
+        expect(newProgram, findsOneWidget);
+      });
     });
   });
 

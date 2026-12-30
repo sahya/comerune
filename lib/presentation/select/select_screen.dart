@@ -1940,7 +1940,8 @@ class _SelectScreenState extends State<SelectScreen>
       return;
     }
 
-    // Also when a newer refresh is running: it may never get an answer.
+    // Even when this refresh is out of date: a newer one may never get an
+    // answer, or may not have started yet.
     _followRefreshTimer?.cancel();
     _followRefreshTimer = Timer(
       _followRefreshInterval,
