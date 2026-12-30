@@ -1493,7 +1493,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('コメントサーバーの取得に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
+      expect(
+        find.text('接続できませんでした 通信状況を確認してから、再接続ボタンを押してください。'),
+        findsOneWidget,
+      );
     });
 
     for (final (ConnectionErrorCode code, String message, int seconds)
@@ -1520,6 +1523,21 @@ void main() {
             'サーバーから切断されました（理由不明） 再接続ボタンで再試行できます。',
             4,
           ),
+          for (final ConnectionErrorCode code in <ConnectionErrorCode>[
+            ConnectionErrorCode.sessionWsConnectFailed,
+            ConnectionErrorCode.sessionWsTimeout,
+          ])
+            (code, '接続できませんでした 通信状況を確認してから、再接続ボタンを押してください。', 4),
+          for (final ConnectionErrorCode code in <ConnectionErrorCode>[
+            ConnectionErrorCode.ndgrStreamFailed,
+            ConnectionErrorCode.legacyWsFailed,
+          ])
+            (
+              code,
+              'コメントを受信できませんでした '
+                  '通信状況を確認してから、再接続ボタンを押してください。',
+              4,
+            ),
         ]) {
       testWidgets('${code.code} says why and what to do for $seconds seconds '
           '(#1035, #1037)', (WidgetTester tester) async {
@@ -1537,6 +1555,44 @@ void main() {
         expect(snackBar.duration, Duration(seconds: seconds));
       });
     }
+
+    testWidgets('the longest failure notice is not cut off on a narrow screen '
+        'with large text', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (double textScale, double maxHeight) in <(double, double)>[
+        // Three lines of 14 px text (20 px high each).
+        (1, 62),
+        (2, 640),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        final ConnectionSupervisor supervisor = _buildStreamingSupervisor();
+        await tester.pumpWidget(
+          KeyedSubtree(
+            key: ValueKey<double>(textScale),
+            child: _buildScreen(
+              supervisor: supervisor,
+              messages: const <AppMessage>[],
+            ),
+          ),
+        );
+        supervisor.fail(ConnectionErrorCode.ndgrStreamFailed);
+        await tester.pump();
+        // The notice slides in from the bottom.
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+
+        final Rect text = tester.getRect(
+          find.textContaining('コメントを受信できませんでした'),
+        );
+        expect(text.top, greaterThanOrEqualTo(0));
+        expect(text.bottom, lessThanOrEqualTo(640));
+        expect(text.height, lessThanOrEqualTo(maxHeight));
+        expect(tester.takeException(), isNull);
+      }
+    });
 
     testWidgets('shows a banner, not a snackbar, only while the first '
         'connection is being retried (#1035)', (WidgetTester tester) async {
@@ -1639,7 +1695,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.textContaining('再接続しても解消しません。'), findsOneWidget);
-      expect(find.textContaining('再接続ボタンで再試行できます。'), findsNothing);
+      expect(find.textContaining('再接続ボタン'), findsNothing);
     });
 
     testWidgets(
@@ -1671,7 +1727,7 @@ void main() {
         expect(find.textContaining('code: LV_PARSE_FAILED'), findsOneWidget);
         expect(find.textContaining('原因: invalid lv format'), findsOneWidget);
         expect(find.textContaining('再接続しても解消しません。'), findsOneWidget);
-        expect(find.textContaining('再接続ボタンで再試行できます。'), findsNothing);
+        expect(find.textContaining('再接続ボタン'), findsNothing);
       },
     );
 
@@ -1872,7 +1928,7 @@ void main() {
 
         expect(reconnectCalls, 1);
         expect(logWriter.saveCallCount, 1);
-        expect(find.text('セッション接続に失敗しました 再接続ボタンで再試行できます。'), findsOneWidget);
+        expect(find.textContaining('接続できませんでした'), findsOneWidget);
 
         // Comments received after a successful reconnect are saved as usual.
         await leaveAndReturn(tester);

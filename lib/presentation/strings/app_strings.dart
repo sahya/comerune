@@ -213,18 +213,22 @@ final class SelectScreenStrings {
   /// 未ログインのときの案内。
   ///
   /// このアプリでできることだけを書く。アプリからフォローはできないので、
-  /// できるように読める書き方をしない。
-  String get loginBannerMessage => 'ログインすると、コメントが投稿できます';
+  /// できるように読める書き方をしない。1 行には収まらないので、言葉の途中で
+  /// 折り返さないように、区切りのよい所で改行する。
+  String get loginBannerMessage =>
+      'ログインすると、コメント投稿や\n'
+      '自分の放送の操作ができます';
 
   /// 画面読み上げ用。見た目の文言に、タップで何が開くかを足す。
-  String get loginBannerSemanticsLabel => '$loginBannerMessage。タップして設定を開く';
+  String get loginBannerSemanticsLabel =>
+      '${loginBannerMessage.replaceAll('\n', '')}。タップして設定を開く';
 
   /// ログイン済みで、一覧に出す番組がないとき。
   String get emptyListMessage => '放送中の番組はありません';
 
-  /// 未ログインで、一覧に出す番組がないとき。フォロー中の放送は未ログインでは
-  /// 取得しないので、「ありません」とは書かない。
-  String get emptyListLoggedOutMessage => 'フォロー中の放送はログイン後に表示';
+  /// 未ログインで、一覧に出す番組がないとき。自分の放送とフォロー中の放送は
+  /// 未ログインでは取得しないので、「ありません」とは書かない。
+  String get emptyListLoggedOutMessage => '自分やフォロー中の放送はログイン後に表示';
 }
 
 /// `SettingsScreen` で使用する文字列の集約。
@@ -239,7 +243,8 @@ final class SettingsStrings {
   String get accountLoggedInLabel => 'ログイン済み';
   String get accountLoginNotRequired => '放送中の公開番組のコメントは、ログインしなくても見られます。';
   String get accountLoginRequired =>
-      'コメントの投稿、フォロー中の放送の一覧、終了した番組のコメントには、ログインが必要です。';
+      'コメントの投稿、自分の放送の操作、フォロー中の放送の一覧、'
+      '終了した番組のコメントには、ログインが必要です。';
   String get accountLoginButton => 'ニコニコにログイン';
   String get accountLogoutButton => 'ログアウト';
   String get logoutDialogTitle => 'ログアウト';
@@ -481,7 +486,21 @@ final class NgWordListStrings {
 final class ConnectionStrings {
   const ConnectionStrings._();
 
-  /// 再接続ボタンで回復し得るエラー時の誘導文（末尾に連結して使用する）。
+  /// 番組につながらなかったとき。理由の細かい違いは利用者の操作に関係しない
+  /// ので、デバッグモードのエラーコードでだけ見分ける。
+  String get connectFailed => '接続できませんでした';
+
+  /// つながったあと、コメントを受け取れなかったとき。
+  String get receiveFailed => 'コメントを受信できませんでした';
+
+  /// 通信の失敗かもしれないときの、次にすること。
+  ///
+  /// 終了番組の [TimeshiftStrings.unavailableFailedBody] と同じ書き方にする。
+  /// 次の操作だけが違い、放送中は再接続ボタンを案内する。
+  String get connectionFailureGuidance => '通信状況を確認してから、再接続ボタンを押してください。';
+
+  /// 通信のせいとは限らないが、再接続ボタンで回復し得るときの誘導文
+  /// （末尾に連結して使用する）。
   String get retryGuidance => '再接続ボタンで再試行できます。';
 
   /// 再接続では回復しないエラー時の案内文（末尾に連結して使用する）。
@@ -495,7 +514,10 @@ final class ConnectionStrings {
   /// 自動でやり直さない失敗の理由と、次にできること（Issue #1035）。
   String get programNotFound => '番組が見つかりません';
   String get programNotFoundGuidance => '番組 ID や URL が正しいか確認してください。';
-  String get loginRequired => 'コメントを受信できませんでした';
+
+  /// ログインしなくても見られる番組でも起こり得るので、「ログインが必要です」
+  /// とは言い切らない。
+  String get loginRequired => receiveFailed;
   String get loginRequiredGuidance => '設定からニコニコにログインして、もう一度接続してください。';
   String get notWatchable => 'この番組は視聴できません';
   String get notWatchableGuidance => '視聴に必要な条件を番組ページで確認してください。';
@@ -883,9 +905,12 @@ final class AutoExtendBroadcastStrings {
   // メニューの「自動延長」の下に出す、いまの状態（Issue #888）。
 
   String get menuDescription => '終了の約 5 分前に 30 分延長';
+
+  /// ON にする場所で、裏で動くかどうかは通知しだいだと伝える。
   String whereItRuns(AutoExtendBackgroundState background) =>
       switch (background) {
-        AutoExtendBackgroundState.available => 'ほかのアプリの使用中も動きます',
+        AutoExtendBackgroundState.available =>
+          'コメント受信中の通知が出ている間は、ほかのアプリの使用中も動きます',
         AutoExtendBackgroundState.unavailable => 'この画面の表示中だけ動きます',
         AutoExtendBackgroundState.notificationsOff =>
           'この画面の表示中だけ動きます。通知を許可すると、ほかのアプリの使用中も動きます',
