@@ -2413,6 +2413,135 @@ void main() {
       },
     );
 
+    group('embed result that arrives while a connection is being prepared', () {
+      late Completer<void> embedGate;
+      late Completer<void>? prepareGate;
+
+      /// Opens lv111, whose embed result stays pending until [embedGate].
+      Future<void> connectWithPendingEmbed(WidgetTester tester) async {
+        for (final (String id, String name) in <(String, String)>[
+          ('1111111', 'Aでの名前'),
+          ('2222222', 'Bでの名前'),
+        ]) {
+          await userAttributeStore.setNickname(
+            broadcasterId: id,
+            userId: 'user-1',
+            nickname: name,
+          );
+        }
+        embedGate = Completer<void>();
+        prepareGate = null;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SelectScreen(
+              connectionSupervisor: supervisor,
+              timelineStore: timelineStore,
+              userAttributeStore: userAttributeStore,
+              supplierUserIdNotifier: supplierUserIdNotifier,
+              broadcasterEmbedResolver: FakeBroadcasterEmbedResolver(
+                results: <String, BroadcasterEmbedInfo>{
+                  'lv111': const BroadcasterEmbedInfo(userId: '1111111'),
+                  'lv222': const BroadcasterEmbedInfo(userId: '2222222'),
+                },
+              )..setGate('lv111', embedGate.future),
+              onPrepareConnection: (String lv, AppSettings settings) async {
+                supplierUserIdNotifier.value = null;
+                await prepareGate?.future;
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.enterText(inputField(), 'lv111');
+        await tester.pump();
+        await tester.tap(connectButton());
+        await tester.pumpAndSettle();
+        expect(supplierUserIdNotifier.value, isNull);
+      }
+
+      /// Leaves lv111 and opens [nextLv]; the embed result of lv111 arrives
+      /// before that connection is prepared.
+      Future<void> openWhileEmbedArrives(
+        WidgetTester tester,
+        String nextLv,
+      ) async {
+        await tester
+            .widget<CommentScreen>(find.byType(CommentScreen))
+            .callbacks
+            .onStopAllConnections();
+        await tester.pumpAndSettle();
+        Navigator.of(tester.element(find.byType(CommentScreen))).pop();
+        await tester.pumpAndSettle();
+
+        prepareGate = Completer<void>();
+        await tester.enterText(inputField(), nextLv);
+        await tester.pump();
+        await tester.tap(connectButton());
+        await tester.pump();
+        embedGate.complete();
+        await tester.pumpAndSettle();
+        prepareGate!.complete();
+        await tester.pumpAndSettle();
+      }
+
+      String? shownNickname(WidgetTester tester) => tester
+          .widget<CommentScreen>(find.byType(CommentScreen))
+          .contentFilter
+          .userNicknameMap['user-1'];
+
+      testWidgets('is not used for another lv', (WidgetTester tester) async {
+        await connectWithPendingEmbed(tester);
+        await openWhileEmbedArrives(tester, 'lv222');
+
+        expect(supplierUserIdNotifier.value, '2222222');
+        expect(shownNickname(tester), 'Bでの名前');
+        expect(await userAttributeStore.loadNicknames('2222222'), {
+          'user-1': 'Bでの名前',
+        }, reason: '放送者 A の名前を B の保存先に書いてはならない');
+      });
+
+      testWidgets('does not keep the attributes from loading when the same lv '
+          'is opened again', (WidgetTester tester) async {
+        await connectWithPendingEmbed(tester);
+        await openWhileEmbedArrives(tester, 'lv111');
+        // A late programinfo result with the same ID notifies nobody.
+        supplierUserIdNotifier.value = '1111111';
+        await tester.pumpAndSettle();
+
+        await _expectNicknameIsSavedFor(
+          tester,
+          userAttributeStore,
+          broadcasterId: '1111111',
+        );
+        expect(shownNickname(tester), 'Aでの名前');
+      });
+
+      testWidgets('is used by a reconnect to the same lv', (
+        WidgetTester tester,
+      ) async {
+        await connectWithPendingEmbed(tester);
+        prepareGate = Completer<void>();
+        final Future<void> reconnect = tester
+            .widget<CommentScreen>(find.byType(CommentScreen))
+            .callbacks
+            .onReconnectSameLv();
+        await tester.pump();
+        embedGate.complete();
+        await tester.pump();
+        prepareGate!.complete();
+        await reconnect;
+        await tester.pumpAndSettle();
+
+        expect(supplierUserIdNotifier.value, '1111111');
+        await _expectNicknameIsSavedFor(
+          tester,
+          userAttributeStore,
+          broadcasterId: '1111111',
+        );
+        expect(shownNickname(tester), 'Aでの名前');
+      });
+    });
+
     testWidgets(
       'embed only seeds the name cache when supplierUserIdNotifier is '
       'already populated by another source',
@@ -4214,4 +4343,19 @@ void _registerIssue697MuteTests() {
       expect(onlyVoicevox.updated.voicevoxVolume, 1.5);
     });
   });
+}
+
+/// Edits a nickname on the comment screen and expects it in the file of
+/// [broadcasterId].
+Future<void> _expectNicknameIsSavedFor(
+  WidgetTester tester,
+  InMemoryUserAttributeStore store, {
+  required String broadcasterId,
+}) async {
+  tester
+      .widget<CommentScreen>(find.byType(CommentScreen))
+      .callbacks
+      .onNicknameChanged!('user-2', '新しい名前');
+  await tester.pumpAndSettle();
+  expect((await store.loadNicknames(broadcasterId))['user-2'], '新しい名前');
 }

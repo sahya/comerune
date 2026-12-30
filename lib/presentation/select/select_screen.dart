@@ -276,6 +276,11 @@ class _SelectScreenState extends State<SelectScreen>
   ConnectionMethod? _connectionMethod;
   String? _lastConnectedLv;
 
+  /// Counts the calls to [_connect] that open a program. [_lastConnectedLv]
+  /// still names the previous program while the next one is being prepared,
+  /// so an embed result of an earlier call is recognised by this instead.
+  int _connectGeneration = 0;
+
   /// Whether the user is watching [_lastConnectedLv]: from the start of the
   /// connection until they leave the comment screen. A reconnect that is still
   /// being prepared must not start after that (Issue #1039).
@@ -632,6 +637,7 @@ class _SelectScreenState extends State<SelectScreen>
       return;
     }
 
+    final int generation = ++_connectGeneration;
     final AppSettings settings = _settingsNotifier.value;
     if (_lastConnectedLv != null && _lastConnectedLv != lv) {
       _clearTimelineAndStatistics();
@@ -659,7 +665,7 @@ class _SelectScreenState extends State<SelectScreen>
       // supplierUserId is sometimes missing) a chance to bind to the
       // correct file before _onSupplierUserIdChanged would otherwise need
       // to migrate from the lv-keyed orphan path.
-      unawaited(_tryResolveBroadcasterFromEmbed(lv));
+      unawaited(_tryResolveBroadcasterFromEmbed(lv, generation));
     }
 
     final bool started = widget.connectionSupervisor.startConnection();
@@ -1074,8 +1080,12 @@ class _SelectScreenState extends State<SelectScreen>
     // ID is re-observed, but use the already-known supplier ID (not `lv`)
     // as the load key so we never create an orphan `lv*.json` file.
     _currentBroadcasterId = null;
-    if (knownSupplierId != null) {
-      unawaited(_loadUserAttributes(knownSupplierId));
+    // The ID may also have arrived while preparing (embed result). Nothing
+    // notifies again for it, so it has to be loaded here.
+    final String? supplierId =
+        widget.supplierUserIdNotifier?.value ?? knownSupplierId;
+    if (supplierId != null) {
+      unawaited(_loadUserAttributes(supplierId));
     }
 
     final bool retried = widget.connectionSupervisor
@@ -1112,7 +1122,10 @@ class _SelectScreenState extends State<SelectScreen>
   /// watch-page embedded data when only an `lv` is known (Issue #681
   /// Phase 2). Never throws; any failure leaves the legacy accumulate-and-
   /// flush path untouched.
-  Future<void> _tryResolveBroadcasterFromEmbed(String lv) async {
+  Future<void> _tryResolveBroadcasterFromEmbed(
+    String lv,
+    int generation,
+  ) async {
     final BroadcasterEmbedResolver? resolver = widget.broadcasterEmbedResolver;
     if (resolver == null) {
       return;
@@ -1124,7 +1137,7 @@ class _SelectScreenState extends State<SelectScreen>
     // Reject the result when the user has switched to a different lv in
     // the meantime — applying it would mis-key user attributes for the
     // newly-connected broadcaster.
-    if (_lastConnectedLv != lv) {
+    if (_lastConnectedLv != lv || _connectGeneration != generation) {
       return;
     }
     final ValueNotifier<String?>? notifier = widget.supplierUserIdNotifier;
