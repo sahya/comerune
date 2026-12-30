@@ -146,6 +146,8 @@ abstract final class AppStrings {
       AutoExtendBroadcastStrings._();
   static const AppUpdateStrings appUpdate = AppUpdateStrings._();
   static const TtsSettingsStrings ttsSettings = TtsSettingsStrings._();
+  static const DictionaryRulesStrings dictionaryRules =
+      DictionaryRulesStrings._();
 }
 
 /// GitHub リリース連動のバージョン更新通知・強制更新で使う文字列。
@@ -970,4 +972,19 @@ final class TtsSettingsStrings {
       enabledNames.isEmpty
       ? 'オン: なし（通常のコメントのみ）'
       : 'オン: ${enabledNames.join('、')}';
+}
+
+/// 読み上げ辞書の画面で使う文字列。
+///
+/// 操作の結果を知らせる SnackBar だけを集約している。この画面のほかの文言は
+/// 継続課題（[AppStrings] のスコープ説明を参照）。
+final class DictionaryRulesStrings {
+  const DictionaryRulesStrings._();
+
+  String deletedSnackBar(String pattern) => '「$pattern」を削除しました';
+
+  /// 画面を開いている間にコメントのコマンドで辞書が変わり、選んだ項目を
+  /// 特定できなかったときの SnackBar 文言（Issue #1166）。
+  String alreadyChangedSnackBar(String pattern) =>
+      '「$pattern」は先に変更されていたため、操作できませんでした。一覧を更新しました';
 }

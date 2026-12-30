@@ -4,6 +4,7 @@ import '../../application/settings/settings_save_helper.dart';
 import '../../application/settings/settings_store.dart';
 import '../../comment_speech/src/models/replace_rule.dart';
 import '../../domain/models/app_settings.dart';
+import '../strings/app_strings.dart';
 import '../widgets/confirm_dialog.dart';
 import 'dictionary_rule_form.dart';
 
@@ -64,9 +65,16 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
     });
   }
 
-  /// Finds in [rules] the rule that the screen shows as [rule] at [index].
-  /// Returns -1 when it was removed in the meantime.
-  static int _findRule(List<ReplaceRule> rules, ReplaceRule rule, int index) {
+  /// Finds in [rules], the stored ones, the rule that the screen showed at
+  /// [index] of [shown]. Returns -1 when it is not certain which one that is:
+  /// a word can have several readings, and the wrong one must not be changed
+  /// (Issue #1166).
+  static int _findRule(
+    List<ReplaceRule> rules,
+    List<ReplaceRule> shown,
+    int index,
+  ) {
+    final ReplaceRule rule = shown[index];
     // Two rules can be equal, so the same position comes first.
     if (index < rules.length && rules[index] == rule) {
       return index;
@@ -75,27 +83,60 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
     if (sameRule >= 0) {
       return sameRule;
     }
-    // Its reading may have changed.
-    return rules.indexWhere((ReplaceRule r) => r.pattern == rule.pattern);
+
+    int findOnly(bool Function(ReplaceRule r) isSame) =>
+        shown.where(isSame).length == 1 && rules.where(isSame).length == 1
+        ? rules.indexWhere(isSame)
+        : -1;
+
+    // It may have been turned on or off.
+    final int sameReading = findOnly(
+      (ReplaceRule r) =>
+          r.pattern == rule.pattern && r.replacement == rule.replacement,
+    );
+    if (sameReading >= 0) {
+      return sameReading;
+    }
+    // Its reading may have changed. That is only certain when the word had and
+    // still has a single rule.
+    return findOnly((ReplaceRule r) => r.pattern == rule.pattern);
+  }
+
+  void _showSnackBar(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _toggleRule(int index) async {
-    final ReplaceRule rule = _rules[index];
+    final List<ReplaceRule> shown = _rules;
+    final ReplaceRule rule = shown[index];
+    bool isFound = false;
     await _changeRules((List<ReplaceRule> rules) {
-      final int i = _findRule(rules, rule, index);
+      final int i = _findRule(rules, shown, index);
       if (i < 0) {
         return;
       }
+      isFound = true;
       rules[i] = ReplaceRule(
         pattern: rules[i].pattern,
         replacement: rules[i].replacement,
         enabled: !rule.enabled,
       );
     });
+
+    if (!mounted || isFound) {
+      return;
+    }
+
+    _showSnackBar(
+      AppStrings.dictionaryRules.alreadyChangedSnackBar(rule.pattern),
+    );
   }
 
   Future<void> _deleteRule(int index) async {
-    final ReplaceRule rule = _rules[index];
+    final List<ReplaceRule> shown = _rules;
+    final ReplaceRule rule = shown[index];
     final bool? confirmed = await showConfirmDialog(
       context: context,
       title: 'ルール削除',
@@ -108,9 +149,11 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
+    bool isFound = false;
     await _changeRules((List<ReplaceRule> rules) {
-      final int i = _findRule(rules, rule, index);
+      final int i = _findRule(rules, shown, index);
       if (i >= 0) {
+        isFound = true;
         rules.removeAt(i);
       }
     });
@@ -119,9 +162,11 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
       return;
     }
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('「${rule.pattern}」を削除しました')));
+    _showSnackBar(
+      isFound
+          ? AppStrings.dictionaryRules.deletedSnackBar(rule.pattern)
+          : AppStrings.dictionaryRules.alreadyChangedSnackBar(rule.pattern),
+    );
   }
 
   Future<void> _addRule() async {
@@ -139,7 +184,8 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
   }
 
   Future<void> _editRule(int index) async {
-    final ReplaceRule rule = _rules[index];
+    final List<ReplaceRule> shown = _rules;
+    final ReplaceRule rule = shown[index];
     final ReplaceRule? result = await Navigator.of(context).push(
       MaterialPageRoute<ReplaceRule>(
         builder: (_) => DictionaryRuleForm(rule: rule),
@@ -151,11 +197,12 @@ class _DictionaryRulesScreenState extends State<DictionaryRulesScreen> {
     }
 
     await _changeRules((List<ReplaceRule> rules) {
-      final int i = _findRule(rules, rule, index);
+      final int i = _findRule(rules, shown, index);
       if (i >= 0) {
         rules[i] = result;
       } else {
-        // Removed in the meantime. What the user entered must not be lost.
+        // Removed or replaced in the meantime. What the user entered must not
+        // be lost.
         rules.add(result);
       }
     });

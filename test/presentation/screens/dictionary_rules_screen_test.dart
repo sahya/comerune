@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:comerune/application/settings/settings_store.dart';
 import 'package:comerune/comment_speech/src/models/replace_rule.dart';
 import 'package:comerune/domain/models/app_settings.dart';
+import 'package:comerune/domain/models/teach_command.dart';
+import 'package:comerune/domain/models/teach_command_handler.dart';
 import 'package:comerune/presentation/screens/dictionary_rules_screen.dart';
 
 import '../../helpers/in_memory_shared_preferences.dart';
@@ -368,14 +370,13 @@ void main() {
 
       Future<SharedPreferencesSettingsStore> openThenChangeRules(
         WidgetTester tester,
-        List<ReplaceRule> changed,
-      ) async {
+        List<ReplaceRule> changed, {
+        List<ReplaceRule> initial = const <ReplaceRule>[ruleA, ruleB],
+      }) async {
         final SharedPreferencesSettingsStore store =
             SharedPreferencesSettingsStore(prefs: InMemorySharedPreferences());
         await store.save(
-          AppSettings.defaults.copyWith(
-            dictionaryRules: const <ReplaceRule>[ruleA, ruleB],
-          ),
+          AppSettings.defaults.copyWith(dictionaryRules: initial),
         );
         await tester.pumpWidget(_buildScreen(store));
         await tester.pumpAndSettle();
@@ -458,6 +459,25 @@ void main() {
         ]);
       });
 
+      testWidgets('deleting a rule deletes it with its changed reading', (
+        WidgetTester tester,
+      ) async {
+        final SharedPreferencesSettingsStore store = await openThenChangeRules(
+          tester,
+          _teach('B', '新しい読み', const <ReplaceRule>[ruleA, ruleB]),
+        );
+
+        await tester.tap(find.byKey(const Key('dictionary-rule-delete-1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('rule-delete-confirm-button')));
+        await tester.pumpAndSettle();
+
+        expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+          ruleA,
+        ]);
+        expect(find.text('「B」を削除しました'), findsOneWidget);
+      });
+
       testWidgets('editing a removed rule keeps what was entered', (
         WidgetTester tester,
       ) async {
@@ -481,9 +501,155 @@ void main() {
           ReplaceRule(pattern: 'B', replacement: '入力した読み'),
         ]);
       });
+
+      group('with two readings for the same word', () {
+        const ReplaceRule readingA = ReplaceRule(
+          pattern: 'abc',
+          replacement: '読みA',
+        );
+        const ReplaceRule readingB = ReplaceRule(
+          pattern: 'abc',
+          replacement: '読みB',
+        );
+
+        Future<void> deleteFirstRule(WidgetTester tester) async {
+          await tester.tap(find.byKey(const Key('dictionary-rule-delete-0')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('rule-delete-confirm-button')));
+          await tester.pumpAndSettle();
+        }
+
+        testWidgets('deleting a removed reading keeps the other one', (
+          WidgetTester tester,
+        ) async {
+          final SharedPreferencesSettingsStore store =
+              await openThenChangeRules(
+                tester,
+                _unteach('abc', const <ReplaceRule>[readingA, readingB]),
+                initial: const <ReplaceRule>[readingA, readingB],
+              );
+
+          await deleteFirstRule(tester);
+
+          expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+            readingB,
+          ]);
+          expect(find.text('読みA'), findsNothing);
+          expect(find.text('読みB'), findsOneWidget);
+          expect(find.text('「abc」を削除しました'), findsNothing);
+          expect(find.text(_alreadyChangedNotice), findsOneWidget);
+        });
+
+        testWidgets('toggling a removed reading keeps the other one', (
+          WidgetTester tester,
+        ) async {
+          final SharedPreferencesSettingsStore store =
+              await openThenChangeRules(
+                tester,
+                _unteach('abc', const <ReplaceRule>[readingA, readingB]),
+                initial: const <ReplaceRule>[readingA, readingB],
+              );
+
+          await tester.tap(find.byKey(const Key('dictionary-rule-toggle-0')));
+          await tester.pumpAndSettle();
+
+          expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+            readingB,
+          ]);
+          expect(find.text('読みA'), findsNothing);
+          expect(find.text(_alreadyChangedNotice), findsOneWidget);
+        });
+
+        testWidgets('editing a removed reading keeps the other one', (
+          WidgetTester tester,
+        ) async {
+          final SharedPreferencesSettingsStore store =
+              await openThenChangeRules(
+                tester,
+                _unteach('abc', const <ReplaceRule>[readingA, readingB]),
+                initial: const <ReplaceRule>[readingA, readingB],
+              );
+
+          await tester.tap(find.byKey(const Key('dictionary-rule-tile-0')));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byKey(const Key('rule-replacement-field')),
+            '入力した読み',
+          );
+          await tester.tap(find.byKey(const Key('rule-form-save-button')));
+          await tester.pumpAndSettle();
+
+          expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+            readingB,
+            ReplaceRule(pattern: 'abc', replacement: '入力した読み'),
+          ]);
+        });
+
+        testWidgets('deleting a replaced reading deletes nothing', (
+          WidgetTester tester,
+        ) async {
+          final List<ReplaceRule> taught = _teach(
+            'abc',
+            '新しい読み',
+            const <ReplaceRule>[readingA, readingB],
+          );
+          final SharedPreferencesSettingsStore store =
+              await openThenChangeRules(
+                tester,
+                taught,
+                initial: const <ReplaceRule>[readingA, readingB],
+              );
+
+          await deleteFirstRule(tester);
+
+          expect((await store.load()).dictionaryRules, taught);
+          expect(find.text('新しい読み'), findsOneWidget);
+          expect(find.text(_alreadyChangedNotice), findsOneWidget);
+        });
+
+        testWidgets('deleting a reading that was enabled again deletes it', (
+          WidgetTester tester,
+        ) async {
+          const List<ReplaceRule> initial = <ReplaceRule>[
+            ReplaceRule(pattern: 'abc', replacement: '読みA', enabled: false),
+            readingB,
+          ];
+          final SharedPreferencesSettingsStore store =
+              await openThenChangeRules(
+                tester,
+                _teach('abc', '読みA', initial),
+                initial: initial,
+              );
+
+          await deleteFirstRule(tester);
+
+          expect((await store.load()).dictionaryRules, const <ReplaceRule>[
+            readingB,
+          ]);
+          expect(find.text('「abc」を削除しました'), findsOneWidget);
+        });
+      });
     });
   });
 }
+
+const String _alreadyChangedNotice = '「abc」は先に変更されていたため、操作できませんでした。一覧を更新しました';
+
+List<ReplaceRule> _teach(
+  String pattern,
+  String replacement,
+  List<ReplaceRule> rules,
+) => TeachCommandHandler.executeTeach(
+  command: TeachCommand(pattern: pattern, replacement: replacement),
+  currentRules: rules,
+  containsNgWord: (_) => false,
+).updatedRules!;
+
+List<ReplaceRule> _unteach(String pattern, List<ReplaceRule> rules) =>
+    TeachCommandHandler.executeUnteach(
+      command: UnteachCommand(pattern: pattern),
+      currentRules: rules,
+    ).updatedRules!;
 
 Widget _buildScreen(SettingsStore settingsStore) {
   return MaterialApp(home: DictionaryRulesScreen(settingsStore: settingsStore));
