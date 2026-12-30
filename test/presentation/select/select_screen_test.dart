@@ -1223,10 +1223,16 @@ void main() {
 
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    // Two lines of 14 px text (20 px high each): it breaks only where the
-    // message says so.
-    await pumpAt(const Size(360, 800), 1);
-    expect(tester.getSize(message).height, inInclusiveRange(28, 42));
+    // Two lines of 14 px text (20 px high each) at any width: it breaks only
+    // where the message says so.
+    for (final double width in <double>[320, 360, 800]) {
+      await pumpAt(Size(width, 800), 1);
+      expect(
+        tester.getSize(message).height,
+        inInclusiveRange(28, 42),
+        reason: 'width $width',
+      );
+    }
 
     // A narrow screen with 28 px text: more than two lines, and nothing is cut
     // off (an overflow fails the test).
