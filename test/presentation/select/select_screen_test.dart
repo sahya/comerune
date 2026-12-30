@@ -2415,7 +2415,7 @@ void main() {
 
     group('embed result that arrives while a connection is being prepared', () {
       late Completer<void> embedGate;
-      late Completer<void>? prepareGate;
+      Completer<void>? prepareGate;
 
       /// Opens lv111, whose embed result stays pending until [embedGate].
       Future<void> connectWithPendingEmbed(WidgetTester tester) async {
@@ -2459,11 +2459,12 @@ void main() {
         expect(supplierUserIdNotifier.value, isNull);
       }
 
-      /// Leaves lv111 and opens [nextLv]; the embed result of lv111 arrives
-      /// before that connection is prepared.
-      Future<void> openWhileEmbedArrives(
+      /// Leaves lv111 and opens [nextLv]; runs [whilePreparing] before that
+      /// connection is prepared.
+      Future<void> openWhile(
         WidgetTester tester,
         String nextLv,
+        Future<void> Function() whilePreparing,
       ) async {
         await tester
             .widget<CommentScreen>(find.byType(CommentScreen))
@@ -2478,7 +2479,7 @@ void main() {
         await tester.pump();
         await tester.tap(connectButton());
         await tester.pump();
-        embedGate.complete();
+        await whilePreparing();
         await tester.pumpAndSettle();
         prepareGate!.complete();
         await tester.pumpAndSettle();
@@ -2489,9 +2490,44 @@ void main() {
           .contentFilter
           .userNicknameMap['user-1'];
 
+      /// Edits a nickname and expects it in the file of [broadcasterId].
+      Future<void> expectNicknameIsSavedFor(
+        WidgetTester tester,
+        String broadcasterId,
+      ) async {
+        tester
+            .widget<CommentScreen>(find.byType(CommentScreen))
+            .callbacks
+            .onNicknameChanged!('user-2', '新しい名前');
+        await tester.pumpAndSettle();
+        expect(
+          (await userAttributeStore.loadNicknames(broadcasterId))['user-2'],
+          '新しい名前',
+        );
+      }
+
+      /// Reconnects to lv111 and runs [whilePreparing] before the connection
+      /// is prepared.
+      Future<void> reconnectWhile(
+        WidgetTester tester,
+        void Function() whilePreparing,
+      ) async {
+        prepareGate = Completer<void>();
+        final Future<void> reconnect = tester
+            .widget<CommentScreen>(find.byType(CommentScreen))
+            .callbacks
+            .onReconnectSameLv();
+        await tester.pump();
+        whilePreparing();
+        await tester.pump();
+        prepareGate!.complete();
+        await reconnect;
+        await tester.pumpAndSettle();
+      }
+
       testWidgets('is not used for another lv', (WidgetTester tester) async {
         await connectWithPendingEmbed(tester);
-        await openWhileEmbedArrives(tester, 'lv222');
+        await openWhile(tester, 'lv222', () async => embedGate.complete());
 
         expect(supplierUserIdNotifier.value, '2222222');
         expect(shownNickname(tester), 'Bでの名前');
@@ -2503,16 +2539,12 @@ void main() {
       testWidgets('does not keep the attributes from loading when the same lv '
           'is opened again', (WidgetTester tester) async {
         await connectWithPendingEmbed(tester);
-        await openWhileEmbedArrives(tester, 'lv111');
+        await openWhile(tester, 'lv111', () async => embedGate.complete());
         // A late programinfo result with the same ID notifies nobody.
         supplierUserIdNotifier.value = '1111111';
         await tester.pumpAndSettle();
 
-        await _expectNicknameIsSavedFor(
-          tester,
-          userAttributeStore,
-          broadcasterId: '1111111',
-        );
+        await expectNicknameIsSavedFor(tester, '1111111');
         expect(shownNickname(tester), 'Aでの名前');
       });
 
@@ -2520,25 +2552,75 @@ void main() {
         WidgetTester tester,
       ) async {
         await connectWithPendingEmbed(tester);
-        prepareGate = Completer<void>();
-        final Future<void> reconnect = tester
-            .widget<CommentScreen>(find.byType(CommentScreen))
-            .callbacks
-            .onReconnectSameLv();
-        await tester.pump();
-        embedGate.complete();
-        await tester.pump();
-        prepareGate!.complete();
-        await reconnect;
-        await tester.pumpAndSettle();
+        await reconnectWhile(tester, embedGate.complete);
 
         expect(supplierUserIdNotifier.value, '1111111');
-        await _expectNicknameIsSavedFor(
-          tester,
-          userAttributeStore,
-          broadcasterId: '1111111',
-        );
+        await expectNicknameIsSavedFor(tester, '1111111');
         expect(shownNickname(tester), 'Aでの名前');
+      });
+
+      testWidgets('does not replace a different ID known before a reconnect', (
+        WidgetTester tester,
+      ) async {
+        await connectWithPendingEmbed(tester);
+        supplierUserIdNotifier.value = '2222222';
+        await tester.pumpAndSettle();
+        await reconnectWhile(tester, embedGate.complete);
+
+        expect(supplierUserIdNotifier.value, isNot('1111111'));
+        await expectNicknameIsSavedFor(tester, '2222222');
+        expect(shownNickname(tester), 'Bでの名前');
+        expect(await userAttributeStore.loadNicknames('1111111'), {
+          'user-1': 'Aでの名前',
+        }, reason: '別の ID の保存先に書いてはならない');
+      });
+
+      testWidgets('gives way to the ID that programinfo reports during a '
+          'reconnect', (WidgetTester tester) async {
+        await connectWithPendingEmbed(tester);
+        embedGate.complete();
+        await tester.pumpAndSettle();
+        await reconnectWhile(
+          tester,
+          () => supplierUserIdNotifier.value = '2222222',
+        );
+
+        expect(supplierUserIdNotifier.value, '2222222');
+        await expectNicknameIsSavedFor(tester, '2222222');
+      });
+
+      testWidgets('is used when the connect button is pressed twice', (
+        WidgetTester tester,
+      ) async {
+        await connectWithPendingEmbed(tester);
+        embedGate.complete();
+        await openWhile(tester, 'lv222', () async {
+          await tester.tap(connectButton());
+          await tester.pump();
+        });
+
+        expect(supplierUserIdNotifier.value, '2222222');
+        await expectNicknameIsSavedFor(tester, '2222222');
+      });
+
+      testWidgets('is used by the next connection after one that did not '
+          'start', (WidgetTester tester) async {
+        await connectWithPendingEmbed(tester);
+        await openWhile(tester, 'lv222', () async {
+          supervisor.startConnection();
+        });
+        expect(find.byType(CommentScreen), findsNothing);
+        embedGate.complete();
+        await tester.pumpAndSettle();
+        expect(supplierUserIdNotifier.value, isNull);
+
+        supervisor.stopByUser();
+        await tester.pumpAndSettle();
+        await tester.tap(connectButton());
+        await tester.pumpAndSettle();
+
+        expect(supplierUserIdNotifier.value, '2222222');
+        await expectNicknameIsSavedFor(tester, '2222222');
       });
     });
 
@@ -4343,19 +4425,4 @@ void _registerIssue697MuteTests() {
       expect(onlyVoicevox.updated.voicevoxVolume, 1.5);
     });
   });
-}
-
-/// Edits a nickname on the comment screen and expects it in the file of
-/// [broadcasterId].
-Future<void> _expectNicknameIsSavedFor(
-  WidgetTester tester,
-  InMemoryUserAttributeStore store, {
-  required String broadcasterId,
-}) async {
-  tester
-      .widget<CommentScreen>(find.byType(CommentScreen))
-      .callbacks
-      .onNicknameChanged!('user-2', '新しい名前');
-  await tester.pumpAndSettle();
-  expect((await store.loadNicknames(broadcasterId))['user-2'], '新しい名前');
 }

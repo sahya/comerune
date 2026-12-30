@@ -1080,8 +1080,9 @@ class _SelectScreenState extends State<SelectScreen>
     // ID is re-observed, but use the already-known supplier ID (not `lv`)
     // as the load key so we never create an orphan `lv*.json` file.
     _currentBroadcasterId = null;
-    // The ID may also have arrived while preparing (embed result). Nothing
-    // notifies again for it, so it has to be loaded here.
+    // An ID that arrived while preparing comes first: nothing notifies again
+    // for it, and if it differs from the known one it is from programinfo
+    // (_tryResolveBroadcasterFromEmbed drops an embed ID that differs).
     final String? supplierId =
         widget.supplierUserIdNotifier?.value ?? knownSupplierId;
     if (supplierId != null) {
@@ -1148,7 +1149,13 @@ class _SelectScreenState extends State<SelectScreen>
     // first), prefer that source of truth. Setting the same value here
     // would be a harmless no-op but checking explicitly also avoids the
     // ambiguous case where embed and programinfo somehow disagree.
-    if (notifier.value != null) {
+    //
+    // A reconnect clears the notifier, but `_currentBroadcasterId` still has
+    // the ID. Binding another one would write the names and colors on the
+    // screen into its file.
+    final String? currentId = _currentBroadcasterId;
+    if (notifier.value != null ||
+        (currentId != null && currentId != info.userId)) {
       // _onSupplierUserIdChanged will (or has already) loaded attributes
       // under the existing supplier ID. Still seed the broadcaster name
       // cache so the comment header can avoid a nickname-API round-trip.
