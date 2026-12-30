@@ -1171,15 +1171,15 @@ void main() {
       find.byKey(const Key('login-status-banner-required')),
       findsOneWidget,
     );
-    expect(find.text('ログインすると、コメントを投稿できます'), findsOneWidget);
+    expect(find.text('ログインすると、コメントが投稿できます'), findsOneWidget);
     // Login is optional, so the banner must not look like a warning.
     expect(find.byIcon(Icons.info_outline), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     // One button that says once what it is and what a tap opens.
     expect(
-      tester.getSemantics(find.text('ログインすると、コメントを投稿できます')),
+      tester.getSemantics(find.text('ログインすると、コメントが投稿できます')),
       isSemantics(
-        label: 'ログインすると、コメントを投稿できます。タップして設定を開く',
+        label: 'ログインすると、コメントが投稿できます。タップして設定を開く',
         isButton: true,
         hasTapAction: true,
       ),

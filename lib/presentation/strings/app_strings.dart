@@ -214,7 +214,7 @@ final class SelectScreenStrings {
   ///
   /// このアプリでできることだけを書く。アプリからフォローはできないので、
   /// できるように読める書き方をしない。
-  String get loginBannerMessage => 'ログインすると、コメントを投稿できます';
+  String get loginBannerMessage => 'ログインすると、コメントが投稿できます';
 
   /// 画面読み上げ用。見た目の文言に、タップで何が開くかを足す。
   String get loginBannerSemanticsLabel => '$loginBannerMessage。タップして設定を開く';
