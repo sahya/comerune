@@ -1039,6 +1039,9 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   ProgramInfoWatchPageLookup? watchPageLookup,
   void Function(Uri? viewApiUri)? onTimeshiftDetected,
   void Function(String title)? onProgramTitleResolved,
+  void Function(String? userId, String name)? onBroadcasterNameResolved,
+  void Function(DateTime beginAt)? onBeginAtResolved,
+  void Function(DateTime vposBaseAt)? onVposBaseAtResolved,
 }) => _SessionWsClientAdapter(
   lvProvider: lvProvider,
   userSessionProvider: () async => userSession,
@@ -1049,6 +1052,9 @@ reconnect.SessionWsClient createSessionWsClientAdapterForTest({
   watchPageLookup: watchPageLookup,
   onTimeshiftDetected: onTimeshiftDetected,
   onProgramTitleResolved: onProgramTitleResolved,
+  onBroadcasterNameResolved: onBroadcasterNameResolved,
+  onBeginAtResolved: onBeginAtResolved,
+  onVposBaseAtResolved: onVposBaseAtResolved,
 );
 
 class _SessionWsClientAdapter implements reconnect.SessionWsClient {
@@ -1256,6 +1262,9 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
       if (programInfoTitle != null) {
         _onProgramTitleResolved?.call(programInfoTitle);
       }
+      if (error.broadcasterName != null) {
+        _onBroadcasterNameResolved?.call(null, error.broadcasterName!);
+      }
       // Issue #1069: tell the user why nothing arrives. No program has this
       // ID, so the WebSocket fallback below is not tried (Issue #1035).
       if (error.programNotFound) {
@@ -1307,10 +1316,16 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         userSession: userSession,
       );
       throwIfSuperseded();
-      // Without a login, programinfo gives no title, but the page has one.
+      // Without a login, programinfo tells nothing about the program, but the
+      // page does.
       final String? pageTitle = page.programTitle;
       if (programInfoTitle == null && pageTitle != null) {
         _onProgramTitleResolved?.call(pageTitle);
+      }
+      // The user ID is left out: it also decides whose nicknames and colors
+      // are saved, which the name alone does not.
+      if (page.broadcasterName != null) {
+        _onBroadcasterNameResolved?.call(null, page.broadcasterName!);
       }
       if (page.programEnded) {
         // As for an ended program that programinfo does know.
@@ -1318,6 +1333,13 @@ class _SessionWsClientAdapter implements reconnect.SessionWsClient {
         throw const reconnect.SessionWsConnectException(
           reconnect.SessionWsConnectFailureKind.broadcastEnded,
         );
+      }
+      // Not for an ended program: the screen counts up to when it was opened.
+      if (page.beginAt != null) {
+        _onBeginAtResolved?.call(page.beginAt!);
+      }
+      if (page.vposBaseAt != null) {
+        _onVposBaseAtResolved?.call(page.vposBaseAt!);
       }
       webSocketUrl = page.url;
       appDebugLog(

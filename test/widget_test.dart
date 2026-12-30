@@ -151,6 +151,9 @@ void main() {
       late List<(Uri, Map<String, String>)> opened;
       late List<Uri?> timeshifts;
       late List<String> titles;
+      late List<(String?, String)> broadcasters;
+      late List<DateTime> starts;
+      late List<DateTime> vposBases;
       late String storedSession;
       late List<FakeSessionWsChannel> postChannels;
       late int pageReads;
@@ -160,6 +163,9 @@ void main() {
         opened = <(Uri, Map<String, String>)>[];
         timeshifts = <Uri?>[];
         titles = <String>[];
+        broadcasters = <(String?, String)>[];
+        starts = <DateTime>[];
+        vposBases = <DateTime>[];
         postChannels = <FakeSessionWsChannel>[];
         pageReads = 0;
         lv = 'lv123456789';
@@ -194,6 +200,10 @@ void main() {
               },
           onTimeshiftDetected: timeshifts.add,
           onProgramTitleResolved: titles.add,
+          onBroadcasterNameResolved: (String? userId, String name) =>
+              broadcasters.add((userId, name)),
+          onBeginAtResolved: starts.add,
+          onVposBaseAtResolved: vposBases.add,
           userSession: userSession,
         );
         addTearDown(adapter.disconnect);
@@ -264,6 +274,57 @@ void main() {
           ).connectAndResolveEndpoints();
 
           expect(titles, expected, reason: 'API: $fromApi, page: $fromPage');
+        }
+      });
+
+      test('takes the broadcaster and the start from the page', () async {
+        final DateTime beginAt = DateTime.utc(2026, 1, 1, 12, 0, 30);
+        final DateTime vposBaseAt = DateTime.utc(2026, 1, 1, 12);
+        await build(
+          _FailingProgramInfoResolver(ProgramInfoResolveException('401')),
+          () => WatchPageWebSocketUrlResult.resolved(
+            pageUrl,
+            broadcasterName: 'Broadcaster',
+            beginAt: beginAt,
+            vposBaseAt: vposBaseAt,
+          ),
+        ).connectAndResolveEndpoints();
+
+        expect(broadcasters, <(String?, String)>[(null, 'Broadcaster')]);
+        expect(starts, <DateTime>[beginAt]);
+        expect(vposBases, <DateTime>[vposBaseAt]);
+      });
+
+      test('gives the broadcaster of an ended program, but no start to count '
+          'up from', () async {
+        for (final ProgramInfoResolver programInfo in <ProgramInfoResolver>[
+          _FailingProgramInfoResolver(
+            ProgramInfoResolveException(
+              '401',
+              broadcasterName: 'Broadcaster',
+              loginRequiredForEndedProgram: true,
+            ),
+          ),
+          _FailingProgramInfoResolver(ProgramInfoResolveException('500')),
+        ]) {
+          broadcasters.clear();
+          final SessionWsConnectException error = await failureOf(
+            build(
+              programInfo,
+              () => WatchPageWebSocketUrlResult.resolved(
+                pageUrl,
+                programEnded: true,
+                broadcasterName: 'Broadcaster',
+                beginAt: DateTime.utc(2026),
+                vposBaseAt: DateTime.utc(2026),
+              ),
+            ),
+          );
+
+          expect(error.kind, SessionWsConnectFailureKind.broadcastEnded);
+          expect(broadcasters, <(String?, String)>[(null, 'Broadcaster')]);
+          expect(starts, isEmpty);
+          expect(vposBases, isEmpty);
         }
       });
 
@@ -504,6 +565,9 @@ void main() {
                 pageUrl,
                 programEnded: programEnded,
                 programTitle: 'Page Title',
+                broadcasterName: 'Broadcaster',
+                beginAt: DateTime.utc(2026),
+                vposBaseAt: DateTime.utc(2026),
               ),
             );
 
@@ -514,6 +578,9 @@ void main() {
             expect(opened, isEmpty);
             expect(timeshifts, isEmpty);
             expect(titles, isEmpty);
+            expect(broadcasters, isEmpty);
+            expect(starts, isEmpty);
+            expect(vposBases, isEmpty);
             lv = 'lv123456789';
           }
         }

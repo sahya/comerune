@@ -468,7 +468,8 @@ class ProgramInfoResolver {
   /// Handles a programinfo 404 by reading the watch page (Issue #1069).
   ///
   /// - The page says the program has ended: returns an ended [ProgramInfo]
-  ///   with the title from the page, without a view URI or other metadata.
+  ///   with the title and the broadcaster name from the page, without a view
+  ///   URI or other metadata.
   /// - The page is 404 too: throws with
   ///   [ProgramInfoResolveException.programNotFound] set.
   /// - Anything else (no lookup, a live or unknown program, a page that
@@ -505,6 +506,7 @@ class ProgramInfoResolver {
     return ProgramInfo(
       programStatus: ProgramStatus.ended,
       title: page.programTitle,
+      broadcasterName: page.broadcasterName,
     );
   }
 
@@ -541,6 +543,7 @@ class ProgramInfoResolver {
     throw ProgramInfoResolveException(
       'Program info is HTTP 401 for an ended program: login is required',
       title: page.programTitle,
+      broadcasterName: page.broadcasterName,
       statusCode: HttpStatus.unauthorized,
       loginRequiredForEndedProgram: true,
     );
@@ -678,6 +681,7 @@ class ProgramInfoResolveException implements Exception {
   ProgramInfoResolveException(
     this.message, {
     this.title,
+    this.broadcasterName,
     this.statusCode,
     this.programNotFound = false,
     this.loginRequiredForEndedProgram = false,
@@ -689,6 +693,9 @@ class ProgramInfoResolveException implements Exception {
 
   /// The program title, if it was successfully extracted before the error.
   final String? title;
+
+  /// Who broadcasts, if the watch page of an ended program said so.
+  final String? broadcasterName;
 
   /// The programinfo HTTP status when it was not 200; `null` for other
   /// failures.
