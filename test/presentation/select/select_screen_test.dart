@@ -23,11 +23,11 @@ import 'package:comerune/domain/models/app_message.dart';
 import 'package:comerune/domain/models/app_settings.dart';
 import 'package:comerune/domain/models/user_name_resolution.dart';
 import 'package:comerune/presentation/widgets/anchored_comment_list.dart';
+import 'package:comerune/presentation/widgets/comment_input_bar.dart';
+import 'package:comerune/presentation/screens/settings_screen.dart';
 import 'package:comerune/presentation/select/select_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/screens/comment_screen_config.dart';
-import 'package:comerune/presentation/screens/settings_screen.dart';
-import 'package:comerune/presentation/widgets/comment_input_bar.dart';
 
 import '../../helpers/fake_auto_extend_alerts.dart';
 import '../../helpers/fake_broadcaster_embed_resolver.dart';
