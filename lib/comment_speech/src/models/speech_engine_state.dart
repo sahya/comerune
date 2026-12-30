@@ -22,7 +22,7 @@
 ///
 /// Adding a new state will trigger a Dart 3 `switch` exhaustiveness
 /// error in every consumer (e.g. `speechIconViewFor` in
-/// `comment_screen.dart`), surfacing the addition at compile time.
+/// `speech_status_widgets.dart`), surfacing the addition at compile time.
 enum SpeechEngineState {
   unknown,
   ready,

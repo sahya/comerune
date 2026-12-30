@@ -3,12 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comerune/comment_speech/src/models/speech_engine_state.dart';
 import 'package:comerune/domain/models/app_settings.dart';
-import 'package:comerune/presentation/screens/comment_screen.dart';
 import 'package:comerune/presentation/theme/app_theme.dart';
+import 'package:comerune/presentation/widgets/speech_status_widgets.dart';
 
 /// Tests for the pure function [speechIconViewFor] extracted in Issue
 /// #717 (ARCH-2). The decision ladder is identical to the previous
-/// inline if/else chain inside `_SpeechStatusIcon._buildIcon`, so the
+/// inline if/else chain inside `SpeechStatusIcon._buildIcon`, so the
 /// boundary cases here also act as a regression guard.
 void main() {
   // A neutral light-theme palette is enough for these tests; we only
