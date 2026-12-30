@@ -792,14 +792,20 @@ class _SelectScreenState extends State<SelectScreen>
               onTap: () => _connectToProgram(_myProgram!),
             ),
           Expanded(
-            child: _CombinedProgramList(
-              followPrograms: _followPrograms,
-              favoriteOnAirMap: _favoriteOnAirMap,
-              enabled: !_isConnectionInProgress,
-              onFollowTap: _connectToProgram,
-              onFavoriteTap: _connectToFavoriteProgram,
-              onRefresh: _refreshAll,
-              onFavoriteRefresh: _fetchFavoriteUserStatus,
+            child: ValueListenableBuilder<bool?>(
+              valueListenable: _loginStateNotifier,
+              builder: (BuildContext context, bool? isLoggedIn, Widget? _) {
+                return _CombinedProgramList(
+                  followPrograms: _followPrograms,
+                  favoriteOnAirMap: _favoriteOnAirMap,
+                  isLoggedIn: isLoggedIn,
+                  enabled: !_isConnectionInProgress,
+                  onFollowTap: _connectToProgram,
+                  onFavoriteTap: _connectToFavoriteProgram,
+                  onRefresh: _refreshAll,
+                  onFavoriteRefresh: _fetchFavoriteUserStatus,
+                );
+              },
             ),
           ),
         ],
@@ -2257,6 +2263,7 @@ class _CombinedProgramList extends StatelessWidget {
   const _CombinedProgramList({
     required this.followPrograms,
     required this.favoriteOnAirMap,
+    required this.isLoggedIn,
     required this.enabled,
     required this.onFollowTap,
     required this.onFavoriteTap,
@@ -2266,6 +2273,9 @@ class _CombinedProgramList extends StatelessWidget {
 
   final List<FollowProgram> followPrograms;
   final Map<String, FollowProgram> favoriteOnAirMap;
+
+  /// `null` until the login state is known, or when there is no login.
+  final bool? isLoggedIn;
   final bool enabled;
   final void Function(FollowProgram program) onFollowTap;
   final void Function(FollowProgram program) onFavoriteTap;
@@ -2287,7 +2297,10 @@ class _CombinedProgramList extends StatelessWidget {
             const SizedBox(height: 64),
             Center(
               child: Text(
-                '放送中の番組はありません',
+                isLoggedIn == false
+                    ? AppStrings.selectScreen.emptyListLoggedOutMessage
+                    : AppStrings.selectScreen.emptyListMessage,
+                textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.outline,
                 ),

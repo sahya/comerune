@@ -206,7 +206,7 @@ final class AppUpdateStrings {
 
 /// `SelectScreen`（放送一覧）で使用する文字列。
 ///
-/// 今はログインの案内だけを置く。ほかの文言は継続課題として段階的に移す。
+/// 今はログインの案内と空の一覧だけを置く。ほかの文言は継続課題として段階的に移す。
 final class SelectScreenStrings {
   const SelectScreenStrings._();
 
@@ -218,6 +218,13 @@ final class SelectScreenStrings {
 
   /// 画面読み上げ用。見た目の文言に、タップで何が開くかを足す。
   String get loginBannerSemanticsLabel => '$loginBannerMessage。タップして設定を開く';
+
+  /// ログイン済みで、一覧に出す番組がないとき。
+  String get emptyListMessage => '放送中の番組はありません';
+
+  /// 未ログインで、一覧に出す番組がないとき。フォロー中の放送は未ログインでは
+  /// 取得しないので、「ありません」とは書かない。
+  String get emptyListLoggedOutMessage => 'フォロー中の放送はログイン後に表示';
 }
 
 /// `SettingsScreen` で使用する文字列の集約。

@@ -1521,6 +1521,43 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('empty list explains itself until the user logs in', (
+      WidgetTester tester,
+    ) async {
+      final InMemoryUserSessionStore userSessionStore =
+          InMemoryUserSessionStore();
+      await tester.binding.setSurfaceSize(const Size(320, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SelectScreen(
+            connectionSupervisor: ConnectionSupervisor(),
+            settingsStore: SharedPreferencesSettingsStore(
+              prefs: InMemorySharedPreferences(),
+            ),
+            userSessionStore: userSessionStore,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder loggedOutMessage = find.text('フォロー中の放送はログイン後に表示');
+      expect(loggedOutMessage, findsOneWidget);
+      expect(find.text('放送中の番組はありません'), findsNothing);
+      // One line of 14 px text even on a narrow screen.
+      expect(tester.getSize(loggedOutMessage).height, lessThan(28));
+      await tester.binding.setSurfaceSize(null);
+
+      await tester.tap(find.byKey(const Key('select_screen_settings_button')));
+      await tester.pumpAndSettle();
+      await userSessionStore.save('test_session');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(loggedOutMessage, findsNothing);
+      expect(find.text('放送中の番組はありません'), findsOneWidget);
+    });
+
     testWidgets('shows program title and provider info in tile', (
       WidgetTester tester,
     ) async {
