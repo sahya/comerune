@@ -781,6 +781,12 @@ class _CommentScreenState extends State<CommentScreen>
     with WidgetsBindingObserver
     implements CommentScreenTestAccess {
   static const double _autoScrollResumeThreshold = 50;
+
+  /// The gap below a floating button.
+  static const double _floatingButtonMargin = 12;
+
+  /// The height of a floating button (its tap area) and the gap below it.
+  static const double _floatingButtonExtent = 48 + _floatingButtonMargin;
   static const Duration _wakelockReleaseDelay = Duration(seconds: 45);
 
   /// Upper bound on the keyword search text length. Pasted strings longer
@@ -810,6 +816,7 @@ class _CommentScreenState extends State<CommentScreen>
 
   late ConnectionStatus _lastStatus;
   bool _autoScrollEnabled = true;
+  double _lastListBottomGap = 0;
   bool _isStoppingForExit = false;
 
   /// Issue #1039: whether the app has been out of sight since it was last in
@@ -1900,12 +1907,16 @@ class _CommentScreenState extends State<CommentScreen>
   /// Keeps them above the system navigation buttons. The stats panel and the
   /// input bar reserve that space themselves when they are below the list.
   double _floatingButtonBottom(BuildContext context) {
-    const double margin = 12;
     if (_pendingStats != null || _isCommentInputBarShown) {
-      return margin;
+      return _floatingButtonMargin;
     }
-    return margin + MediaQuery.paddingOf(context).bottom;
+    return _floatingButtonMargin + MediaQuery.paddingOf(context).bottom;
   }
+
+  /// Whether a button stays at the bottom of the comment list, unlike the one
+  /// that goes to the latest comment and is hidden there.
+  bool _hasFixedFloatingButton(ConnectionStatus status) =>
+      _shouldShowCommentPostFab || _shouldShowReconnectFab(status);
 
   /// Schedules a SnackBar that announces the TTS engine error and offers
   /// a one-tap shortcut into the read-aloud settings screen (Issue #712 /
@@ -3640,11 +3651,19 @@ class _CommentScreenState extends State<CommentScreen>
           } else {
             _listAnchorIndex = _newestFirstListAnchor.resolve(sortedMessages);
           }
+          // Keeps the end of the last row out from under the buttons.
+          final double listBottomGap = _hasFixedFloatingButton(status)
+              ? _floatingButtonExtent
+              : 0;
+          final bool hasListBottomGapChanged =
+              listBottomGap != _lastListBottomGap;
+          _lastListBottomGap = listBottomGap;
           if (ascending &&
-              _listAnchor.wasLost &&
+              (_listAnchor.wasLost || hasListBottomGapChanged) &&
               _autoScrollEnabled &&
               !_isSearching) {
-            // E.g. older comments were added to a list too short to anchor.
+            // E.g. older comments were added to a list too short to anchor, or
+            // the reconnect button appeared when the broadcast ended.
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && _autoScrollEnabled && !_touchActive) {
                 _scrollToEdge(animated: false);
@@ -3998,6 +4017,7 @@ class _CommentScreenState extends State<CommentScreen>
                                     controller: _scrollController,
                                     anchorIndex: _listAnchorIndex,
                                     anchorKey: _listAnchorKey,
+                                    bottomGap: listBottomGap,
                                     itemCount: sortedMessages.length,
                                     itemBuilder:
                                         (BuildContext context, int index) {
@@ -4074,10 +4094,7 @@ class _CommentScreenState extends State<CommentScreen>
                                   right: 12,
                                   bottom:
                                       _floatingButtonBottom(context) +
-                                      (_shouldShowCommentPostFab ||
-                                              _shouldShowReconnectFab(status)
-                                          ? 60
-                                          : 0),
+                                      listBottomGap,
                                   child: FloatingActionButton.small(
                                     key: const Key('scroll-to-latest-button'),
                                     onPressed: _scrollToLatest,

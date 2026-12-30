@@ -1309,7 +1309,7 @@ void main() {
       resolver.dispose();
     });
 
-    group('programinfo 404 or 401 and the watch page (#1069, #1064)', () {
+    group('programinfo 404, 400 or 401 and the watch page (#1069, #1064)', () {
       final Uri wsUrl = Uri.parse('wss://a.live2.nicovideo.jp/wsapi/v2/x');
 
       _ResolverWithLookups build({
@@ -1424,6 +1424,32 @@ void main() {
           built.resolver.dispose();
         },
       );
+
+      test('reports a missing program when programinfo refuses the ID with '
+          '400 and the watch page is 404', () async {
+        final _ResolverWithLookups built = build(
+          status: 400,
+          page: () async => const WatchPageWebSocketUrlResult.notFound(),
+        );
+
+        await expectLater(
+          built.resolve(),
+          failure(statusCode: 400, notFound: true),
+        );
+        built.resolver.dispose();
+      });
+
+      test('keeps the plain 400 failure when the watch page does not say the '
+          'program is missing', () async {
+        final _ResolverWithLookups built = build(
+          status: 400,
+          page: () async => WatchPageWebSocketUrlResult.resolved(wsUrl),
+        );
+
+        await expectLater(built.resolve(), failure(statusCode: 400));
+        expect(built.lookups, hasLength(1));
+        built.resolver.dispose();
+      });
 
       final Map<String, Future<WatchPageWebSocketUrlResult> Function()>
       keepsPlain404 = <String, Future<WatchPageWebSocketUrlResult> Function()>{

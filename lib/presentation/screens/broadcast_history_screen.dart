@@ -425,6 +425,7 @@ class _BroadcastHistoryDetailSheet extends StatelessWidget {
               key: const Key('broadcast-history-detail-total'),
               label: AppStrings.broadcastHistory.detailTotalCommentsLabel,
               value: '${entry.totalComments}',
+              note: AppStrings.broadcastHistory.detailTotalCommentsNote,
             ),
             _DetailRow(
               key: const Key('broadcast-history-detail-unique'),
@@ -489,26 +490,44 @@ class _BroadcastHistoryDetailSheet extends StatelessWidget {
 }
 
 class _DetailRow extends StatelessWidget {
-  const _DetailRow({super.key, required this.label, required this.value});
+  const _DetailRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.note,
+  });
 
   final String label;
   final String value;
+
+  /// Shown in small letters below the label.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(label, style: const TextStyle(fontSize: 14)),
-          Flexible(
-            child: Text(
-              value,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-              textAlign: TextAlign.right,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(label, style: const TextStyle(fontSize: 14)),
+              Flexible(
+                child: Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  textAlign: TextAlign.right,
+                ),
+              ),
+            ],
           ),
+          if (note != null)
+            Text(note!, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );

@@ -506,6 +506,112 @@ void main() {
       checker.dispose();
     });
 
+    group('a failed check of a user known to be on-air', () {
+      const String key = 'providerId=12345';
+
+      ({_FakeHttpClient httpClient, FavoriteUserLiveChecker checker}) build() {
+        final _FakeHttpClient httpClient = _FakeHttpClient()
+          ..responseBodyByUrlPrefix[key] = _buildHistoryResponse(
+            programId: 'lv100001',
+            status: 'ON_AIR',
+          );
+        return (
+          httpClient: httpClient,
+          checker: FavoriteUserLiveChecker(
+            httpClient: httpClient,
+            minInterval: Duration.zero,
+          ),
+        );
+      }
+
+      final Map<String, void Function(_FakeHttpClient)> failures =
+          <String, void Function(_FakeHttpClient)>{
+            'there is no connection': (_FakeHttpClient c) =>
+                c.throwOnUrlPrefix[key] = const SocketException('offline'),
+            'the response is not 200': (_FakeHttpClient c) =>
+                c.statusCodeByUrlPrefix[key] = 503,
+            'the response is not JSON': (_FakeHttpClient c) =>
+                c.responseBodyByUrlPrefix[key] = 'not json {{{',
+            'the response has no program list': (_FakeHttpClient c) =>
+                c.responseBodyByUrlPrefix[key] = '{"data":{}}',
+          };
+      for (final MapEntry<String, void Function(_FakeHttpClient)> entry
+          in failures.entries) {
+        test('keeps the user in the result when ${entry.key}', () async {
+          final (
+            :_FakeHttpClient httpClient,
+            :FavoriteUserLiveChecker checker,
+          ) = build();
+          await checker.checkBroadcastStatus(<String>{'12345'});
+          entry.value(httpClient);
+
+          final Map<String, FollowProgram> result = await checker
+              .checkBroadcastStatus(<String>{'12345'});
+
+          expect(result['12345']!.programId, 'lv100001');
+          checker.dispose();
+        });
+      }
+
+      test('drops the user after too many failures in a row', () async {
+        final (:_FakeHttpClient httpClient, :FavoriteUserLiveChecker checker) =
+            build();
+        await checker.checkBroadcastStatus(<String>{'12345'});
+        httpClient.throwOnUrlPrefix[key] = const SocketException('offline');
+
+        for (int i = 0; i < FavoriteUserLiveChecker.maxRetainedFailures; i++) {
+          expect(
+            await checker.checkBroadcastStatus(<String>{'12345'}),
+            hasLength(1),
+            reason: 'failure ${i + 1}',
+          );
+        }
+        expect(await checker.checkBroadcastStatus(<String>{'12345'}), isEmpty);
+        checker.dispose();
+      });
+
+      test('counts the failures again after a successful check', () async {
+        final (:_FakeHttpClient httpClient, :FavoriteUserLiveChecker checker) =
+            build();
+        await checker.checkBroadcastStatus(<String>{'12345'});
+        for (int round = 0; round < 2; round++) {
+          httpClient.throwOnUrlPrefix[key] = const SocketException('offline');
+          for (
+            int i = 0;
+            i < FavoriteUserLiveChecker.maxRetainedFailures;
+            i++
+          ) {
+            await checker.checkBroadcastStatus(<String>{'12345'});
+          }
+          httpClient.throwOnUrlPrefix.clear();
+          expect(
+            await checker.checkBroadcastStatus(<String>{'12345'}),
+            hasLength(1),
+            reason: 'round $round',
+          );
+        }
+        checker.dispose();
+      });
+
+      test('checks the user again on the next cycle and drops them when the '
+          'broadcast has ended', () async {
+        final (:_FakeHttpClient httpClient, :FavoriteUserLiveChecker checker) =
+            build();
+        await checker.checkBroadcastStatus(<String>{'12345'});
+        httpClient.throwOnUrlPrefix[key] = const SocketException('offline');
+        await checker.checkBroadcastStatus(<String>{'12345'});
+        httpClient.throwOnUrlPrefix.clear();
+        httpClient.responseBodyByUrlPrefix[key] = _buildHistoryResponse(
+          programId: 'lv100001',
+          status: 'ENDED',
+        );
+
+        // An odd cycle, which skips users whose status is certain.
+        expect(await checker.checkBroadcastStatus(<String>{'12345'}), isEmpty);
+        checker.dispose();
+      });
+    });
+
     test('throttles concurrent requests to maxConcurrentRequests', () async {
       final _FakeHttpClient httpClient = _FakeHttpClient();
       for (int i = 1; i <= 5; i++) {
