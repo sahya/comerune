@@ -3306,8 +3306,7 @@ class _CommentScreenState extends State<CommentScreen>
     if (!mounted || userSession == _commentPostUserSession) {
       return;
     }
-    // The host may still name the program of the previous login.
-    await _resolveCommentPostContext(trustOwnOnAirProgram: false);
+    await _resolveCommentPostContext();
   }
 
   /// Resolves the user_session and broadcaster status used by the
@@ -3316,16 +3315,11 @@ class _CommentScreenState extends State<CommentScreen>
   /// program turns out to be the user's own ([CommentScreen.ownOnAirProgramId]),
   /// or the login changed in the settings.
   ///
-  /// Without [trustOwnOnAirProgram], the server is asked even if the host says
-  /// that the program is the user's own.
-  ///
   /// Uses [_commentPostContextGeneration] to discard stale results when a
   /// newer call has already started — without this guard, a slow first
   /// resolve completing after a faster second resolve would clobber the
   /// freshest broadcaster flag and leave the UI in an inconsistent state.
-  Future<void> _resolveCommentPostContext({
-    bool trustOwnOnAirProgram = true,
-  }) async {
+  Future<void> _resolveCommentPostContext() async {
     final Future<String> Function()? loader = widget.userSessionLoader;
     final CommentPostController? controller = widget.commentPostController;
     if (loader == null || controller == null) {
@@ -3361,8 +3355,7 @@ class _CommentScreenState extends State<CommentScreen>
       return;
     }
 
-    final BroadcasterCheckOutcome outcome =
-        trustOwnOnAirProgram && _isOwnProgramOnAir
+    final BroadcasterCheckOutcome outcome = _isOwnProgramOnAir
         ? BroadcasterCheckOutcome.broadcaster
         : await controller.ensureBroadcasterStatus(
             lv: widget.programInfo.lv,

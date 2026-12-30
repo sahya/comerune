@@ -1769,6 +1769,12 @@ class _SelectScreenState extends State<SelectScreen>
         ),
       ),
     );
+    if (!mounted) {
+      return;
+    }
+    // It may be the program of another login. The refresh sets it again for
+    // the login of now.
+    _ownOnAirLvNotifier.value = null;
     unawaited(_refreshAfterSettings());
   }
 

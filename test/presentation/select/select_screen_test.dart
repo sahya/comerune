@@ -3618,12 +3618,15 @@ void main() {
         expect(postButton, findsNothing);
         await expectEndButton(findsNothing);
 
-        screen.program = started;
+        // The screen cannot tell whose program it is, but the list can.
+        screen.shouldThrow = true;
         await changeLoginInSettings(() => sessionStore.save('test_session'));
         expect(postButton, findsOneWidget);
+        await expectEndButton(findsNothing);
+        listAnswer.complete();
+        await tester.pump(const Duration(seconds: 1));
         await expectEndButton(findsOneWidget);
 
-        listAnswer.complete();
         await tester.pumpWidget(const SizedBox.shrink());
       });
     });
