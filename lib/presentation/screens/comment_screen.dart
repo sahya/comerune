@@ -179,6 +179,7 @@ class CommentScreen extends StatefulWidget {
     this.broadcastExtensionGuard,
     this.autoExtendBackground,
     this.ownOnAirProgramId,
+    this.loginChanges,
     this.clock,
     this.recentBroadcastStats,
   });
@@ -307,6 +308,10 @@ class CommentScreen extends StatefulWidget {
   /// app on this device (Issue #888). While the app is hidden nothing is built,
   /// so a plain value would arrive only on the return.
   final ValueListenable<String?>? ownOnAirProgramId;
+
+  /// Notifies when the stored login has changed while something, such as the
+  /// settings, covers this screen.
+  final Listenable? loginChanges;
 
   /// Clock abstraction used for the NG-protection snackbar throttle window.
   ///
@@ -806,6 +811,7 @@ class _CommentScreenState extends State<CommentScreen>
     widget.timeshiftFetchController?.addListener(_handleTimeshiftFetchChanged);
     unawaited(_resolveCommentPostContext());
     widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
+    widget.loginChanges?.addListener(_handleLoginChanged);
 
     // Issue #876: register lifecycle observer so the auto-extend Timer
     // can pause when the app goes to background and resume on return.
@@ -1161,6 +1167,10 @@ class _CommentScreenState extends State<CommentScreen>
       );
       widget.ownOnAirProgramId?.addListener(_handleOwnOnAirProgramChanged);
     }
+    if (oldWidget.loginChanges != widget.loginChanges) {
+      oldWidget.loginChanges?.removeListener(_handleLoginChanged);
+      widget.loginChanges?.addListener(_handleLoginChanged);
+    }
 
     if (_pinnedMessageIds.isNotEmpty) {
       _cleanUpStalePinnedIds();
@@ -1294,6 +1304,7 @@ class _CommentScreenState extends State<CommentScreen>
     // chain settles against a still-valid State.
     WidgetsBinding.instance.removeObserver(this);
     widget.ownOnAirProgramId?.removeListener(_handleOwnOnAirProgramChanged);
+    widget.loginChanges?.removeListener(_handleLoginChanged);
     _autoExtendController?.dispose();
     _autoExtendController = null;
     // Issue #762: detach the reactive submit listener before tearing down
@@ -2757,6 +2768,18 @@ class _CommentScreenState extends State<CommentScreen>
     if (!_isBroadcaster && _isOwnProgramOnAir) {
       unawaited(_resolveCommentPostContext());
     }
+  }
+
+  /// Forgets the old login at once, so that the automatic extension stops even
+  /// if the stored login cannot be read, and then goes on with the login of now.
+  void _handleLoginChanged() {
+    setState(() {
+      _commentPostUserSession = '';
+      _isBroadcaster = false;
+      _commentInputExpanded = false;
+    });
+    _evaluateAutoExtendController();
+    unawaited(_resolveCommentPostContext());
   }
 
   /// Opens the settings, and picks up a login that changed there: posting,

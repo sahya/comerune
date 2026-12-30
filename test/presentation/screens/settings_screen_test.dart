@@ -86,6 +86,39 @@ void main() {
       expect(find.text('ログイン済み'), findsOneWidget);
     });
 
+    testWidgets('tells of a login only when one was made', (
+      WidgetTester tester,
+    ) async {
+      final _LastPushedRoute lastPushed = _LastPushedRoute();
+      int loginChanges = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorObservers: <NavigatorObserver>[lastPushed],
+          home: SettingsScreen(
+            settingsStore: SharedPreferencesSettingsStore(
+              prefs: InMemorySharedPreferences(),
+            ),
+            userSessionStore: InMemoryUserSessionStore(),
+            onLoginChanged: () => loginChanges += 1,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final (bool? hasLoggedIn, int expected) in <(bool?, int)>[
+        (null, 0),
+        (true, 1),
+      ]) {
+        await tester.tap(find.byKey(const Key('login-button')));
+        // Closed before it is built, since a test has no WebView to show.
+        tester
+            .state<NavigatorState>(find.byType(Navigator))
+            .removeRoute(lastPushed.route!, hasLoggedIn);
+        await tester.pumpAndSettle();
+        expect(loginChanges, expected);
+      }
+    });
+
     testWidgets('theme dropdown persists selected value', (
       WidgetTester tester,
     ) async {
@@ -1259,4 +1292,12 @@ VersionUpdateChecker _checkerFailing() {
     repository: GithubReleaseRepository(httpClient: mock),
     isSupportedPlatform: true,
   );
+}
+
+class _LastPushedRoute extends NavigatorObserver {
+  Route<dynamic>? route;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      this.route = route;
 }
