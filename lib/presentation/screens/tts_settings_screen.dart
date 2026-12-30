@@ -157,7 +157,6 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
 
   /// The save that started last. It never fails: errors are only logged.
   Future<void>? _lastSave;
-  bool _isClosing = false;
 
   /// Model IDs allowed in the speaker dropdown.
   /// Uses the shared constant from voicevox_model_info.dart.
@@ -526,10 +525,6 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
   /// The previous screen reads the settings right then, so it would miss the
   /// change, and could write the old number back later.
   Future<void> _saveEditsAndClose() async {
-    if (_isClosing) {
-      return;
-    }
-    _isClosing = true;
     _saveQueueLimit();
     _saveMaxDelaySeconds();
     // Going back must not hang when writing is slow.
@@ -537,8 +532,8 @@ class _TtsSettingsScreenState extends State<TtsSettingsScreen>
     if (!mounted) {
       return;
     }
-    _isClosing = false;
-    // Another screen may have been opened on top in the meantime.
+    // Close only this screen: going back twice, or another screen opened on
+    // top in the meantime, must not close a different one.
     if (ModalRoute.of(context)?.isCurrent ?? true) {
       Navigator.of(context).pop(hasChanges);
     }
